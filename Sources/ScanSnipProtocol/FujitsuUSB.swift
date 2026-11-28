@@ -124,6 +124,23 @@ extension FujitsuUSB {
         }
     }
 
+    /// The data of SEND DIAGNOSTIC `END WAITING SCAN`, which ScanSnap Home for Windows sends on finding an iX100
+    /// whose hardware status has `isWaitingToScan` set, followed by `cloudWaitModePages` (USB capture,
+    /// 2026-11-29). On its own it did not end the wait.
+    public static let endWaitingScan: [UInt8] = Array("END WAITING SCAN".utf8)
+
+    /// The data of the four MODE SELECT commands (page `2C`, 6 bytes, the first byte 5, 0, 1 then 6) ScanSnap Home
+    /// sends after `END WAITING SCAN`. These end an iX100's wait to scan for ScanSnap Cloud: the hardware status
+    /// flag clears, the Scan button turns from purple to blue, and paper commands work over USB until the scanner
+    /// is turned off (checked 2026-11-29, also without `END WAITING SCAN`). What the page's bytes mean is not known.
+    public static let cloudWaitModePages: [[UInt8]] = [5, 0, 1, 6].map { [0, 0, 0, 0, 0x2C, 6, $0, 0, 0, 0, 0, 0] }
+
+    /// Whether the 32-byte hardware status (`Command.hardwareStatus`) says the scanner is waiting to scan for
+    /// ScanSnap Cloud: byte 16 bit 2 (`84` before `END WAITING SCAN`, `80` after, on an iX100).
+    public static func isWaitingToScan(hardwareStatus status: [UInt8]) -> Bool {
+        status.count > 16 && status[16] & 0x04 != 0
+    }
+
     /// A colour scan's area and resolution, and the data the setup commands send for it. The width is 8.5 in and
     /// the length up to 14 in; the scanner finds the page's real length (MODE SELECT page `3C`) and ends the
     /// image there.

@@ -118,7 +118,8 @@ do {
             if let identity = info.inquiry {
                 print("product: \(identity.vendor) \(identity.product), firmware \(identity.revision)")
             }
-            print("hardware status: " + info.hardwareStatus.prefix(8).map { String(format: "%02x", $0) }.joined(separator: " "))
+            print("hardware status: " + info.hardwareStatus.map { String(format: "%02x", $0) }.joined(separator: " "))
+            print("waiting to scan for ScanSnap Cloud: " + (info.isWaitingToScan ? "yes (a scan ends the wait first)" : "no"))
             await channel.close()
             break
         }
@@ -140,6 +141,7 @@ do {
             case .reading(let page): print("scanning page \(page + 1)")
             case .pageRead(let page, let lines): print("page \(page + 1): \(lines) lines")
             case .blankSheetSkipped: print("a sheet came back with no image")
+            case .endedCloudWaiting: print("the scanner was waiting for ScanSnap Cloud: ended the wait")
             case .finishing: print("ending the job")
             case .hardwareStatus(let bytes):
                 if showStatus { print("hardware status: " + bytes.map { String(format: "%02x", $0) }.joined(separator: " ")) }

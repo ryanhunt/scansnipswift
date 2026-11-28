@@ -19,7 +19,7 @@ top.
 | Model | USB | Wi-Fi | Notes |
 |---|---|---|---|
 | iX500 (the iX500 EE is not yet checked on hardware) | planned | protocol ported (`VENS`); the client does not support it yet | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
-| iX100 | scans in colour with `USBScanner` (macOS; ScanSnap Cloud mode off or Wi-Fi switched off) | scans with `WiFiScanner` (checked from a Mac, an iPhone and an iPad) | One sheet at a time, single-sided, battery. [Notes](docs/PROTOCOL-iX100-WiFi.md). |
+| iX100 | scans in colour with `USBScanner` (macOS; ends ScanSnap Cloud's wait first) | scans with `WiFiScanner` (checked from a Mac, an iPhone and an iPad) | One sheet at a time, single-sided, battery. [Notes](docs/PROTOCOL-iX100-WiFi.md). |
 
 ## Packages
 
@@ -99,9 +99,10 @@ for try await page in await scanner.scan() {
 await channel.close()
 ```
 
-An iX100 in ScanSnap Cloud mode (its Scan button purple) refuses to feed over USB: `scan` throws
-`ScannerError.paper` with `SCSISense.PaperProblem.heldByCloudOrMobile`. Turn Cloud mode off in ScanSnap Home's
-Scan window, or switch the scanner's Wi-Fi off. ScanSnap Home's background helper holds the USB connection
+An iX100 in ScanSnap Cloud mode (its Scan button purple) refuses to feed over USB until a computer ends its wait
+for the cloud. `scan` does that first, as ScanSnap Home does (checked on an iX100, 2026-11-29); the Scan button
+turns blue until the scanner is turned off. If the scanner still refuses, `scan` throws `ScannerError.paper`
+with `SCSISense.PaperProblem.heldByCloudOrMobile`. ScanSnap Home's background helper holds the USB connection
 while it runs, so quit ScanSnap Home first.
 
 The protocol layer underneath builds and parses packets without opening sockets:

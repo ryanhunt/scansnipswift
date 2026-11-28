@@ -5,9 +5,9 @@ import ScanSnipScanner
 /// Scans from a ScanSnap over USB, in colour, one sheet at a time. One scan at a time; a scan always ends the
 /// job, after errors and cancellation too.
 ///
-/// Checked on an iX100 (firmware 0V00, 2026-11-29) with ScanSnap Cloud mode off; in that mode the scanner
-/// refuses to feed (`SCSISense.PaperProblem.heldByCloudOrMobile`). The iX500's duplex sequence is not
-/// implemented yet. The caller opens and closes the channel (`IOUSBHostChannel` on macOS).
+/// Checked on an iX100 (firmware 0V00, 2026-11-29) with ScanSnap Cloud mode off. A scanner waiting to scan for
+/// ScanSnap Cloud (Scan button purple) refuses to feed (`SCSISense.PaperProblem.heldByCloudOrMobile`), so when
+/// the hardware status shows it waiting, a scan first ends the wait as ScanSnap Home does. The iX500's duplex sequence is not implemented yet. The caller opens and closes the channel (`IOUSBHostChannel` on macOS).
 ///
 /// ```swift
 /// let channel = try IOUSBHostChannel.open()
@@ -80,6 +80,8 @@ public actor USBScanner {
         case pageRead(page: Int, lines: Int)
         /// A sheet came back with no image.
         case blankSheetSkipped
+        /// The scanner was waiting to scan for ScanSnap Cloud; the wait was ended, as ScanSnap Home does.
+        case endedCloudWaiting
         /// Ending the job.
         case finishing
         /// The first 8 bytes of the hardware status whenever they change, for diagnosis.
@@ -104,6 +106,9 @@ public actor USBScanner {
         public let inquiry: VENS.Inquiry?
         /// The 32-byte hardware status (byte 2 bit 7: a sheet is loaded).
         public let hardwareStatus: [UInt8]
+
+        /// The scanner is waiting to scan for ScanSnap Cloud (Scan button purple); `scan()` ends the wait first.
+        public var isWaitingToScan: Bool { FujitsuUSB.isWaitingToScan(hardwareStatus: hardwareStatus) }
     }
 
     private let channel: any SCSIChannel
@@ -166,6 +171,7 @@ public actor USBScanner {
     private func run(_ continuation: AsyncThrowingStream<Page, Error>.Continuation) async {
         do {
             try await wake()
+            try await endCloudWaiting()
             var index = 0
             while !stopRequested {
                 let timeout = index == 0 ? configuration.firstSheetTimeout : configuration.nextSheetTimeout
@@ -206,6 +212,20 @@ public actor USBScanner {
             if attempt < 5 { try await Task.sleep(for: .milliseconds(500)) }
         }
         throw lastError ?? ScannerError.noAnswer
+    }
+
+    /// If the scanner is waiting to scan for ScanSnap Cloud (purple Scan button), ends the wait as ScanSnap Home
+    /// does on finding it: `END WAITING SCAN`, then the four MODE SELECT pages that actually end it. Otherwise
+    /// every feed would answer 3/80/33.
+    private func endCloudWaiting() async throws {
+        let status = try await command("hardware status", FujitsuUSB.Command.hardwareStatus, inputLength: 0x20)
+        guard FujitsuUSB.isWaitingToScan(hardwareStatus: status) else { return }
+        let data = FujitsuUSB.endWaitingScan
+        try await command("END WAITING SCAN", FujitsuUSB.Command.sendDiagnostic(length: data.count), output: data)
+        for page in FujitsuUSB.cloudWaitModePages {
+            try await command("MODE SELECT", FujitsuUSB.Command.modeSelect(length: page.count), output: page)
+        }
+        report(.endedCloudWaiting)
     }
 
     /// Polls the paper sensor until a sheet is loaded (true) or the time passes (false).

@@ -40,7 +40,9 @@ decoding (classic pcap and pcapng; USBPcap and Linux usbmon link types).
 
 ## What to capture next
 
-- **iX100, Cloud mode off and on** from ScanSnap Home's Scan window (the command that switches it).
+- **iX100, Cloud mode off and on** from ScanSnap Home's Scan window (the command that changes the setting).
+  Opening ScanSnap Home is already captured: it ends the Cloud wait with MODE SELECT page `2C`
+  (docs/PROTOCOL-iX100-WiFi.md).
 - **iX100, Wi-Fi setup** from ScanSnap Home's Wi-Fi tool: viewing the settings, then re-applying the same
   network (see the staged plan in docs/ROADMAP.md).
 - **iX500, one scan** from ScanSnap Home, to compare with the sequence this package sends.

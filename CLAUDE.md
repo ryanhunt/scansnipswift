@@ -116,10 +116,12 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   13-byte status work (INQUIRY and hardware status answered), but the Wi-Fi vendor commands are refused
   (`D9`, `E7`: sense 5/20/00), so USB scanning needs Fujitsu's SCSI set. Wi-Fi stays up while USB is plugged
   in. It did not enumerate at all through a Thunderbolt dock: plug it straight into the Mac.
-- **iX100 USB scanning needs ScanSnap Cloud mode off** (checked 2026-11-29). Cloud mode is stored on the
-  scanner and switched in ScanSnap Home's Scan window over USB; while it is on (Scan button purple after
-  power-on) every paper command answers 3/80/33, even inside a `SETUP NET START` session, which only turns the
-  light blue. Switching the scanner's Wi-Fi off also lets USB scan. The iX100 sends USB lines top edge first
+- **iX100 in ScanSnap Cloud mode waits for the cloud** (checked 2026-11-29). Cloud mode is a setting on the
+  scanner; while it waits (Scan button purple after power-on, hardware status byte 16 bit 2) every paper command
+  answers 3/80/33, even inside a `SETUP NET START` session. ScanSnap Home ends the wait on finding the scanner
+  (USB capture on Windows): `END WAITING SCAN`, then four MODE SELECT page `2C` writes, and the `2C` writes alone
+  are what end it. It stays ended (blue) until the scanner is turned off. `USBScanner` does the same before a
+  scan. `END WAITING SCAN` alone looked like a fix and was not. The iX100 sends USB lines top edge first
   (no rotation) with samples inverted.
 - **ScanSnap Home's helper `SshResident` holds the USB interface** from login; quit ScanSnap Home rather than
   killing it (killing it while it held the scanner left the iX100 answering nothing until power-cycled, as
