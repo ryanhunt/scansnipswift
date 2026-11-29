@@ -148,6 +148,23 @@ import Testing
         #expect(FujitsuUSB.VitalProductData(data: Array(head.prefix(0x20))) == nil)
     }
 
+    @Test func limitsOfTheIX500() throws {
+        // The iX500's page F0 (firmware 0U00, read from a Mac on 2026-11-30), up to the paper-handling byte.
+        let head: [UInt8] = [0x06, 0xF0, 0x02, 0x00, 0x8B, 0x02, 0x58, 0x02, 0x58, 0x11, 0x02, 0x58, 0x02, 0x58, 0x00,
+                             0x32, 0x00, 0x32, 0xFF, 0xFC, 0x00, 0x00, 0x14, 0x68, 0x00, 0x00, 0x50, 0xE8, 0x8F, 0x00,
+                             0x00, 0x00, 0x92]
+        let limits = try #require(FujitsuUSB.VitalProductData(data: head + [UInt8](repeating: 0, count: 0x90 - head.count)))
+        #expect(limits.basicResolution == 600 && limits.resolutions == 50...600)
+        #expect(limits.standardResolutions == [60, 75, 100, 120, 150, 160, 180, 200, 240, 300, 320, 400, 480, 600])
+        // 0x1468 = 5224 and 0x50E8 = 20712 at 600 dpi: 8.707 and 34.52 in.
+        #expect(limits.maximumWidth == 5224 && limits.maximumLength == 20712)
+        #expect(abs(limits.maximumWidthInches - 8.7067) < 0.001 && abs(limits.maximumLengthInches - 34.52) < 0.001)
+        // 8f: colour, grey and line art, though ScanSnap Home scans the iX500 in colour only. 92 = 1001 0010: a
+        // feeder (bit 7) and duplex (bit 4).
+        #expect(limits.supportsColor && limits.supportsGray && limits.supportsLineArt)
+        #expect(limits.hasFeeder && limits.hasDuplex)
+    }
+
     @Test func cloudWaiting() {
         // The capture's hardware status before END WAITING SCAN (byte 16 = 84) and after (80).
         var status = [UInt8](repeating: 0, count: 32)

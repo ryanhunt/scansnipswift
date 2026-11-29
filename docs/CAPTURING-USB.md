@@ -59,4 +59,6 @@ number and the computer's host ID. When working out a layout, print each field's
   the Cloud wait; docs/PROTOCOL-iX100-WiFi.md). Home has no switch for Cloud mode itself.
 - **iX100, Wi-Fi setup** from ScanSnap Home's Wi-Fi tool: viewing the settings, then re-applying the same
   network (see the staged plan in docs/ROADMAP.md).
-- **iX500, one scan** from ScanSnap Home, to compare with the sequence this package sends.
+- Done (2026-11-29): an iX500 found by ScanSnap Home, a duplex colour scan, a grey front-only scan, and Home's
+  Wi-Fi settings viewed and then applied (which also pairs the Windows computer). USBPcap's default snapshot
+  length keeps 65,508 bytes of each 64 KiB read, enough for the commands but not for whole images.

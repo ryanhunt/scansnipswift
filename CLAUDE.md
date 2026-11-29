@@ -128,6 +128,11 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   Home sends on quitting, starts it again. `USBScanner` ends it before a scan and restarts it after. `END WAITING
   SCAN` alone looked like a fix and was not. The iX100 sends USB lines top edge first
   (no rotation) with samples inverted.
+- **iX500 over USB** (checked 2026-11-30, firmware 0U00): `04C5:132B`, one vendor-class interface with no driver
+  attached, USB 3 on the Mac. INQUIRY, the limits page and hardware status answer as on the iX100. The feeder
+  sensor is hardware status byte 3 bit 7 (set while empty, as over Wi-Fi); the iX100's byte 2 "loaded" bit
+  stays clear. USB captures of ScanSnap Home for Windows (`docs/CAPTURING-USB.md`) gave its find, scan and
+  Wi-Fi setup sequences.
 - **ScanSnap Home's helper `SshResident` holds the USB interface** from login; quit ScanSnap Home rather than
   killing it (killing it while it held the scanner left the iX100 answering nothing until power-cycled, as
   did a run aborted mid-command). An iX100 asleep drops off USB entirely; the first command after waking can
