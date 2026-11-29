@@ -62,15 +62,18 @@ func describe(_ scanner: DiscoveredScanner) -> String {
 
 /// Saves a USB page as a PNG (colour, grey, or 1-bit black and white).
 func writePNG(_ page: USBScanner.Page, to url: URL) throws {
-    let (bitsPerPixel, space, decode): (Int, CGColorSpace, [CGFloat]?) = switch page.format {
-    case .rgb8: (24, CGColorSpaceCreateDeviceRGB(), nil)
-    case .gray8: (8, CGColorSpaceCreateDeviceGray(), nil)
-    case .blackAndWhite1: (1, CGColorSpaceCreateDeviceGray(), [1, 0])   // 1 is black
+    let (bitsPerPixel, space): (Int, CGColorSpace) = switch page.format {
+    case .rgb8: (24, CGColorSpaceCreateDeviceRGB())
+    case .gray8: (8, CGColorSpaceCreateDeviceGray())
+    case .blackAndWhite1: (1, CGColorSpaceCreateDeviceGray())
     }
-    guard let provider = CGDataProvider(data: page.data as CFData),
+    // In the page 1 is black; in a 1-bit grey PNG 1 is white. The PNG encoder writes the raw bits and ignores a
+    // decode array (checked 2026-11-29: a page saved with decode [1, 0] came out inverted), so flip the bits.
+    let data = page.format == .blackAndWhite1 ? Data(page.data.map { ~$0 }) : page.data
+    guard let provider = CGDataProvider(data: data as CFData),
           let image = CGImage(width: page.width, height: page.height, bitsPerComponent: bitsPerPixel == 24 ? 8 : bitsPerPixel,
                               bitsPerPixel: bitsPerPixel, bytesPerRow: page.format.bytesPerLine(width: page.width),
-                              space: space, bitmapInfo: CGBitmapInfo(rawValue: 0), provider: provider, decode: decode,
+                              space: space, bitmapInfo: CGBitmapInfo(rawValue: 0), provider: provider, decode: nil,
                               shouldInterpolate: false, intent: .defaultIntent),
           let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
     else { throw CocoaError(.fileWriteUnknown) }
