@@ -100,8 +100,9 @@ await channel.close()
 ```
 
 An iX100 in ScanSnap Cloud mode (its Scan button purple) refuses to feed over USB until a computer ends its wait
-for the cloud. `scan` does that first, as ScanSnap Home does (checked on an iX100, 2026-11-29); the Scan button
-turns blue until the scanner is turned off. If the scanner still refuses, `scan` throws `ScannerError.paper`
+for the cloud. `scan` does that first, as ScanSnap Home does (checked on an iX100, 2026-11-29), and puts the
+scanner back to waiting when it ends (`Configuration.resumesCloudWaiting`), as Home does when it quits, so the
+Scan button sends to the cloud again (both checked on an iX100, 2026-11-29). If the scanner still refuses, `scan` throws `ScannerError.paper`
 with `SCSISense.PaperProblem.heldByCloudOrMobile`. ScanSnap Home's background helper holds the USB connection
 while it runs, so quit ScanSnap Home first.
 

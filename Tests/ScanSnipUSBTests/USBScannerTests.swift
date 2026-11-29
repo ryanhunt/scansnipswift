@@ -62,7 +62,10 @@ import ScanSnipScanner
 
     @Test func scansSeveralSheets() async throws {
         let device = SimulatedUSBScanner(sheets: [5, 8])
-        let pages = try await pages(USBScanner(channel: device, configuration: configuration()))
+        // The second sheet loads after a few polls; 50 ms for them was too short on a busy CI runner.
+        var configuration = configuration()
+        configuration.nextSheetTimeout = .seconds(2)
+        let pages = try await pages(USBScanner(channel: device, configuration: configuration))
         #expect(pages.map(\.index) == [0, 1])
         #expect(pages.map(\.height) == [5, 8])
     }
@@ -79,8 +82,26 @@ import ScanSnipScanner
         // four times, the byte after the page header 5, 0, 1 and 6.
         let ending: [[UInt8]] = [Array("END WAITING SCAN".utf8)] + [5, 0, 1, 6].map { [0, 0, 0, 0, 0x2C, 6, $0, 0, 0, 0, 0, 0] }
         #expect(Array(await device.dataOut.prefix(5)) == ending)
-        #expect(await device.dataOut.dropFirst(5).allSatisfy { $0 != ending[0] && $0.count > 4 && $0[4] != 0x2C })
+        // The scan's own setup and end, then page 2C with 7 to put the scanner back to waiting, as Home does on
+        // quitting.
+        let resume: [UInt8] = [0, 0, 0, 0, 0x2C, 6, 7, 0, 0, 0, 0, 0]
+        let rest = await device.dataOut.dropFirst(5)
+        #expect(rest.last == resume)
+        #expect(rest.dropLast().allSatisfy { $0 != ending[0] && $0.count > 4 && $0[4] != 0x2C })
+        #expect(await device.opcodes.last == 0x15)
+        #expect(await device.cloudMode)
         #expect(progress.events.contains(.endedCloudWaiting))
+        #expect(progress.events.last == .resumedCloudWaiting)
+    }
+
+    @Test func theCloudWaitCanBeLeftEnded() async throws {
+        let device = SimulatedUSBScanner(sheets: [10])
+        await device.setCloudMode(true)
+        var configuration = configuration()
+        configuration.resumesCloudWaiting = false
+        _ = try await pages(USBScanner(channel: device, configuration: configuration))
+        #expect(await device.dataOut.allSatisfy { $0.count < 7 || $0[4] != 0x2C || $0[6] != 7 })
+        #expect(await !device.cloudMode)
     }
 
     @Test func noCloudWaitingSendsNothingExtra() async throws {
@@ -98,8 +119,10 @@ import ScanSnipScanner
             guard case ScannerError.paper(let sense) = error else { return false }
             return sense.paperProblem == .heldByCloudOrMobile
         }
-        // Halt (31 04) and cancel (F1 04), then MODE SELECT.
-        #expect(Array(await device.opcodes.suffix(3)) == [0x31, 0xF1, 0x15])
+        // Halt (31 04) and cancel (F1 04), then MODE SELECT ending the job, then page 2C with 7: the wait was
+        // ended (if not for long), so it is resumed after a failed scan too.
+        #expect(Array(await device.opcodes.suffix(4)) == [0x31, 0xF1, 0x15, 0x15])
+        #expect(await device.dataOut.last == [0, 0, 0, 0, 0x2C, 6, 7, 0, 0, 0, 0, 0])
     }
 
     @Test func noSheetEndsWithAnError() async throws {

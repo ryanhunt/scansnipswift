@@ -372,6 +372,19 @@ the scanner is turned off, when it starts purple again: the Cloud setting itself
 sends what Home sends: before a scan it reads the hardware status and, if bit 2 of byte 16 is set, sends
 `END WAITING SCAN` and the four pages (`FujitsuUSB.endWaitingScan`, `FujitsuUSB.cloudWaitModePages`).
 
+**Back to waiting.** On Windows the Scan button turns purple again as soon as ScanSnap Home quits (on the Mac it
+stayed blue, probably because Home's helper keeps the scanner open). A capture of the quit (2026-11-29) shows
+only three commands after the status polls: MODE SELECT page `2C` with `07` (`00 00 00 00 2c 06 07 00 00 00 00
+00`), MODE SELECT page `3A` with `c0 11` (`00 00 00 00 3a 06 c0 11 00 00 00 00`; a scan's end sends `80 c0`
+there), and TEST UNIT READY. From the Mac, the `2C` write alone put the scanner back: byte 16 read `84` again
+about 1.8 s later, while the Mac still held the scanner, and the light turned purple. So page `2C`'s first byte
+looks like an operation: `05`, `00`, `01` and `06` end the wait, `07` starts it again. `USBScanner` sends
+`FujitsuUSB.resumeCloudWaitModePage` when a scan that ended the wait finishes, after errors too, unless
+`Configuration.resumesCloudWaiting` is false. Checked on the iX100 (2026-11-29): a `scansnip usb scan` from
+purple went blue, scanned, and turned purple again; the flag read `80` straight after the tool exited and `84`
+a second later, so the scanner need not be held open while it switches. The ScanSnap Home app has no switch
+for Cloud mode itself.
+
 Once, with a sheet already loaded, the scanner dropped off USB straight after `END WAITING SCAN` (the next
 transfer failed with `0xe00002ed`, not responding) while its light stayed purple; unplugging and replugging the
 cable brought it back.
@@ -459,9 +472,9 @@ access point answers; 802.11b/g/n. Tool timeouts: WPS 185 s, network 30 s, searc
 
 ## Open questions
 
-0. What MODE SELECT page `2C`'s bytes mean, and which of the four writes ends the Cloud wait; what ScanSnap
-   Home's Scan window sends to change the Cloud setting itself; and whether the discovery state (`00800002` in
-   Cloud mode) shows the wait over Wi-Fi as hardware status byte 16 does over USB.
+0. What MODE SELECT page `2C`'s values mean, and which of the four writes ends the Cloud wait; what Home's
+   page `3A` `c0 11` on quitting does; and whether the discovery state (`00800002` in Cloud mode) shows the
+   wait over Wi-Fi as hardware status byte 16 does over USB.
 1. `D4` combinations not captured: fixed colour with a fixed resolution, black and white at a fixed
    resolution, page sizes other than A4, the meaning of the constant bytes, and which one turns blank-page
    removal off (capture the app with "remove blank pages" off).

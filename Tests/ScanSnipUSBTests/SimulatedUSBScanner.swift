@@ -5,7 +5,7 @@ import ScanSnipScanner
 /// An in-memory iX100 on USB that keeps the rules seen on hardware (2026-11-29): a sheet is loaded (status
 /// byte 2 bit 7) a few polls after it is put in; a feed with no sheet answers 3/80/03; in ScanSnap Cloud mode
 /// every feed answers 3/80/33 and the hardware status shows it (byte 16 bit 2), until MODE SELECT page `2C`
-/// (`cloudWaitCanEnd` false keeps it on); image reads are whole lines, and the last one comes back full length with CHECK
+/// (`cloudWaitCanEnd` false keeps it on), and `2C` with 7 starts it again; image reads are whole lines, and the last one comes back full length with CHECK
 /// CONDITION, end of medium and incorrect length, the information field giving the bytes that are padding;
 /// samples are inverted, lines in the order fed.
 actor SimulatedUSBScanner: SCSIChannel {
@@ -63,7 +63,10 @@ actor SimulatedUSBScanner: SCSIChannel {
             return good([])
         case 0x15:
             dataOut.append(output)
-            if output.count > 4, output[4] == 0x2C, cloudWaitCanEnd { cloudMode = false }
+            // Page 2C: 7 starts the wait again, the other values Home sends end it.
+            if output.count > 6, output[4] == 0x2C {
+                if output[6] == 7 { cloudMode = true } else if cloudWaitCanEnd { cloudMode = false }
+            }
             return good([])
         case 0x24:
             // The descriptor's width in 1/1200 in, at 0x0E after the 8-byte header.

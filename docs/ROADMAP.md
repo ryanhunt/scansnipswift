@@ -64,8 +64,9 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 5. **iX100 over USB [HW]:** done for colour on macOS (`USBScanner`, checked 2026-11-29 at 150 dpi). Grey and
    black and white are made from colour on the device (as Scan does for the iX500); not yet checked on
    hardware. Next: check them and the other resolutions on hardware, several sheets in one scan, the scanner's
-   own grey and line-art modes, reading the VPD page for the scanner's limits, ending ScanSnap Cloud's wait is done (from a USB capture of ScanSnap Home, checked 2026-11-29),
-   and iPadOS through DriverKit.
+   own grey and line-art modes, reading the VPD page for the scanner's limits, and iPadOS through DriverKit.
+   Done: ending ScanSnap Cloud's wait before a scan and restarting it after (from USB captures of ScanSnap Home
+   starting and quitting; checked on hardware 2026-11-29).
 6. **Pairing and Wi-Fi setup [HW]:** over USB, SEND DIAGNOSTIC with 16-byte ASCII commands (`CLR HOSTID
    ADATA`, `REG HOSTID DATA `, `SETUP NET …`), per open-scansnap's notes; over Wi-Fi, control command 0x40
    carries the same setup commands (ScanSnap Manager has parallel USB and network versions of each). Pairing

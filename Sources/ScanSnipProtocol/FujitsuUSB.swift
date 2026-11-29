@@ -135,6 +135,12 @@ extension FujitsuUSB {
     /// is turned off (checked 2026-11-29, also without `END WAITING SCAN`). What the page's bytes mean is not known.
     public static let cloudWaitModePages: [[UInt8]] = [5, 0, 1, 6].map { [0, 0, 0, 0, 0x2C, 6, $0, 0, 0, 0, 0, 0] }
 
+    /// The data of the MODE SELECT (page `2C`, first byte 7) ScanSnap Home for Windows sends when it quits, which
+    /// puts the iX100 back to waiting to scan for ScanSnap Cloud: about 2 s later the hardware status flag sets
+    /// again and the Scan button turns purple (USB capture, and checked from a Mac, 2026-11-29). Home then sends
+    /// MODE SELECT page `3A` with `c0 11`, which was not needed for this.
+    public static let resumeCloudWaitModePage: [UInt8] = [0, 0, 0, 0, 0x2C, 6, 7, 0, 0, 0, 0, 0]
+
     /// Whether the 32-byte hardware status (`Command.hardwareStatus`) says the scanner is waiting to scan for
     /// ScanSnap Cloud: byte 16 bit 2 (`84` before `END WAITING SCAN`, `80` after, on an iX100).
     public static func isWaitingToScan(hardwareStatus status: [UInt8]) -> Bool {

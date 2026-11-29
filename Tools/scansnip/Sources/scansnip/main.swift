@@ -142,6 +142,7 @@ do {
             case .pageRead(let page, let lines): print("page \(page + 1): \(lines) lines")
             case .blankSheetSkipped: print("a sheet came back with no image")
             case .endedCloudWaiting: print("the scanner was waiting for ScanSnap Cloud: ended the wait")
+            case .resumedCloudWaiting: print("put the scanner back to waiting for ScanSnap Cloud")
             case .finishing: print("ending the job")
             case .hardwareStatus(let bytes):
                 if showStatus { print("hardware status: " + bytes.map { String(format: "%02x", $0) }.joined(separator: " ")) }
