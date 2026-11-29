@@ -34,6 +34,10 @@ public actor USBScanner {
         public var nextSheetTimeout: Duration = .seconds(10)
         /// How often to read the paper sensor while waiting for a sheet.
         public var pollInterval: Duration = .milliseconds(200)
+        /// If a scan had to end the scanner's wait for ScanSnap Cloud, put it back to waiting when the scan ends,
+        /// as ScanSnap Home does when it quits, so the Scan button sends to the cloud again. Otherwise the wait
+        /// stays ended until the scanner is turned off.
+        public var resumesCloudWaiting = true
         /// Called as a scan moves along. Called on the scanner's actor: hop to the main actor for UI state.
         public var onProgress: (@Sendable (Progress) -> Void)?
 
@@ -82,6 +86,8 @@ public actor USBScanner {
         case blankSheetSkipped
         /// The scanner was waiting to scan for ScanSnap Cloud; the wait was ended, as ScanSnap Home does.
         case endedCloudWaiting
+        /// The scanner was put back to waiting for ScanSnap Cloud at the end of the scan.
+        case resumedCloudWaiting
         /// Ending the job.
         case finishing
         /// The first 8 bytes of the hardware status whenever they change, for diagnosis.
@@ -117,6 +123,7 @@ public actor USBScanner {
     private var scanning = false
     private var stopRequested = false
     private var jobStarted = false
+    private var endedCloudWait = false
     private var lastStatus: [UInt8] = []
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     /// Sheets that came back with no image during the last scan.
@@ -190,6 +197,7 @@ public actor USBScanner {
             await finish(cleanly: false)
             continuation.finish(throwing: error)
         }
+        await resumeCloudWaiting()
         scanning = false
         let waiters = idleWaiters
         idleWaiters = []
@@ -225,7 +233,20 @@ public actor USBScanner {
         for page in FujitsuUSB.cloudWaitModePages {
             try await command("MODE SELECT", FujitsuUSB.Command.modeSelect(length: page.count), output: page)
         }
+        endedCloudWait = true
         report(.endedCloudWaiting)
+    }
+
+    /// Puts the scanner back to waiting for ScanSnap Cloud if this scan ended the wait and the configuration asks
+    /// for it. After the job has ended; with a short timeout, since the scan's outcome no longer depends on it.
+    private func resumeCloudWaiting() async {
+        guard endedCloudWait else { return }
+        endedCloudWait = false
+        guard configuration.resumesCloudWaiting else { return }
+        let page = FujitsuUSB.resumeCloudWaitModePage
+        let result = try? await channel.run(FujitsuUSB.Command.modeSelect(length: page.count), output: page,
+                                            inputLength: 0, timeout: .seconds(3))
+        if result?.status.isGood == true { report(.resumedCloudWaiting) }
     }
 
     /// Polls the paper sensor until a sheet is loaded (true) or the time passes (false).

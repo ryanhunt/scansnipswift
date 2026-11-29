@@ -107,6 +107,8 @@ import Testing
             [0, 0, 0, 0, 0x2C, 0x06, 0x01, 0, 0, 0, 0, 0],
             [0, 0, 0, 0, 0x2C, 0x06, 0x06, 0, 0, 0, 0, 0],
         ])
+        // Home's quit: the same page with 7.
+        #expect(FujitsuUSB.resumeCloudWaitModePage == [0, 0, 0, 0, 0x2C, 0x06, 0x07, 0, 0, 0, 0, 0])
     }
 }
 
