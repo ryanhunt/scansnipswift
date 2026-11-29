@@ -307,7 +307,7 @@ DIAGNOSTIC RESULTS (`1C`).
 
 ## Notes from scansnipswift
 
-What the iX500 does on real hardware, with the firmware version and date.
+None yet. Record what the iX500 and iX100 do on real hardware here, with the firmware version and date.
 
 What ScanSnap Manager 7.2.70's files say about both models (consumables, capabilities, power settings,
 Wi-Fi setup) is in docs/PROTOCOL-iX100-WiFi.md, "What ScanSnap Manager's files say"; it was not checked on
