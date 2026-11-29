@@ -49,6 +49,22 @@ enum BulkCommand {
     }
 }
 
+extension BulkCommand {
+    /// Reads and drops whatever the scanner still holds for a session that ended mid-command (an app killed while
+    /// reading a page): until that is read, the scanner refuses every new command (writes time out), and reading it
+    /// in pieces smaller than it sends overruns. Reads of `transferSize` until one times out or comes back empty;
+    /// returns the bytes dropped (0 on a scanner with nothing pending, after one `timeout`).
+    static func drain(on pipes: some BulkPipes, transferSize: Int, timeout: TimeInterval = 0.3,
+                      maximum: Int = 256 << 20) -> Int {
+        var dropped = 0
+        while dropped < maximum {
+            guard let chunk = try? pipes.read(transferSize, timeout: timeout), !chunk.isEmpty else { break }
+            dropped += chunk.count
+        }
+        return dropped
+    }
+}
+
 /// A Boolean behind a lock.
 final class LockedFlag: @unchecked Sendable {
     private let lock = NSLock()

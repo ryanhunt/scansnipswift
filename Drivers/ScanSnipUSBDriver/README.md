@@ -4,7 +4,7 @@ A DriverKit driver extension that lets an iPad app use a ScanSnap over USB. iPad
 the app ships this driver, the user turns it on in Settings, and `DriverKitChannel` (in `ScanSnipUSB`) talks to
 it. `USBScanner` runs on that channel unchanged.
 
-> **Status: works on one iPad, at 150 dpi.** On an iPad Pro 12.9-inch (5th generation, M1) with iPadOS 27.2.1, with the
+> **Status: works on one iPad.** On an iPad Pro 12.9-inch (5th generation, M1) with iPadOS 27.2.1, with the
 > iX100 on the iPad's USB-C port through a USB-C to micro-B cable (2026-11-29):
 > - the driver loaded and matched the iX100;
 > - the demo app connected, and INQUIRY, the limits page and the hardware status took 74 ms;
@@ -14,8 +14,24 @@ it. `USBScanner` runs on that channel unchanged.
 >   (made from grey on the device: 1 bit per pixel, 102 KB). A thin ballpoint line came through broken in places at
 >   the default threshold (128), as the same conversion does on a Mac.
 >
-> **Not yet checked on hardware:** 200 to 600 dpi, several sheets in one job, unplugging
-> mid-scan, an app killed mid-scan, a device reset, the iX500 (not matched yet), and macOS (it builds there,
+> - colour at 300 dpi (2550 × 1271, 9.7 MB) and 600 dpi (5100 × 2529, 38.7 MB in 7.8 s, about 5 MB/s), and three
+>   sheets in one job at 150 dpi (2026-11-29, after the FastFoto driver had been on the iPad; ours replaced it with a
+>   higher `CFBundleVersion`).
+>
+> **Seen on the iPad, not explained:** that afternoon the iX100 often dropped off USB by itself and came back seconds
+> later (a new driver instance, a new registry entry ID; the old driver process sometimes stayed), while polling for a
+> sheet, just after ScanSnap Cloud's wait ended, or as a read began. Its battery read 99%; reseating the cable did not
+> stop it. The transfer in flight fails with `0xE00002ED` (not responding) or `0xE00002D8` (not ready), or a call on a
+> connection opened just before with `0x10000003` (`MACH_SEND_INVALID_DEST`); `DriverKitChannel` reports all three as
+> "dropped off USB", and the next scan works. Earlier the same day four scans in a row had no drop-off.
+>
+> **An app killed mid-scan** (SIGKILL while reading a 600 dpi page) left the scanner holding the rest of the page: the
+> next session's first read overran (`0xE00002E8`) and every write after it timed out, until the scanner dropped off
+> USB and came back. `DriverKitChannel` now reads and drops anything pending, in 1 MiB reads, before its first command
+> (`bytesDroppedAtStart`; it costs one 0.3 s read on a scanner with nothing pending). Tested against a fake; two
+> attempts to confirm it on hardware were spoiled by drop-offs and the kill's timing.
+>
+> **Not yet checked on hardware:** that recovery, deliberately unplugging mid-scan, a device reset, the iX500 (not matched yet), and macOS (it builds there,
 > but `IOUSBHostChannel` needs no driver).
 
 ## Where it works

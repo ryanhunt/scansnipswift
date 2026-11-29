@@ -293,9 +293,16 @@ final class ScanModel: ObservableObject {
     private func openUSB() -> DriverKitChannel? {
         let driver = DriverKitChannel.defaultDriverBundleID ?? "?"
         write("USB: driver \(driver) " + (DriverKitChannel.isScannerConnected() ? "running" : "not running"))
+        for line in DriverKitChannel.describeDriverServices() { write("USB:   service \(line)") }
         do {
             let channel = try DriverKitChannel.open()
             write("USB: connected to the driver")
+            Task { [weak self] in
+                // known after the first command; logged a moment later
+                try? await Task.sleep(for: .seconds(2))
+                let dropped = channel.bytesDroppedAtStart
+                if dropped > 0 { self?.write("USB: dropped \(dropped) bytes an earlier session left behind") }
+            }
             return channel
         } catch {
             write("USB: \(error)")

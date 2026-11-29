@@ -30,6 +30,15 @@ public final class DriverKitChannel: SCSIChannel, BulkPipes, @unchecked Sendable
         ssusb_driver_present(driverBundleID)
     }
 
+    /// For diagnosis: one line per registered driver service, with its registry entry ID. A different ID from one
+    /// connection to the next means the scanner dropped off USB and came back in between.
+    public static func describeDriverServices(driverBundleID: String? = defaultDriverBundleID) -> [String] {
+        var buffer = [CChar](repeating: 0, count: 4096)
+        _ = ssusb_describe_services(driverBundleID, &buffer, buffer.count)
+        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            .split(separator: "\n").map(String.init)
+    }
+
     /// Connects to the driver. Only one connection at a time: a second gets "in use".
     public static func open(driverBundleID: String? = defaultDriverBundleID) throws -> DriverKitChannel {
         var connection: ssusb_connection_t = 0
@@ -44,6 +53,17 @@ public final class DriverKitChannel: SCSIChannel, BulkPipes, @unchecked Sendable
     private let connection: ssusb_connection_t
     private let queue = DispatchQueue(label: "scansnip.driverkit")
     private let closed = LockedFlag()
+    private let drained = LockedFlag()
+    private let droppedLock = NSLock()
+    private var dropped = 0
+
+    /// Bytes left by an earlier session (an app killed mid-scan) that the first command read and dropped before
+    /// starting. Checked on an iX100 on an iPad, 2026-11-29: without this, the next session's first read overran
+    /// and every write after it timed out.
+    public var bytesDroppedAtStart: Int {
+        droppedLock.lock(); defer { droppedLock.unlock() }
+        return dropped
+    }
 
     private init(connection: ssusb_connection_t) {
         self.connection = connection
@@ -56,6 +76,11 @@ public final class DriverKitChannel: SCSIChannel, BulkPipes, @unchecked Sendable
     public func run(_ cdb: [UInt8], output: [UInt8], inputLength: Int, timeout: Duration) async throws -> SCSIResult {
         try await onQueue { [self] in
             guard !closed.value else { throw ScannerError.connectionClosed("USB channel closed") }
+            if !drained.value {
+                drained.value = true
+                let count = BulkCommand.drain(on: self, transferSize: Int(SSUSB_MAX_TRANSFER))
+                droppedLock.lock(); dropped = count; droppedLock.unlock()
+            }
             return try BulkCommand.run(cdb, output: output, inputLength: inputLength, timeout: timeout.timeInterval,
                                        on: self, maximumTransfer: Int(SSUSB_MAX_TRANSFER))
         }
@@ -120,7 +145,11 @@ public final class DriverKitChannel: SCSIChannel, BulkPipes, @unchecked Sendable
         static let aborted: UInt32 = 0xE000_02EB
         static let notAttached: UInt32 = 0xE000_02D9
         static let noDevice: UInt32 = 0xE000_02C0
-        static let offline: UInt32 = 0xE000_02F1
+        static let offline: UInt32 = 0xE000_02D7
+        static let notReady: UInt32 = 0xE000_02D8
+        static let notResponding: UInt32 = 0xE000_02ED
+        /// `MACH_SEND_INVALID_DEST`: the driver instance behind this connection has gone (the scanner re-enumerated).
+        static let invalidDestination: UInt32 = 0x1000_0003
         static let overrun: UInt32 = 0xE000_02E8
         static let usbTransactionTimeout: UInt32 = 0xE000_4051
         /// `MIG_SERVER_DIED`: the driver process went away mid-call (it crashed, or was replaced).
@@ -138,6 +167,10 @@ public final class DriverKitChannel: SCSIChannel, BulkPipes, @unchecked Sendable
             return .network("The scanner's USB driver is in use by another connection (\(hex)).")
         case IOReturn.notAttached, IOReturn.noDevice, IOReturn.offline, IOReturn.aborted:
             return .connectionClosed("\(operation): the scanner was unplugged, switched off or went to sleep (\(hex))")
+        case IOReturn.notReady, IOReturn.notResponding, IOReturn.invalidDestination:
+            // Seen on an iPad when the iX100 dropped off USB by itself and came back seconds later (2026-11-29).
+            return .connectionClosed("\(operation): the scanner dropped off USB; it usually comes back within a few "
+                                     + "seconds, so try again (\(hex))")
         case IOReturn.serverDied:
             return .connectionClosed("\(operation): the ScanSnip driver stopped (\(hex)); unplug the scanner and plug it in again")
         case IOReturn.overrun:
