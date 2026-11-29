@@ -62,7 +62,10 @@ import ScanSnipScanner
 
     @Test func scansSeveralSheets() async throws {
         let device = SimulatedUSBScanner(sheets: [5, 8])
-        let pages = try await pages(USBScanner(channel: device, configuration: configuration()))
+        // The second sheet loads after a few polls; 50 ms for them was too short on a busy CI runner.
+        var configuration = configuration()
+        configuration.nextSheetTimeout = .seconds(2)
+        let pages = try await pages(USBScanner(channel: device, configuration: configuration))
         #expect(pages.map(\.index) == [0, 1])
         #expect(pages.map(\.height) == [5, 8])
     }
