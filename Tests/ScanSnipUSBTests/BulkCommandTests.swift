@@ -124,6 +124,10 @@ final class FakePipes: BulkPipes, @unchecked Sendable {
             Issue.record("kIOReturnNotAttached should close the connection")
             return
         }
+        guard case .connectionClosed = DriverKitChannel.error("USB read", Int32(bitPattern: 0xE000_02F1)) else {
+            Issue.record("kIOReturnOffline should close the connection")
+            return
+        }
         guard case .network(let other) = DriverKitChannel.error("USB read", Int32(bitPattern: 0xE000_02BC)) else {
             Issue.record("other codes are network errors")
             return

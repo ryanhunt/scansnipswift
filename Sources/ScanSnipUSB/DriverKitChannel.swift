@@ -120,6 +120,7 @@ public final class DriverKitChannel: SCSIChannel, BulkPipes, @unchecked Sendable
         static let aborted: UInt32 = 0xE000_02EB
         static let notAttached: UInt32 = 0xE000_02D9
         static let noDevice: UInt32 = 0xE000_02C0
+        static let offline: UInt32 = 0xE000_02F1
         static let overrun: UInt32 = 0xE000_02E8
         static let usbTransactionTimeout: UInt32 = 0xE000_4051
         /// `MIG_SERVER_DIED`: the driver process went away mid-call (it crashed, or was replaced).
@@ -135,7 +136,7 @@ public final class DriverKitChannel: SCSIChannel, BulkPipes, @unchecked Sendable
             return .timedOut(operation)
         case IOReturn.exclusiveAccess:
             return .network("The scanner's USB driver is in use by another connection (\(hex)).")
-        case IOReturn.notAttached, IOReturn.noDevice, IOReturn.aborted:
+        case IOReturn.notAttached, IOReturn.noDevice, IOReturn.offline, IOReturn.aborted:
             return .connectionClosed("\(operation): the scanner was unplugged, switched off or went to sleep (\(hex))")
         case IOReturn.serverDied:
             return .connectionClosed("\(operation): the ScanSnip driver stopped (\(hex)); unplug the scanner and plug it in again")

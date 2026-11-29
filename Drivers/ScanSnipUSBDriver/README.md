@@ -103,5 +103,6 @@ authorisation.
 
    `-autoUSB scan` starts a scan instead. The log is `Documents/scansnip-log.txt` (`devicectl device copy from
    --domain-type appDataContainer`), and pages are saved there as PNG.
-4. Turn the driver on, plug the scanner into the iPad and wake it. `xcrun devicectl device info processes` lists
+4. Turn the driver on, plug the scanner into the iPad and wake it. (A hub with power passthrough keeps the iPad
+   charged; the iPad's battery ran flat during long USB sessions with the FastFoto driver.) `xcrun devicectl device info processes` lists
    `ScanSnipUSBDriver` while it runs; the process exists only while a scanner is attached.
