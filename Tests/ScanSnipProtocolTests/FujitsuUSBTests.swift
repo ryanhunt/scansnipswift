@@ -39,6 +39,21 @@ import Testing
         #expect(FujitsuUSB.Command.readImage(length: 259_896) == [0x28, 0, 0, 0, 0, 0, 0x03, 0xF7, 0x38, 0])
     }
 
+    // The iX100 scanned at each of these on 2026-11-29 and its pages were 1700, 2550 and 5100 pixels wide. Worked
+    // by hand: 8.5 in is 1700, 2550 and 5100 pixels (all even), 10200 = 0x27D8 in 1/1200 in; 14 in is 16800 =
+    // 0x41A0. A read of up to 0x40000 bytes holds 51 lines of 5100 bytes, 34 of 7650 or 17 of 15300: 260100 bytes
+    // each time.
+    @Test(arguments: [(200, 1700, 2800, [0x00, 0xC8] as [UInt8]), (300, 2550, 4200, [0x01, 0x2C]), (600, 5100, 8400, [0x02, 0x58])])
+    func windowAtOtherResolutions(resolution: Int, width: Int, lines: Int, resolutionBytes: [UInt8]) {
+        let window = FujitsuUSB.Window(resolution: resolution)
+        #expect(window.widthPixels == width && window.maximumLines == lines && window.bytesPerLine == width * 3)
+        #expect(window.readLength() == 260_100)
+        let data = window.windowData
+        #expect(Array(data[10..<14]) == resolutionBytes + resolutionBytes)
+        #expect(Array(data[22..<30]) == [0x00, 0x00, 0x27, 0xD8, 0x00, 0x00, 0x41, 0xA0])
+        #expect(Array(window.preReadData[16..<20]) == resolutionBytes + resolutionBytes)
+    }
+
     @Test func preReadData() {
         let data = FujitsuUSB.Window(resolution: 150).preReadData
         #expect(data.count == 32)
