@@ -77,6 +77,9 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   only over USB, with SEND DIAGNOSTIC commands (`CLR HOSTID ADATA`, then `REG HOSTID DATA `); pairing clears
   the table, so it evicts every other computer. An unknown host ID gets −7. ScanSnap Home's host ID for a
   Mac is its `en1` (else `en0`) MAC shifted left 16 bits (`VENS.hostID(mac:)`).
+- **A renamed iX500 hides its serial** (2026-11-30): after ScanSnap Home's setup named it `ix500`, discovery
+  announced that name, so the factory password cannot be derived; pass `Configuration.password`. Keep the
+  password in the keychain (`security add-generic-password -a scansnip -s scansnip-ix500 -w`), never in chat.
 - **Mobile registrations skip the host table.** The ScanSnap iOS app registers with reserve mode 1 (body
   offset 4) and a zero host ID, and the scanner checks only the password (`Registrant.mobile`). Reserve mode
   0 without pairing gets −6. Checked on the iX100 (firmware 0V00); not yet on the iX500.

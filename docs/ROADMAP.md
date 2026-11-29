@@ -49,7 +49,8 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
    (iX500 `132B`, checked 2026-11-30; iX100 `13F4`), and the iX500's INQUIRY, limits page and hardware status
    over USB.
 2. **Wi-Fi client, the rest:** the iX500's scan sequence (two sides, `E9`, image information, `D6` on a new
-   connection) once it is back on the desk; registering as a paired host (`VENS.hostID`) for
+   connection): written (`WiFiScanner.scan(_:includeBacks:)`) and tested against a simulator, **not yet checked
+   on hardware** (needs the scanner's password; discovery and a refused registration were checked 2026-11-30); registering as a paired host (`VENS.hostID`) for
    Macs paired by ScanSnap Home; whether a `D4` byte controls the empty blank-sheet reads (capture the app
    with blank-page removal off); a `status` command in `scansnip`.
 3. **iOS, the rest:** whether a TestFlight or App Store build can broadcast without the multicast

@@ -596,3 +596,23 @@ against them first), the reads again, then `SETUP NET END`. The session took 10.
 network before and after, the settings file came back unchanged, the host table still held its one computer,
 and the scanner answered Wi-Fi discovery at the same address afterwards. Only a WPA2/AES network with `WifiMode`
 0 is re-applied, the only case seen.
+
+### Over Wi-Fi
+
+Checked from a Mac on 2026-11-30 (firmware 0U00, `scansnip discover` and `info`), after ScanSnap Home for Windows
+had set the scanner up again:
+
+- **Discovery** answered a broadcast: interface version 6, a registered host (the Windows computer Home paired),
+  state 2 while the USB cable was in this Mac and 1 a few minutes after it was unplugged, matching the notes
+  above.
+- **Renaming hides the serial** (open question 8): Home's setup named the scanner `ix500`, and that is the name
+  discovery announces, with no `iX500-<serial>`. The factory password cannot then be worked out from discovery
+  (`Announcement.factoryPassword` is nil), and the client needs `Configuration.password`.
+- **A mobile registration** (reserve mode 1, zero host ID, a made-up client MAC) with the factory password was
+  answered −3 (wrong password), not −6 or −7: the iX500 checked the password rather than the host table, as the
+  iX100 does. This scanner's password had been changed from the factory one; a registration with the right
+  password, and so the scan sequence, is not yet checked.
+
+`WiFiScanner.scan(_:includeBacks:)` runs the scan sequence above (start, window, parameters, then per sheet a feed,
+the front and back reads and the image information, `D6` on a new connection), checked only against the
+simulator in the tests so far.
