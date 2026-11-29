@@ -1,9 +1,13 @@
 name: CI
 
+# Changes only to notes (Markdown, docs/, LICENSE) build nothing, so they skip CI. No check is required to merge,
+# so a skipped run does not block a pull request.
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
   pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
 
 jobs:
   test:
