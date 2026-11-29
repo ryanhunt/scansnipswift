@@ -407,10 +407,11 @@ Entries came sorted by signal, strongest first.
 
 The key is not sent in the clear. It is ASCII decimal digits, three per character (192 = 64 characters at
 most), the shape of the registration password's encoding (`VENS.encodedPassword`: `key[i] + character + 11`
-as three digits). Decoded with open-scansnap's iX500 key (`aQweSr…`) every character comes out printable ASCII;
-with the registration key (`pFusCANsNapFiPfu`) some come out below zero or above 127. So open-scansnap's note
-holds: the passphrase is encoded like the registration password, with the 64-character iX500 key. The same
-digits appear as `SecKey` in the settings file afterwards.
+as three digits). Decoded with open-scansnap's iX500 key (`aQweSr…`), it gives exactly the network's
+passphrase: the maintainer checked the decoded key against it (2026-11-30). With the registration key
+(`pFusCANsNapFiPfu`) some characters come out below zero or above 127. So open-scansnap's note holds: the
+passphrase is encoded like the registration password, with the 64-character iX500 key, the character at
+position `i` using key character `i`. The same digits appear as `SecKey` in the settings file afterwards.
 
 **`0x07`, network state** (560 bytes; most fields are text that look like Linux `iwconfig` output):
 
