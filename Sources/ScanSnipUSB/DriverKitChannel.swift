@@ -59,7 +59,8 @@ public final class DriverKitChannel: SCSIChannel, BulkPipes, @unchecked Sendable
 
     /// Bytes left by an earlier session (an app killed mid-scan) that the first command read and dropped before
     /// starting. Checked on an iX100 on an iPad, 2026-11-29: without this, the next session's first read overran
-    /// and every write after it timed out.
+    /// and every write after it timed out; with it, a kill 3 s into a 600 dpi page left 260 KB to drop and the
+    /// next session ran normally.
     public var bytesDroppedAtStart: Int {
         droppedLock.lock(); defer { droppedLock.unlock() }
         return dropped
