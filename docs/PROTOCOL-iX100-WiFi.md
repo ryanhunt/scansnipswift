@@ -309,6 +309,10 @@ in order: `F1 00`, `1D` pre-read (32 bytes), MODE SELECT pages `3C` (automatic l
   200, 300 and 600 dpi in colour (2026-11-29): pages 1700, 2550 and 5100 pixels wide, as the window asks, reading
   51, 34 and 17 lines at a time. At 600 dpi a pen line showed no colour fringes, so the colour lines need no
   realigning there.
+- Several sheets in one job (2026-11-29): the iX100 takes one sheet at a time, so the sheets went in one after
+  another, each within the wait for the next sheet. Three sheets came back as three pages in the order fed,
+  about 5 s apart. `USBScanner` sends the whole setup again (feeder, pre-read, mode pages, SET WINDOW, gamma,
+  lamp) before each sheet's feed (`31 01`); the job ended when no sheet came within the wait.
 
 Byte 4 of the hardware status read `80` with no sheet and `00` once the sheet was being loaded.
 

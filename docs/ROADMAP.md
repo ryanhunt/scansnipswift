@@ -62,9 +62,9 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
    `FujitsuSCSIOverUSB/` and SANE's documentation; **write the code fresh**, since parts of Scan's USB layer
    are GPL-derived. Hardware JPEG gives one stream per side on the iX500.
 5. **iX100 over USB [HW]:** done on macOS (`USBScanner`), checked 2026-11-29: colour, grey and black and white
-   at 150 dpi, and colour at 200, 300 and 600 dpi. Grey and black and white are made from colour on the device
-   (as Scan does for the iX500). Next: several sheets in one scan on hardware, the scanner's own grey and
-   line-art modes, reading the VPD page for the scanner's limits, and iPadOS through DriverKit.
+   at 150 dpi, colour at 200, 300 and 600 dpi, and three sheets fed one after another in one job. Grey and
+   black and white are made from colour on the device (as Scan does for the iX500). Next: the scanner's own grey
+   and line-art modes, reading the VPD page for the scanner's limits, and iPadOS through DriverKit.
    Done: ending ScanSnap Cloud's wait before a scan and restarting it after (from USB captures of ScanSnap Home
    starting and quitting; checked on hardware 2026-11-29).
 6. **Pairing and Wi-Fi setup [HW]:** over USB, SEND DIAGNOSTIC with 16-byte ASCII commands (`CLR HOSTID
