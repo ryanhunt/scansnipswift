@@ -118,8 +118,11 @@ let scanner = USBScanner(channel: channel, configuration: .init(resolution: 300)
 
 It needs an iPad with an M-series chip (iPadOS 16+), not an iPhone, and a paid developer team. Checked on an iPad Pro
 12.9-inch (5th generation, M1) with iPadOS 27.2.1 on 2026-11-29: the driver loaded for the iX100, and info and a
-colour, grey and black-and-white pages at 150 dpi came over USB. Not yet checked on hardware there: other
-resolutions, several sheets, unplugging mid-scan, and recovery after an app killed mid-scan.
+colour, grey and black-and-white pages at 150 dpi, colour at 300 and 600 dpi (38.7 MB in 7.8 s), and three sheets in
+one job came over USB. On the iPad the iX100 sometimes dropped off USB and came back seconds later, mid-session;
+the scan then fails with a "dropped off USB" error and the next one works. An app killed mid-scan left the scanner
+refusing commands until its leftover data was read, so `DriverKitChannel` now reads and drops that before its first
+command; that recovery is tested against a fake but not yet confirmed on hardware.
 
 The protocol layer underneath builds and parses packets without opening sockets:
 

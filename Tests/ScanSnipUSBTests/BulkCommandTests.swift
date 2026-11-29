@@ -101,6 +101,19 @@ final class FakePipes: BulkPipes, @unchecked Sendable {
         }
     }
 
+    @Test func drainReadsWholeTransfersUntilATimeout() {
+        let pipes = FakePipes(replies: [.bytes(.init(repeating: 1, count: 4096)), .bytes(.init(repeating: 2, count: 1000)),
+                                        .failure(.timedOut("fake read"))])
+        #expect(BulkCommand.drain(on: pipes, transferSize: 4096) == 5096)
+        #expect(pipes.readLengths == [4096, 4096, 4096])
+    }
+
+    @Test func drainOnAScannerWithNothingPendingCostsOneRead() {
+        let pipes = FakePipes(replies: [])
+        #expect(BulkCommand.drain(on: pipes, transferSize: 1 << 20) == 0)
+        #expect(pipes.readLengths == [1 << 20])
+    }
+
     @Test func aShortStatusPacketIsAProtocolError() {
         let pipes = FakePipes(replies: [.bytes([0x53, 0, 0])])
         #expect(throws: ScannerError.protocolError(.truncated(expected: 13, actual: 3))) {
@@ -124,9 +137,16 @@ final class FakePipes: BulkPipes, @unchecked Sendable {
             Issue.record("kIOReturnNotAttached should close the connection")
             return
         }
-        guard case .connectionClosed = DriverKitChannel.error("USB read", Int32(bitPattern: 0xE000_02F1)) else {
+        guard case .connectionClosed = DriverKitChannel.error("USB read", Int32(bitPattern: 0xE000_02D7)) else {
             Issue.record("kIOReturnOffline should close the connection")
             return
+        }
+        for code: UInt32 in [0xE000_02D8, 0xE000_02ED, 0x1000_0003] {
+            guard case .connectionClosed(let dropped) = DriverKitChannel.error("USB read", Int32(bitPattern: code)) else {
+                Issue.record("\(code) should say the scanner dropped off")
+                continue
+            }
+            #expect(dropped.contains("dropped off USB"))
         }
         guard case .network(let other) = DriverKitChannel.error("USB read", Int32(bitPattern: 0xE000_02BC)) else {
             Issue.record("other codes are network errors")

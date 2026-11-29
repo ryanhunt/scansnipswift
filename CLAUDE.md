@@ -136,7 +136,11 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   and `DriverKitChannel` frames commands exactly as on the Mac. Only M-series iPads; never iPhone. Read
   `Drivers/ScanSnipUSBDriver/README.md` before changing the driver (buffers mapped read-only that crash it,
   signing). The driver's process exists only while a scanner is attached: "not connected" is first a cable, power or
-  sleep problem. Raise `SCANSNIP_DRIVER_VERSION` to replace a running driver. The maintainer's local build reuses
+  sleep problem. Raise `SCANSNIP_DRIVER_VERSION` to replace a running driver (above whatever another project last
+  installed under the same IDs). On the iPad the iX100 sometimes drops off USB by itself and returns seconds later
+  (`0xE00002ED`, `0xE00002D8`, `0x10000003`; a new driver registry entry ID): not a protocol bug, retry. An app
+  killed mid-read leaves the rest of the page queued: the next first read overruns and writes time out until it is
+  read (hence the drain in `DriverKitChannel`). The maintainer's local build reuses
   the bundle IDs of another project's DriverKit harness, whose profiles exist; new IDs need one build in Xcode's GUI.
 - **Capturing the iOS app:** with the iPhone on USB, `rvictl -s <UDID>` (UDID from `xcrun devicectl list
   devices`) adds interface `rvi0`; the user runs `sudo tcpdump -i rvi0 -s 0 -w captures/<name>.pcap` (BPF

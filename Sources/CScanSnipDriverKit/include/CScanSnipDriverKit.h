@@ -24,6 +24,10 @@ typedef uint32_t ssusb_connection_t;
 /// class SSUSB_DRIVER_CLASS.
 bool ssusb_driver_present(const char *serverName);
 
+/// For diagnosis: one line per registered driver service ("entry <registry entry ID> busy <n>"), written into `out`
+/// (NUL-terminated, truncated to `capacity`). A new entry ID means the scanner re-enumerated. Returns the count.
+int ssusb_describe_services(const char *serverName, char *out, size_t capacity);
+
 /// Opens a connection to the driver's user client. Returns kIOReturnNotFound (0xE00002F0) when no driver service
 /// is registered: no scanner is plugged in, or the driver is not enabled.
 ssusb_return_t ssusb_open(const char *serverName, ssusb_connection_t *connection);

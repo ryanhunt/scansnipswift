@@ -5,6 +5,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <mach/mach.h>
+#include <stdio.h>
 
 /// IOUserService entries whose IOUserClass is the driver's class (and IOUserServerName, when given). A driver
 /// extension's service is registered as an IOUserService carrying its personality's properties.
@@ -31,6 +32,31 @@ static io_service_t find_service(const char *serverName) {
     CFMutableDictionaryRef dict = matching(serverName);
     if (!dict) return IO_OBJECT_NULL;
     return IOServiceGetMatchingService(kIOMainPortDefault, dict);  // consumes dict
+}
+
+int ssusb_describe_services(const char *serverName, char *out, size_t capacity) {
+    if (capacity > 0) out[0] = 0;
+    CFMutableDictionaryRef dict = matching(serverName);
+    if (!dict) return 0;
+    io_iterator_t iterator = IO_OBJECT_NULL;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, dict, &iterator) != KERN_SUCCESS) return 0;
+    int count = 0;
+    size_t used = 0;
+    io_service_t service;
+    while ((service = IOIteratorNext(iterator)) != IO_OBJECT_NULL) {
+        uint64_t entry = 0;
+        IORegistryEntryGetRegistryEntryID(service, &entry);
+        uint32_t busy = 0;
+        IOServiceGetBusyState(service, &busy);
+        if (used < capacity) {
+            int n = snprintf(out + used, capacity - used, "entry %llu busy %u\n", (unsigned long long)entry, busy);
+            if (n > 0) used += (size_t)n;
+        }
+        count++;
+        IOObjectRelease(service);
+    }
+    IOObjectRelease(iterator);
+    return count;
 }
 
 bool ssusb_driver_present(const char *serverName) {
