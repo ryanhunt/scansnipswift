@@ -24,6 +24,21 @@ public enum FujitsuUSB {
         return block
     }
 
+    /// The CDB inside a command block, or nil if `block` is not one (31 bytes starting `0x43`). Its length comes
+    /// from the opcode's SCSI group: 6 bytes for 0x00–0x1F, 16 for 0x80–0x9F, 12 for 0xA0–0xBF, otherwise 10
+    /// (Fujitsu's vendor commands, such as `C2` and `F1`, are 10 bytes).
+    public static func cdb(inCommandBlock block: [UInt8]) -> [UInt8]? {
+        guard block.count == commandBlockLength, block[0] == 0x43 else { return nil }
+        let opcode = block[cdbOffset]
+        let length = switch opcode {
+        case 0x00...0x1F: 6
+        case 0x80...0x9F: 16
+        case 0xA0...0xBF: 12
+        default: 10
+        }
+        return Array(block[cdbOffset..<min(commandBlockLength, cdbOffset + length)])
+    }
+
     /// The 13-byte packet after each command. Byte 0 was `0x53` ("S") on the iX100; byte 9 is the SCSI status.
     public struct StatusPacket: Sendable, Equatable {
         public static let good: UInt8 = 0
@@ -107,6 +122,23 @@ extension FujitsuUSB {
             precondition(length >= 0 && length <= 0xFF_FFFF, "A transfer length is 24 bits")
             return [UInt8(length >> 16 & 0xFF), UInt8(length >> 8 & 0xFF), UInt8(length & 0xFF)]
         }
+    }
+
+    /// The data of SEND DIAGNOSTIC `END WAITING SCAN`, which ScanSnap Home for Windows sends on finding an iX100
+    /// whose hardware status has `isWaitingToScan` set, followed by `cloudWaitModePages` (USB capture,
+    /// 2026-11-29). On its own it did not end the wait.
+    public static let endWaitingScan: [UInt8] = Array("END WAITING SCAN".utf8)
+
+    /// The data of the four MODE SELECT commands (page `2C`, 6 bytes, the first byte 5, 0, 1 then 6) ScanSnap Home
+    /// sends after `END WAITING SCAN`. These end an iX100's wait to scan for ScanSnap Cloud: the hardware status
+    /// flag clears, the Scan button turns from purple to blue, and paper commands work over USB until the scanner
+    /// is turned off (checked 2026-11-29, also without `END WAITING SCAN`). What the page's bytes mean is not known.
+    public static let cloudWaitModePages: [[UInt8]] = [5, 0, 1, 6].map { [0, 0, 0, 0, 0x2C, 6, $0, 0, 0, 0, 0, 0] }
+
+    /// Whether the 32-byte hardware status (`Command.hardwareStatus`) says the scanner is waiting to scan for
+    /// ScanSnap Cloud: byte 16 bit 2 (`84` before `END WAITING SCAN`, `80` after, on an iX100).
+    public static func isWaitingToScan(hardwareStatus status: [UInt8]) -> Bool {
+        status.count > 16 && status[16] & 0x04 != 0
     }
 
     /// A colour scan's area and resolution, and the data the setup commands send for it. The width is 8.5 in and

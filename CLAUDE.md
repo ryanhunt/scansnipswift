@@ -36,6 +36,7 @@ xcodebuild -scheme ScanSnip-Package -destination 'generic/platform=iOS Simulator
 swift build --package-path Tools/scansnip       # the hardware-check tool
 Tools/scansnip/.build/debug/scansnip scan <scanner IP> --trace [--dump <dir>]
 Tools/scansnip/.build/debug/scansnip usb scan --out <dir>   # iX100 on USB, plugged straight into the Mac
+Tools/scansnip/.build/debug/scansnip decode-usb captures/<file>.pcapng   # commands in a USB capture
 ```
 
 `--trace` prints each command and the shape of each reply; `--dump` also saves raw image reads. For the demo
@@ -55,6 +56,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipProtocol/VENSiX100.swift` | iX100 scan settings, the sheet-loaded bit, joining multi-read pages |
 | `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs and window data |
 | `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `IOUSBHostChannel` (macOS), the `USBScanner` actor |
+| `Sources/ScanSnipCapture/` | Tooling: reads USB captures (pcap/pcapng, USBPcap or usbmon) and rebuilds the commands; `scansnip decode-usb`, docs/CAPTURING-USB.md |
 | `Sources/ScanSnipScanner/` | The Wi-Fi client: transport protocols, Network.framework transport, discovery (`ScannerDiscovery`, BSD-socket `BroadcastBrowser`), the `WiFiScanner` actor |
 | `Tests/ScanSnipScannerTests/SimulatedScanner.swift` | An in-memory iX100 that keeps the rules learned on hardware; extend it when a new one is found |
 | `Tools/scansnip/` | A separate package: the command-line tool for checking against real scanners |
@@ -114,10 +116,12 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   13-byte status work (INQUIRY and hardware status answered), but the Wi-Fi vendor commands are refused
   (`D9`, `E7`: sense 5/20/00), so USB scanning needs Fujitsu's SCSI set. Wi-Fi stays up while USB is plugged
   in. It did not enumerate at all through a Thunderbolt dock: plug it straight into the Mac.
-- **iX100 USB scanning needs ScanSnap Cloud mode off** (checked 2026-11-29). Cloud mode is stored on the
-  scanner and switched in ScanSnap Home's Scan window over USB; while it is on (Scan button purple after
-  power-on) every paper command answers 3/80/33, even inside a `SETUP NET START` session, which only turns the
-  light blue. Switching the scanner's Wi-Fi off also lets USB scan. The iX100 sends USB lines top edge first
+- **iX100 in ScanSnap Cloud mode waits for the cloud** (checked 2026-11-29). Cloud mode is a setting on the
+  scanner; while it waits (Scan button purple after power-on, hardware status byte 16 bit 2) every paper command
+  answers 3/80/33, even inside a `SETUP NET START` session. ScanSnap Home ends the wait on finding the scanner
+  (USB capture on Windows): `END WAITING SCAN`, then four MODE SELECT page `2C` writes, and the `2C` writes alone
+  are what end it. It stays ended (blue) until the scanner is turned off. `USBScanner` does the same before a
+  scan. `END WAITING SCAN` alone looked like a fix and was not. The iX100 sends USB lines top edge first
   (no rotation) with samples inverted.
 - **ScanSnap Home's helper `SshResident` holds the USB interface** from login; quit ScanSnap Home rather than
   killing it (killing it while it held the scanner left the iX100 answering nothing until power-cycled, as

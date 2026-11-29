@@ -86,4 +86,44 @@ import Testing
         // lines come top edge first for a sheet fed top first.
         #expect(FujitsuUSB.rgbFromSamples([0, 0, 0, 255, 0, 10]) == [255, 255, 255, 0, 255, 245])
     }
+
+    @Test func cloudWaiting() {
+        // The capture's hardware status before END WAITING SCAN (byte 16 = 84) and after (80).
+        var status = [UInt8](repeating: 0, count: 32)
+        status[3] = 0x80; status[5] = 0x01; status[6] = 0x20; status[17] = 0x80; status[18] = 0x64
+        status[16] = 0x84
+        #expect(FujitsuUSB.isWaitingToScan(hardwareStatus: status))
+        status[16] = 0x80
+        #expect(!FujitsuUSB.isWaitingToScan(hardwareStatus: status))
+        #expect(!FujitsuUSB.isWaitingToScan(hardwareStatus: Array(status.prefix(16))))
+        // "END WAITING SCAN" in ASCII, 16 bytes as SEND DIAGNOSTIC names are.
+        #expect(FujitsuUSB.endWaitingScan == [0x45, 0x4E, 0x44, 0x20, 0x57, 0x41, 0x49, 0x54, 0x49, 0x4E, 0x47, 0x20,
+                                               0x53, 0x43, 0x41, 0x4E])
+        // Four 12-byte MODE SELECT data blocks: a 4-byte header of zeros, page 2C, page length 6, then 5, 0, 1 or 6
+        // and five zeros (the capture's bytes).
+        #expect(FujitsuUSB.cloudWaitModePages == [
+            [0, 0, 0, 0, 0x2C, 0x06, 0x05, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0x2C, 0x06, 0x00, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0x2C, 0x06, 0x01, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0x2C, 0x06, 0x06, 0, 0, 0, 0, 0],
+        ])
+    }
+}
+
+@Suite struct CommandBlockParsingTests {
+    @Test func readsTheCDBBackByItsGroup() {
+        // Group 0 (INQUIRY): 6 bytes; a vendor command (C2): 10 bytes, its trailing zeros included.
+        #expect(FujitsuUSB.cdb(inCommandBlock: FujitsuUSB.commandBlock([0x12, 0, 0, 0, 0x60, 0])) == [0x12, 0, 0, 0, 0x60, 0])
+        #expect(FujitsuUSB.cdb(inCommandBlock: FujitsuUSB.commandBlock([0xC2, 0, 0, 0, 0, 0, 0, 0, 0x20, 0]))
+                == [0xC2, 0, 0, 0, 0, 0, 0, 0, 0x20, 0])
+        // A 12-byte group (A0–BF) fills the block.
+        #expect(FujitsuUSB.cdb(inCommandBlock: FujitsuUSB.commandBlock([0xA8] + [UInt8](repeating: 1, count: 11)))?.count == 12)
+    }
+
+    @Test func otherBytesAreNotABlock() {
+        var block = FujitsuUSB.commandBlock([0x00, 0, 0, 0, 0, 0])
+        #expect(FujitsuUSB.cdb(inCommandBlock: Array(block.dropLast())) == nil)
+        block[0] = 0x53
+        #expect(FujitsuUSB.cdb(inCommandBlock: block) == nil)
+    }
 }

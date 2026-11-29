@@ -315,7 +315,8 @@ computer holds the scanner (ScanSnap Home open, or a `SETUP NET START` session o
 but that alone does not lift the block: inside such a session the first setup command after loading a sheet
 still answered 3/80/33. With the scanner's **Wi-Fi switch off** it lit blue and scanned over USB normally, with
 this package's `USBScanner` (`scansnip usb scan`): 1274 × 605 at 150 dpi for a short card, the job ended
-cleanly. So for USB scanning, either turn Cloud mode off in ScanSnap Home or switch Wi-Fi off on the scanner.
+cleanly. So for USB scanning, either turn Cloud mode off in ScanSnap Home or switch Wi-Fi off on the scanner,
+or end the wait over USB as ScanSnap Home does (next section), which `USBScanner` now does.
 
 The setup session over USB: SEND DIAGNOSTIC (`1D 00 00 00 10 00`) with the 16 characters `SETUP NET START ` or
 `SETUP NET END   `, then RECEIVE DIAGNOSTIC RESULTS (`1C 00 00 00 40 00`); both answered GOOD, and the 64-byte
@@ -329,6 +330,51 @@ before using USB; stopping it ourselves while it held the scanner left the scann
 timeouts left the scanner accepting no transfers (every write timed out, `0xe00002d6`) though it stayed on
 the bus; clearing the endpoint halt did not help, and closing and reopening the feed guide (which turns it off
 and on) did. The first command after the scanner wakes can also fail once; a retry works.
+
+### What ScanSnap Home sends on finding the scanner (USB capture)
+
+A USB capture on Windows (2026-11-29, USBPcap, decoded with `scansnip decode-usb`; the capture is not in the
+repository): the iX100 was plugged in in Cloud mode with ScanSnap Home quit, and stayed purple; opening ScanSnap
+Home turned it blue. Home's whole conversation, in order:
+
+1. TEST UNIT READY; INQUIRY of vital product data page `F0` (`12 01 f0 00 79 00`, then again for `0x8B` bytes);
+   standard INQUIRY (36 bytes: `FUJITSU ScanSnap iX100`, revision `0V00`).
+2. SEND DIAGNOSTIC `FIRST READ DATE ` with 11 more bytes: the computer's clock as year since 2000 (u16), month,
+   day, hour, minute and second, then a signed 32-bit number of seconds that matched the computer's time zone
+   offset with its sign flipped (UTC minus local time, as Windows counts it). All big-endian. The name suggests
+   the scanner keeps the date of its first scan; not checked.
+3. SEND DIAGNOSTIC `DEBUG,E2T,RED   `, then RECEIVE DIAGNOSTIC of 255 bytes: probably a read of a table in the
+   scanner's EEPROM ("E2"). What the bytes mean is not known.
+4. Hardware status (`C2`, 32 bytes): **byte 16 was `84`**.
+5. **SEND DIAGNOSTIC `END WAITING SCAN`** (`1d 00 00 00 10 00`, the 16 characters only, no RECEIVE): GOOD.
+6. MODE SELECT page `2C` four times (`00 00 00 00 2c 06 xx 00 00 00 00 00` with `xx` = `05`, `00`, `01`, `06`).
+   These are what end the wait (below); what the bytes mean is not known.
+7. Hardware status: **byte 16 now `80`**, and it stayed `80` for the rest of the capture.
+8. SEND DIAGNOSTIC `GET POWOFF TIME ` then RECEIVE DIAGNOSTIC of 2 bytes (`10 1e`), and `GET BTR SAVE TIM` then
+   2 bytes (`85 01`): the power-off settings, encoding not worked out.
+9. Hardware status, read over and over (113 times in about 20 seconds); byte 18 read `64` (100) throughout,
+   perhaps the battery level.
+
+**Replayed from the Mac** (2026-11-29, iX100 firmware 0V00, Wi-Fi on, Cloud mode on, ScanSnap Home quit; the
+scanner turned off and on between tries to start purple each time):
+
+| Sent | Byte 16 after | Light | Paper commands |
+|---|---|---|---|
+| `END WAITING SCAN` alone | `84` a minute later | purple | refused, 3/80/33 |
+| Home's whole sequence (with this Mac's clock in `FIRST READ DATE`) | `80` | blue | **a sheet scanned**, 1274 × 1163 at 150 dpi |
+| `END WAITING SCAN`, then the four `2C` pages | `80` | blue | not tried |
+| the four `2C` pages alone | `80` | blue | not tried |
+
+So hardware status **byte 16 bit 2 means "waiting to scan for ScanSnap Cloud"**, and the **MODE SELECT page
+`2C` writes end the wait**; `FIRST READ DATE`, the EEPROM read and `END WAITING SCAN` are not needed for it.
+The wait stays ended after the computer lets go (the light flashed blue for a minute, then stayed blue) until
+the scanner is turned off, when it starts purple again: the Cloud setting itself is unchanged. `USBScanner`
+sends what Home sends: before a scan it reads the hardware status and, if bit 2 of byte 16 is set, sends
+`END WAITING SCAN` and the four pages (`FujitsuUSB.endWaitingScan`, `FujitsuUSB.cloudWaitModePages`).
+
+Once, with a sheet already loaded, the scanner dropped off USB straight after `END WAITING SCAN` (the next
+transfer failed with `0xe00002ed`, not responding) while its light stayed purple; unplugging and replugging the
+cable brought it back.
 
 Names and messages in ScanSnap Manager 7.2.70's files (read 2026-11-29, for interoperability; no code read)
 point the same way: while the ScanSnap Cloud link is on, it will not scan over USB or Wi-Fi until that link is
@@ -413,9 +459,9 @@ access point answers; 802.11b/g/n. Tool timeouts: WPS 185 s, network 30 s, searc
 
 ## Open questions
 
-0. The USB command ScanSnap Home sends to switch Cloud mode off (a USB capture of its Scan window would show
-   it), and whether a client can see the mode before it tries to feed: the discovery state read `00800002`
-   in Cloud mode.
+0. What MODE SELECT page `2C`'s bytes mean, and which of the four writes ends the Cloud wait; what ScanSnap
+   Home's Scan window sends to change the Cloud setting itself; and whether the discovery state (`00800002` in
+   Cloud mode) shows the wait over Wi-Fi as hardware status byte 16 does over USB.
 1. `D4` combinations not captured: fixed colour with a fixed resolution, black and white at a fixed
    resolution, page sizes other than A4, the meaning of the constant bytes, and which one turns blank-page
    removal off (capture the app with "remove blank pages" off).

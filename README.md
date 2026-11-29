@@ -19,7 +19,7 @@ top.
 | Model | USB | Wi-Fi | Notes |
 |---|---|---|---|
 | iX500 (the iX500 EE is not yet checked on hardware) | planned | protocol ported (`VENS`); the client does not support it yet | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
-| iX100 | scans in colour with `USBScanner` (macOS; ScanSnap Cloud mode off or Wi-Fi switched off) | scans with `WiFiScanner` (checked from a Mac, an iPhone and an iPad) | One sheet at a time, single-sided, battery. [Notes](docs/PROTOCOL-iX100-WiFi.md). |
+| iX100 | scans in colour with `USBScanner` (macOS; ends ScanSnap Cloud's wait first) | scans with `WiFiScanner` (checked from a Mac, an iPhone and an iPad) | One sheet at a time, single-sided, battery. [Notes](docs/PROTOCOL-iX100-WiFi.md). |
 
 ## Packages
 
@@ -27,7 +27,8 @@ top.
 |---|---|
 | `ScanSnipProtocol` | Wire formats only, no I/O: the Wi-Fi protocol of the iX500 and iX100 (`VENS`: discovery, notices, registration, the SCSI tunnel, scan parameters for each model), SCSI sense data, and the model table (`ScanSnapModel`). |
 | `ScanSnipScanner` | Talks to a scanner over Wi-Fi: `ScannerDiscovery.locate` finds it (remembered address, then a broadcast search), `WiFiScanner` scans pages. iX100 only for now. |
-| `ScanSnipUSB` | Talks to a scanner over USB: `IOUSBHostChannel` opens it with Apple's IOUSBHost (macOS, no driver, no libusb), `USBScanner` scans pages as 8-bit RGB. iX100 only for now. |
+| `ScanSnipUSB` | Talks to a scanner over USB: `IOUSBHostChannel` opens it with Apple's IOUSBHost (macOS, no driver, no libusb), `USBScanner` scans pages in colour, grey or black and white (the last two made from colour on the device). iX100 only for now. |
+| `ScanSnipCapture` | Tooling, not needed by apps: reads USB captures (pcap/pcapng from USBPcap or Linux usbmon) and rebuilds the scanner commands in them (`scansnip decode-usb`; see [docs/CAPTURING-USB.md](docs/CAPTURING-USB.md)). |
 
 Requires iOS 16 / macOS 13 or later and Swift 6.
 
@@ -91,16 +92,17 @@ Over USB on a Mac:
 import ScanSnipUSB
 
 let channel = try IOUSBHostChannel.open()                          // the first ScanSnap on USB
-let scanner = USBScanner(channel: channel, configuration: .init(resolution: 300))
+let scanner = USBScanner(channel: channel, configuration: .init(resolution: 300, colorMode: .gray))
 for try await page in await scanner.scan() {
-    save(page.rgb, width: page.width, height: page.height)          // 8-bit RGB, top edge first
+    save(page.data, format: page.format, width: page.width, height: page.height)   // lines top edge first
 }
 await channel.close()
 ```
 
-An iX100 in ScanSnap Cloud mode (its Scan button purple) refuses to feed over USB: `scan` throws
-`ScannerError.paper` with `SCSISense.PaperProblem.heldByCloudOrMobile`. Turn Cloud mode off in ScanSnap Home's
-Scan window, or switch the scanner's Wi-Fi off. ScanSnap Home's background helper holds the USB connection
+An iX100 in ScanSnap Cloud mode (its Scan button purple) refuses to feed over USB until a computer ends its wait
+for the cloud. `scan` does that first, as ScanSnap Home does (checked on an iX100, 2026-11-29); the Scan button
+turns blue until the scanner is turned off. If the scanner still refuses, `scan` throws `ScannerError.paper`
+with `SCSISense.PaperProblem.heldByCloudOrMobile`. ScanSnap Home's background helper holds the USB connection
 while it runs, so quit ScanSnap Home first.
 
 The protocol layer underneath builds and parses packets without opening sockets:

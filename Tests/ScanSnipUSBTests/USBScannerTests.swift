@@ -25,8 +25,27 @@ import ScanSnipScanner
         let pages = try await pages(USBScanner(channel: device, configuration: configuration()))
         #expect(pages.count == 1)
         let page = try #require(pages.first)
-        #expect(page.width == 1274 && page.height == 70 && page.resolution == 150)
-        #expect(Array(page.rgb) == (await device.uprightPages)[0])
+        #expect(page.width == 1274 && page.height == 70 && page.resolution == 150 && page.format == .rgb8)
+        #expect(Array(page.data) == (await device.uprightPages)[0])
+    }
+
+    @Test func grayAndBlackAndWhitePagesAreMadeFromColour() async throws {
+        var gray = configuration()
+        gray.colorMode = .gray
+        let grayDevice = SimulatedUSBScanner(sheets: [4])
+        let grayPage = try #require(try await pages(USBScanner(channel: grayDevice, configuration: gray)).first)
+        #expect(grayPage.format == .gray8 && grayPage.data.count == 1274 * 4)
+        #expect(Array(grayPage.data) == PixelConversion.gray(fromRGB: (await grayDevice.uprightPages)[0]))
+
+        var blackAndWhite = configuration()
+        blackAndWhite.colorMode = .blackAndWhite(threshold: 100)
+        let device = SimulatedUSBScanner(sheets: [4])
+        let page = try #require(try await pages(USBScanner(channel: device, configuration: blackAndWhite)).first)
+        // 1274 pixels need 160 bytes a line (159.25 rounded up).
+        #expect(page.format == .blackAndWhite1 && page.data.count == 160 * 4)
+        let expected = PixelConversion.blackAndWhite(fromGray: PixelConversion.gray(fromRGB: (await device.uprightPages)[0]),
+                                                     width: 1274, threshold: 100)
+        #expect(Array(page.data) == expected)
     }
 
     @Test func runsTheSetupBeforeFeedingAndEndsTheJob() async throws {
@@ -48,9 +67,31 @@ import ScanSnipScanner
         #expect(pages.map(\.height) == [5, 8])
     }
 
-    @Test func cloudModeIsReportedAndTheScannerHalted() async throws {
+    @Test func cloudWaitingIsEndedBeforeScanning() async throws {
         let device = SimulatedUSBScanner(sheets: [10])
         await device.setCloudMode(true)
+        let progress = ProgressLog()
+        var configuration = configuration()
+        configuration.onProgress = { progress.append($0) }
+        let pages = try await pages(USBScanner(channel: device, configuration: configuration))
+        #expect(pages.count == 1)
+        // As ScanSnap Home sends it, before the setup's own commands: END WAITING SCAN, then MODE SELECT page 2C
+        // four times, the byte after the page header 5, 0, 1 and 6.
+        let ending: [[UInt8]] = [Array("END WAITING SCAN".utf8)] + [5, 0, 1, 6].map { [0, 0, 0, 0, 0x2C, 6, $0, 0, 0, 0, 0, 0] }
+        #expect(Array(await device.dataOut.prefix(5)) == ending)
+        #expect(await device.dataOut.dropFirst(5).allSatisfy { $0 != ending[0] && $0.count > 4 && $0[4] != 0x2C })
+        #expect(progress.events.contains(.endedCloudWaiting))
+    }
+
+    @Test func noCloudWaitingSendsNothingExtra() async throws {
+        let device = SimulatedUSBScanner(sheets: [10])
+        _ = try await pages(USBScanner(channel: device, configuration: configuration()))
+        #expect(await device.dataOut.allSatisfy { $0 != Array("END WAITING SCAN".utf8) && $0[4] != 0x2C })
+    }
+
+    @Test func cloudModeThatStaysOnIsReportedAndTheScannerHalted() async throws {
+        let device = SimulatedUSBScanner(sheets: [10])
+        await device.setCloudMode(true, canEnd: false)
         await #expect {
             _ = try await pages(USBScanner(channel: device, configuration: configuration()))
         } throws: { error in
@@ -79,5 +120,18 @@ import ScanSnipScanner
     @Test func readInfo() async throws {
         let info = try await USBScanner(channel: SimulatedUSBScanner(sheets: []), configuration: configuration()).readInfo()
         #expect(info.hardwareStatus.count == 0x20)
+        #expect(!info.isWaitingToScan)
+        let device = SimulatedUSBScanner(sheets: [])
+        await device.setCloudMode(true)
+        #expect(try await USBScanner(channel: device, configuration: configuration()).readInfo().isWaitingToScan)
     }
+}
+
+/// Progress events collected from the scanner's actor.
+final class ProgressLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [USBScanner.Progress] = []
+
+    func append(_ event: USBScanner.Progress) { lock.withLock { stored.append(event) } }
+    var events: [USBScanner.Progress] { lock.withLock { stored } }
 }

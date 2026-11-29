@@ -4,7 +4,8 @@ import ScanSnipScanner
 
 /// An in-memory iX100 on USB that keeps the rules seen on hardware (2026-11-29): a sheet is loaded (status
 /// byte 2 bit 7) a few polls after it is put in; a feed with no sheet answers 3/80/03; in ScanSnap Cloud mode
-/// every feed answers 3/80/33; image reads are whole lines, and the last one comes back full length with CHECK
+/// every feed answers 3/80/33 and the hardware status shows it (byte 16 bit 2), until MODE SELECT page `2C`
+/// (`cloudWaitCanEnd` false keeps it on); image reads are whole lines, and the last one comes back full length with CHECK
 /// CONDITION, end of medium and incorrect length, the information field giving the bytes that are padding;
 /// samples are inverted, lines in the order fed.
 actor SimulatedUSBScanner: SCSIChannel {
@@ -14,6 +15,9 @@ actor SimulatedUSBScanner: SCSIChannel {
     private let pollsBeforeLoaded: Int
     private var pollsForCurrentSheet = 0
     var cloudMode = false
+    var cloudWaitCanEnd = true
+    /// The data of each SEND DIAGNOSTIC and MODE SELECT, in order.
+    private(set) var dataOut: [[UInt8]] = []
     /// Transfers that fail before the scanner answers (it can miss the first after waking).
     private var failuresLeft: Int
     /// The first byte of each CDB run, in order.
@@ -30,7 +34,10 @@ actor SimulatedUSBScanner: SCSIChannel {
         failuresLeft = failuresBeforeAnswering
     }
 
-    func setCloudMode(_ on: Bool) { cloudMode = on }
+    func setCloudMode(_ on: Bool, canEnd: Bool = true) {
+        cloudMode = on
+        cloudWaitCanEnd = canEnd
+    }
 
     func run(_ cdb: [UInt8], output: [UInt8], inputLength: Int, timeout: Duration) async throws -> SCSIResult {
         if failuresLeft > 0 {
@@ -49,7 +56,15 @@ actor SimulatedUSBScanner: SCSIChannel {
                 pollsForCurrentSheet += 1
                 if pollsForCurrentSheet > pollsBeforeLoaded { status[2] = 0x80 }
             }
+            status[16] = cloudMode ? 0x84 : 0x80
             return good(status)
+        case 0x1D:
+            dataOut.append(output)
+            return good([])
+        case 0x15:
+            dataOut.append(output)
+            if output.count > 4, output[4] == 0x2C, cloudWaitCanEnd { cloudMode = false }
+            return good([])
         case 0x24:
             // The descriptor's width in 1/1200 in, at 0x0E after the 8-byte header.
             let width1200 = Int(output[22]) << 24 | Int(output[23]) << 16 | Int(output[24]) << 8 | Int(output[25])
