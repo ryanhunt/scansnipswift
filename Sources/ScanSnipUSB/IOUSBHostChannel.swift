@@ -5,13 +5,13 @@ import IOUSBHost
 import ScanSnipProtocol
 import ScanSnipScanner
 
-/// A ScanSnap on USB, through Apple's IOUSBHost framework (no libusb, no driver). macOS only; iPadOS would need
-/// DriverKit.
+/// A ScanSnap on USB, through Apple's IOUSBHost framework (no libusb, no driver). macOS only; on iPadOS use
+/// `DriverKitChannel`.
 ///
 /// The scanner's one interface is vendor-specific with a bulk OUT and a bulk IN endpoint (on the iX100, `0x02`
 /// and `0x81`) and no driver attached, so an ordinary process can open it. Transfers block, so they run on a
 /// serial queue of the channel's own, never on Swift's cooperative threads.
-public final class IOUSBHostChannel: SCSIChannel, @unchecked Sendable {
+public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable {
     private let interface: IOUSBHostInterface
     private let bulkIn: IOUSBHostPipe
     private let bulkOut: IOUSBHostPipe
@@ -89,29 +89,10 @@ public final class IOUSBHostChannel: SCSIChannel, @unchecked Sendable {
 
     private func runBlocking(_ cdb: [UInt8], output: [UInt8], inputLength: Int, timeout: TimeInterval) throws -> SCSIResult {
         guard !closed.value else { throw ScannerError.connectionClosed("USB channel closed") }
-        try write(FujitsuUSB.commandBlock(cdb), timeout: timeout)
-        if !output.isEmpty { try write(output, timeout: timeout) }
-        var data: [UInt8] = []
-        if inputLength > 0 {
-            do {
-                data = try read(inputLength, timeout: timeout)
-            } catch {
-                // A failed data phase may still be followed by a status packet saying why (as Scan handles).
-                if let packet = try? read(FujitsuUSB.statusPacketLength, timeout: 3),
-                   let status = FujitsuUSB.StatusPacket(packet), !status.isGood {
-                    return SCSIResult(data: [], status: status)
-                }
-                throw error
-            }
-        }
-        let packet = try read(FujitsuUSB.statusPacketLength, timeout: timeout)
-        guard let status = FujitsuUSB.StatusPacket(packet) else {
-            throw ScannerError.protocolError(.truncated(expected: FujitsuUSB.statusPacketLength, actual: packet.count))
-        }
-        return SCSIResult(data: data, status: status)
+        return try BulkCommand.run(cdb, output: output, inputLength: inputLength, timeout: timeout, on: self)
     }
 
-    private func write(_ bytes: [UInt8], timeout: TimeInterval) throws {
+    func write(_ bytes: [UInt8], timeout: TimeInterval) throws {
         let data = NSMutableData(bytes: bytes, length: bytes.count)
         var sent = 0
         do {
@@ -123,7 +104,7 @@ public final class IOUSBHostChannel: SCSIChannel, @unchecked Sendable {
         guard sent == bytes.count else { throw ScannerError.network("USB write: sent \(sent) of \(bytes.count) bytes") }
     }
 
-    private func read(_ length: Int, timeout: TimeInterval) throws -> [UInt8] {
+    func read(_ length: Int, timeout: TimeInterval) throws -> [UInt8] {
         guard let data = NSMutableData(length: length) else { throw ScannerError.network("out of memory") }
         var received = 0
         do {
@@ -165,20 +146,4 @@ public final class IOUSBHostChannel: SCSIChannel, @unchecked Sendable {
     }
 }
 
-/// A Boolean behind a lock.
-final class LockedFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored = false
-
-    var value: Bool {
-        get { lock.lock(); defer { lock.unlock() }; return stored }
-        set { lock.lock(); stored = newValue; lock.unlock() }
-    }
-}
-
-extension Duration {
-    var timeInterval: TimeInterval {
-        Double(components.seconds) + Double(components.attoseconds) / 1e18
-    }
-}
 #endif

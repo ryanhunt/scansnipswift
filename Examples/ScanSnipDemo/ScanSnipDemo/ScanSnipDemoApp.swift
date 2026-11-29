@@ -8,7 +8,14 @@ struct ScanSnipDemoApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView(model: model)
-                .task { if model.autoScan { model.scan() } }
+                .task {
+                    if model.autoScan { model.scan() }
+                    switch model.autoUSB {
+                    case "info": model.usbInfo()
+                    case "scan": model.usbScan()
+                    default: break
+                    }
+                }
         }
     }
 }
@@ -36,6 +43,26 @@ struct ContentView: View {
                         Button("Scan") { model.scan() }
                         Button("Search the network") { model.search() }
                         Button("Scanner info") { model.readInfo() }
+                    }
+                }
+                if model.hasUSBDriver {
+                    Section {
+                        Picker("Colour", selection: $model.usbColorMode) {
+                            ForEach(ScanModel.USBColorMode.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        Picker("Resolution", selection: $model.usbResolution) {
+                            ForEach([150, 200, 300, 600], id: \.self) { Text("\($0) dpi").tag($0) }
+                        }
+                        if model.busy {
+                            Button("Stop after this sheet") { model.usbStop() }
+                        } else {
+                            Button("Scan over USB") { model.usbScan() }
+                            Button("Scanner info over USB") { model.usbInfo() }
+                        }
+                    } header: {
+                        Text("USB")
+                    } footer: {
+                        Text("Connect the scanner with a USB cable and turn on the driver in Settings > General > Drivers.")
                     }
                 }
                 if !model.pages.isEmpty {

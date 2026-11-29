@@ -37,6 +37,7 @@ swift build --package-path Tools/scansnip       # the hardware-check tool
 Tools/scansnip/.build/debug/scansnip scan <scanner IP> --trace [--dump <dir>]
 Tools/scansnip/.build/debug/scansnip usb scan --out <dir>   # iX100 on USB, plugged straight into the Mac
 Tools/scansnip/.build/debug/scansnip decode-usb captures/<file>.pcapng   # commands in a USB capture
+cd Examples/ScanSnipDemo && xcodegen generate && xcodebuild -project ScanSnipDemo.xcodeproj -target ScanSnipUSBDriver -sdk driverkit build CODE_SIGNING_ALLOWED=NO   # the iPad driver, unsigned
 ```
 
 `--trace` prints each command and the shape of each reply; `--dump` also saves raw image reads. For the demo
@@ -55,12 +56,14 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipProtocol/ScanSnapModel.swift` | The models this package knows: USB IDs, duplex, Wi-Fi protocol |
 | `Sources/ScanSnipProtocol/VENSiX100.swift` | iX100 scan settings, the sheet-loaded bit, joining multi-read pages |
 | `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs, window data (colour or grey) and the limits page (`VitalProductData`) |
-| `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `IOUSBHostChannel` (macOS), the `USBScanner` actor |
+| `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
+| `Sources/CScanSnipDriverKit/` | C client for the iPadOS driver (IOKit has no Swift module on iOS) and the selector contract the driver includes |
+| `Drivers/ScanSnipUSBDriver/` | The DriverKit driver extension for M-series iPads (C++ `.iig`/`.cpp`, personality, entitlements, Settings bundle); built and embedded by the demo's `ScanSnipDemoUSB` target |
 | `Sources/ScanSnipCapture/` | Tooling: reads USB captures (pcap/pcapng, USBPcap or usbmon) and rebuilds the commands; `scansnip decode-usb`, docs/CAPTURING-USB.md |
 | `Sources/ScanSnipScanner/` | The Wi-Fi client: transport protocols, Network.framework transport, discovery (`ScannerDiscovery`, BSD-socket `BroadcastBrowser`), the `WiFiScanner` actor |
 | `Tests/ScanSnipScannerTests/SimulatedScanner.swift` | An in-memory iX100 that keeps the rules learned on hardware; extend it when a new one is found |
 | `Tools/scansnip/` | A separate package: the command-line tool for checking against real scanners |
-| `Examples/ScanSnipDemo/` | A SwiftUI demo app (XcodeGen `project.yml`); team and bundle ID only in the git-ignored `Config/Local.xcconfig` |
+| `Examples/ScanSnipDemo/` | A SwiftUI demo app (XcodeGen `project.yml`): `ScanSnipDemo` (Wi-Fi) and `ScanSnipDemoUSB` (iPad, driver embedded); team and bundle IDs only in the git-ignored `Config/Local.xcconfig` |
 | `docs/PROTOCOL-iX500-WiFi.md` | Copy of ScanSnack's iX500 protocol notes, then open-scansnap's findings; our hardware findings go in its last section |
 | `docs/PROTOCOL-iX100-WiFi.md` | Our own iX100 notes from hardware and an iOS-app capture |
 
@@ -128,6 +131,13 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   killing it (killing it while it held the scanner left the iX100 answering nothing until power-cycled, as
   did a run aborted mid-command). An iX100 asleep drops off USB entirely; the first command after waking can
   fail once.
+- **iPadOS USB goes through our driver extension** (checked 2026-11-29, iPad Pro M1, iPadOS 27.2.1): the
+  `ScanSnipDemoUSB` app embeds `Drivers/ScanSnipUSBDriver`, the user turns it on in Settings > General > Drivers,
+  and `DriverKitChannel` frames commands exactly as on the Mac. Only M-series iPads; never iPhone. Read
+  `Drivers/ScanSnipUSBDriver/README.md` before changing the driver (buffers mapped read-only that crash it,
+  signing). The driver's process exists only while a scanner is attached: "not connected" is first a cable, power or
+  sleep problem. Raise `SCANSNIP_DRIVER_VERSION` to replace a running driver. The maintainer's local build reuses
+  the bundle IDs of another project's DriverKit harness, whose profiles exist; new IDs need one build in Xcode's GUI.
 - **Capturing the iOS app:** with the iPhone on USB, `rvictl -s <UDID>` (UDID from `xcrun devicectl list
   devices`) adds interface `rvi0`; the user runs `sudo tcpdump -i rvi0 -s 0 -w captures/<name>.pcap` (BPF
   needs root, and commands typed into a new Terminal-panel tab can be lost while fish starts). Scan a sheet
