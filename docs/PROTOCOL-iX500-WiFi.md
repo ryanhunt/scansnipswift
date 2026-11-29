@@ -307,8 +307,171 @@ DIAGNOSTIC RESULTS (`1C`).
 
 ## Notes from scansnipswift
 
-None yet. Record what the iX500 and iX100 do on real hardware here, with the firmware version and date.
+What the iX500 does on real hardware, with the firmware version and date.
 
 What ScanSnap Manager 7.2.70's files say about both models (consumables, capabilities, power settings,
 Wi-Fi setup) is in docs/PROTOCOL-iX100-WiFi.md, "What ScanSnap Manager's files say"; it was not checked on
 an iX500.
+
+### Over USB: Wi-Fi setup and pairing, from ScanSnap Home
+
+Decoded from two USB captures of ScanSnap Home for Windows and an iX500 (firmware 0U00, 2026-11-29): Home's
+Wi-Fi settings opened and cancelled, and opened and applied with a different network (which also paired the
+Windows computer). Nothing here has been sent by this package yet. Where a field's meaning is a guess, it says
+so. Multi-byte numbers in the `SETUP NET CMD` header and replies are little-endian unless noted.
+
+**The captures hold the network's name and key, the scanner's serial number (in `0x05`'s file and in the
+`DEBUG,E2T,RED` reply) and the computer's host ID.** None of them is quoted here; placeholders such as
+`<SSID>` stand in.
+
+**Before and after.** Home first sends MODE SELECT page `2C` with `07` and page `3A` with `c0 11`, the pair it
+sends when it quits (on the iX100 the first restarts ScanSnap Cloud's wait), then TEST UNIT READY. After
+`SETUP NET END` it runs its usual find sequence again (see "Over USB: identifying it"), ending with page `2C`
+`00`, `01`, `06`.
+
+**Session.** SEND DIAGNOSTIC `SETUP NET START ` (16 bytes), then RECEIVE DIAGNOSTIC of 1 byte, answered `00`.
+`SETUP NET END   ` is answered the same way. Pairing commands (`GET HOSTID …`, `CLR`, `REG`) were sent inside
+the session, between `SETUP NET CMD` commands. The applied capture ends with hardware-status polling and no
+`SETUP NET END`, so whether Home ends the session after applying is not known.
+
+**`SETUP NET CMD   `.** SEND DIAGNOSTIC with the 16-byte name, a 20-byte header and an optional payload:
+
+| Offset (after the name) | Size | Meaning |
+|---|---|---|
+| 0 | 2 | **Big-endian**: 16 + the payload's length (`00 10` with none, `00 20` with 16 bytes, `01 08` with 248) |
+| 2 | 2 | 0 |
+| 4 | 4 | Opcode |
+| 8 | 8 | 0 |
+| 16 | 4 | Data length: the payload's length if there is one, else the length of the reply data wanted (0 for `0x01`) |
+| 20 | n | Payload |
+
+Then RECEIVE DIAGNOSTIC with room for a 20-byte reply header and the data (Home asks the same length every
+time: 36 for `0x0A`, 24 for `0x01`, 4100 for `0x02` and `0x05`, 580 for `0x07`, 1948 for `0x06`, 3476 for
+`0x09`, 20 for `0x1006`).
+
+**Reply and polling.** While the scanner is working, the reply is byte 0 = `01` and every other byte zero; Home
+sends the same RECEIVE DIAGNOSTIC again until byte 0 is `00`. One busy reply came before most answers, four
+before `0x06` (the scanner looks for networks) and eight before `0x1006` (it joins). The finished reply:
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 0 | 1 | `00` done, `01` busy |
+| 1 | 3 | 0 |
+| 4 | 4 | The opcode, echoed (`06 10 00 00` for `0x1006`) |
+| 8 | 4 | 0 in every reply seen; perhaps a result code |
+| 12 | 4 | The file's size for `0x05`, else 0 |
+| 16 | 4 | Length of the data that follows |
+| 20 | n | Data, zero-padded to the length asked |
+
+**Opcodes seen**, in the order Home sends them:
+
+| Opcode | Payload | Reply data |
+|---|---|---|
+| `0x0A` | none; data length 16 | The setup version as text, NUL-padded: `02.02` |
+| `0x05` | A NUL-terminated path in a 4080-byte buffer; data length 32 (the path's length) | The file. Home reads `/tmp/scanner/app/eeprom_info.ini`: section `[EEPROM]`, keys `IMG_MEM_ADDR`, `PRODUCT_NAME`, `USE_START_DATE`, `SERIAL_NO`, `MAIN_VAR` (the firmware version), `MDC_MAIN`, `IMP_POST`, `IMP_PRE`, `PUC`, `SCF_BOOT`, `SCF_MAIN`, `ACF_BOOT`, `ACF_IMAGE`, `ACF_ROOT`, `FORCE_DRC_MODE`, `PRODUCT_MODEL`, `PRODUCT_DEST`, `SRCH_RETRY_CNT` |
+| `0x01` | none; data length 0 | u32: the length of the settings file `0x02` returns |
+| `0x02` | none; data length = `0x01`'s answer | The settings file, INI text with LF line ends, exactly that long (below) |
+| `0x07` | none; data length 560 (`0x230`) | The scanner's network state (below) |
+| `0x09` | 16 zero bytes; data length 16 | 3456 bytes (`0xD80`), all zero in both captures; meaning unknown (3456 is 32 × 108) |
+| `0x06` | none; data length 1928 (`0x788`) | The networks the scanner sees (below) |
+| `0x1006` | 248 bytes: the network to join (below) | none (data length 0) |
+
+`0x05` reads a file by path from the scanner's own file system; only the path above has been seen, so do not
+try others.
+
+After `0x1006` Home reads `0x01`, `0x02` and `0x07` again: the settings file had changed to the new network,
+so the scanner writes it itself; Home never sends the file back.
+
+**`0x06`, networks seen.** u32 count at 0, the same count again at 4 (seen 7 and 7; which is which is not
+known), then 60-byte entries from offset 8, room for 32 (8 + 32 × 60 = 1928):
+
+| Offset in entry | Size | Meaning |
+|---|---|---|
+| 0 | 36 | SSID, NUL-padded |
+| 36 | 8 | Authentication as text: `WPA2`, `OPEN` |
+| 44 | 8 | Cipher as text: `AES`, `NONE` |
+| 52 | 4 | Signal in dBm, signed (-39 to -70 seen) |
+| 56 | 4 | Signal quality: 3 down to -63 dBm, 2 below (bars, probably) |
+
+Entries came sorted by signal, strongest first.
+
+**`0x1006`, join.** The payload starts like a `0x06` entry:
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 0 | 36 | `<SSID>`, plain text, NUL-padded |
+| 36 | 8 | `WPA2` |
+| 44 | 8 | `AES` |
+| 52 | 192 | `<key>`, **encoded**, NUL-padded |
+| 244 | 4 | 0 |
+
+The key is not sent in the clear. It is ASCII decimal digits, three per character (192 = 64 characters at
+most), the shape of the registration password's encoding (`VENS.encodedPassword`: `key[i] + character + 11`
+as three digits). Decoded with open-scansnap's iX500 key (`aQweSr…`) every character comes out printable ASCII;
+with the registration key (`pFusCANsNapFiPfu`) some come out below zero or above 127. So open-scansnap's note
+holds: the passphrase is encoded like the registration password, with the 64-character iX500 key. The same
+digits appear as `SecKey` in the settings file afterwards.
+
+**`0x07`, network state** (560 bytes; most fields are text that look like Linux `iwconfig` output):
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 0 | 65? | The scanner's name (as `ScannerName`), NUL-padded |
+| 65 | | 5-character text `NN.NN`; meaning unknown (not `0x0A`'s version) |
+| 116 | 4 | 1 once joined, 0 before |
+| 184 | 33 | SSID |
+| 217 | | Authentication (`WPA2`) |
+| 224 | | Cipher (`AES`) |
+| 248 | 4 | `FF FF FF FF` once joined, 0 before |
+| 304 | 17 | A MAC address as text; unchanged when the network changed, so probably the scanner's own |
+| 324 | | Mode: `Managed` |
+| 332 | | Frequency as text, `N.NNN GHz` |
+| 344 | 4 | 1 |
+| 348 | 4 | Signal in dBm, signed, then u32 quality at 352 (as in `0x06`) |
+| 356 | 4 | 1 |
+| 360 | | Standard as text, `IEEE 802.11` and letters |
+| 380 | | Bit rate as text, `NN.N Mb/s` |
+| 400 | 4 | 13; meaning unknown (not the channel the frequency gives) |
+| 408 | | Link quality as text, `NN/94` |
+| 416 | 4 | Signed, -96: probably the noise level in dBm; then u32 1 at 420 |
+| 424, 440, 456 | 16 each | IPv4 address, netmask and gateway as text (`0.0.0.0` before joining) |
+
+Before the join, the scanner was not on its configured network: the frequency, signal, rate and quality fields
+were empty.
+
+**`0x02`, the settings file.** Key names, by section (values left out: several are secret):
+
+- `[system]`: `ScannerName`, `WifiMode`
+- `[conn]`: `PwdMode`, `PwdCode`, `PwdDisp`, `ReadyNotificationPort`
+- `[wlan]` (the network the scanner joins): `Essid`, `Mode`, `ApAuth`, `ApCiphers`, `EapMode`, `Phase2Auth`,
+  `SecKey`, `SecKeyHex`, `UserID`, `Password`, `AnonymousID`, `CaCertAuth`, `DhcpMode`, `IpAddress`,
+  `IpNetmask`, `IpGateway`, `IPv6DhcpMode`, `IPv6Address`, `IPv6Prefix`, `IPv6Gateway`, `DnsMode`,
+  `PrimaryDns`, `SecondaryDns`, `HttpProxyMode`, `HttpProxyAddr`, `HttpProxyPort`, `HttpProxyUserName`,
+  `HttpProxyPassword`, `CloudAccessMode`
+- `[ap]` (the scanner's own access point): `Essid`, `ApAuth`, `ApCiphers`, `SecKey`, `SecKeyHex`, `WpsState`,
+  `SecKeyDisp`, `ApChannel`, `HiddenSsid`, `IpAddress`, `IpNetmask`, `DhcpSvrMode`, `DhcpIpAddrStart`,
+  `DhcpIpAddrEnd`, `DhcpLease`
+
+`PwdCode` (the scanner's password), both `SecKey`s and both `SecKeyHex`s are digit strings in the same
+three-digit encoding, and each decodes to printable text with the iX500 key. `SecKeyHex` decodes to 64
+hexadecimal digits, most likely the 256-bit pre-shared key derived from the passphrase. `ApAuth` and
+`ApCiphers` take the same words as `0x06`. The key names (`EapMode`, `Phase2Auth`, `CaCertAuth`, the IPv6 and
+proxy keys) suggest enterprise Wi-Fi, static addresses and a proxy can be set, though Home's dialog was not
+used for them.
+
+**Pairing inside the session.** `GET HOSTID LEN  ` answers 4 bytes, `00 18 00 00`: big-endian 24, the length of
+the next reply. `GET HOSTID DATA ` answers 24 bytes: byte 0 = 1 (the number of hosts, probably), bytes 8-15 the
+host ID (6 bytes then `00 00`, the shape `VENS.hostID(mac:)` gives), the rest zero. Applying sent `CLR HOSTID
+ADATA` (answered `00 00`), then `REG HOSTID DATA ` with `<host ID, 8 bytes>` and 8 zero bytes (answered
+`00 00`); the table then held just the new host, as open-scansnap describes. With one host in the table, where a
+second would go is not known. Viewing the settings read the table but did not change it.
+
+**Other commands.** SEND DIAGNOSTIC `DEBUG,E2T,RED  W` then RECEIVE DIAGNOSTIC of 512 bytes, inside the
+session; its first 255 bytes equal the 255-byte reply to `DEBUG,E2T,RED   ` that Home's find sequence reads.
+Meaning unknown ("E2" may be EEPROM); it holds part of the serial number.
+
+**Against open-scansnap's notes** (in "Findings from open-scansnap" above): the session commands, opcodes
+`0x0A`, 7, 6 and `0x1006`, the encoded key and the pairing layout all agree. Opcodes `0x01`, `0x02`, `0x05`
+and `0x09` are new here; their 3, `0x1002` and `0x1003` were not sent. The pairs `0x02`/`0x1002`,
+`0x03`/`0x1003` and `0x06`/`0x1006` suggest that bit 12 turns a read into the matching write, but that is a
+guess. Home sent none of the writes but `0x1006`.
