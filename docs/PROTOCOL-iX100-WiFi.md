@@ -385,9 +385,13 @@ purple went blue, scanned, and turned purple again; the flag read `80` straight 
 a second later, so the scanner need not be held open while it switches. The ScanSnap Home app has no switch
 for Cloud mode itself.
 
-Once, with a sheet already loaded, the scanner dropped off USB straight after `END WAITING SCAN` (the next
-transfer failed with `0xe00002ed`, not responding) while its light stayed purple; unplugging and replugging the
-cable brought it back.
+Twice the scanner dropped off USB (transfers failed with `0xe00002ed`, not responding) and came back only when
+the cable was unplugged and plugged in again. The first time, with a sheet already loaded, it dropped straight
+after `END WAITING SCAN` while its light stayed purple. The second time (2026-11-29) a scan started a few seconds
+after the previous scan had put the scanner back to waiting; the wait ended, the sheet fed all the way through,
+and the first image read failed; the light flashed blue, then stayed blue. The same scan run again after
+replugging, with the wait on for longer, worked. The cause is not known: perhaps ending the wait so soon after
+starting it.
 
 Names and messages in ScanSnap Manager 7.2.70's files (read 2026-11-29, for interoperability; no code read)
 point the same way: while the ScanSnap Cloud link is on, it will not scan over USB or Wi-Fi until that link is
