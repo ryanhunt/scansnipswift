@@ -2,7 +2,7 @@ import Foundation
 import ScanSnipProtocol
 import ScanSnipScanner
 
-/// Scans from a ScanSnap over USB, in colour, one sheet at a time. One scan at a time; a scan always ends the
+/// Scans from a ScanSnap over USB, in colour, grey or black and white, one sheet at a time. One scan at a time; a scan always ends the
 /// job, after errors and cancellation too.
 ///
 /// Checked on an iX100 (firmware 0V00, 2026-11-29) with ScanSnap Cloud mode off. A scanner waiting to scan for
@@ -21,9 +21,11 @@ public actor USBScanner {
     public struct Configuration: Sendable {
         /// Dots per inch across and along the page: 150, 200, 300 or 600.
         public var resolution: Int
-        /// The pages' pixel format. The scanner always reads colour; grey and black and white are made from it
-        /// on this device (`PixelConversion`).
+        /// The pages' pixel format. Black and white is made on this device from grey (`PixelConversion`).
         public var colorMode: ColorMode = .color
+        /// For grey and black-and-white pages, ask the scanner for grey: a third of colour's data over USB.
+        /// When false the scanner reads colour and this device makes grey from it.
+        public var grayFromScanner = true
         /// How long to wait for an ordinary command.
         public var commandTimeout: Duration = .seconds(10)
         /// How long to wait for one image read (the first waits while the sheet feeds).
@@ -113,6 +115,9 @@ public actor USBScanner {
         /// The 32-byte hardware status (byte 2 bit 7: a sheet is loaded).
         public let hardwareStatus: [UInt8]
 
+        /// The scanner's own limits (resolutions, page size, colour modes), or nil if it did not answer them.
+        public let limits: FujitsuUSB.VitalProductData?
+
         /// The scanner is waiting to scan for ScanSnap Cloud (Scan button purple); `scan()` ends the wait first.
         public var isWaitingToScan: Bool { FujitsuUSB.isWaitingToScan(hardwareStatus: hardwareStatus) }
     }
@@ -133,7 +138,9 @@ public actor USBScanner {
         precondition([150, 200, 300, 600].contains(configuration.resolution), "Resolution is 150, 200, 300 or 600")
         self.channel = channel
         self.configuration = configuration
-        window = FujitsuUSB.Window(resolution: configuration.resolution)
+        let composition: FujitsuUSB.Composition = configuration.colorMode == .color || !configuration.grayFromScanner
+            ? .color : .gray
+        window = FujitsuUSB.Window(resolution: configuration.resolution, composition: composition)
     }
 
     /// Scans sheets until none is put in within `nextSheetTimeout` after the last page. Pages arrive as they
@@ -164,13 +171,15 @@ public actor USBScanner {
         await withCheckedContinuation { idleWaiters.append($0) }
     }
 
-    /// Reads INQUIRY and the hardware status. Not during a scan.
+    /// Reads INQUIRY, the scanner's limits and the hardware status. Not during a scan.
     public func readInfo() async throws -> Info {
         guard !scanning else { throw ScannerError.alreadyScanning }
         try await wake()
         let inquiry = try await command("INQUIRY", FujitsuUSB.Command.inquiry, inputLength: 0x60)
+        let limits = try? await command("INQUIRY limits", FujitsuUSB.Command.inquiryLimits, inputLength: 0x90)
         let status = try await command("hardware status", FujitsuUSB.Command.hardwareStatus, inputLength: 0x20)
-        return Info(inquiry: VENS.Inquiry(data: inquiry), hardwareStatus: status)
+        return Info(inquiry: VENS.Inquiry(data: inquiry), hardwareStatus: status,
+                    limits: limits.flatMap(FujitsuUSB.VitalProductData.init(data:)))
     }
 
     // MARK: The scan
@@ -291,7 +300,7 @@ public actor USBScanner {
         guard let size = FujitsuUSB.PixelSize(data: sizeData), size.width > 0 else {
             throw ScannerError.commandFailed("READ pixel size", nil)
         }
-        let bytesPerLine = size.width * 3
+        let bytesPerLine = size.width * window.composition.bytesPerPixel
         let image = try await readImage(bytesPerLine: bytesPerLine, maximumLines: max(size.lines, window.maximumLines))
         let lines = image.count / bytesPerLine
         guard lines > 0 else {
@@ -300,13 +309,13 @@ public actor USBScanner {
             return nil
         }
         report(.pageRead(page: index, lines: lines))
-        let rgb = FujitsuUSB.rgbFromSamples(Array(image.prefix(lines * bytesPerLine)))
+        let samples = FujitsuUSB.pixelsFromSamples(Array(image.prefix(lines * bytesPerLine)))
+        func gray() -> [UInt8] { window.composition == .gray ? samples : PixelConversion.gray(fromRGB: samples) }
         let (format, pixels): (PixelFormat, [UInt8]) = switch configuration.colorMode {
-        case .color: (.rgb8, rgb)
-        case .gray: (.gray8, PixelConversion.gray(fromRGB: rgb))
+        case .color: (.rgb8, samples)
+        case .gray: (.gray8, gray())
         case .blackAndWhite(let threshold):
-            (.blackAndWhite1, PixelConversion.blackAndWhite(fromGray: PixelConversion.gray(fromRGB: rgb), width: size.width,
-                                                            threshold: threshold))
+            (.blackAndWhite1, PixelConversion.blackAndWhite(fromGray: gray(), width: size.width, threshold: threshold))
         }
         return Page(index: index, width: size.width, height: lines, resolution: configuration.resolution, format: format,
                     data: Data(pixels))

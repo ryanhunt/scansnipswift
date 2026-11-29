@@ -75,7 +75,7 @@ Device information, each on its own connection, before scanning:
 | CDB | Reply |
 |---|---|
 | `12 00 00 00 60 00` INQUIRY | `FUJITSU ` `ScanSnap iX100  `, revision `0V00` |
-| `12 01 f0 00 90 00` VPD page 0xF0 | 144 bytes; holds 0x0258 (600) and 0x0032 (50) twice, probably the maximum and minimum resolutions |
+| `12 01 f0 00 90 00` VPD page 0xF0 | 144 bytes: the scanner's limits, decoded below (USB) |
 | `e7 00 01 00 00 00 00 0c 00 00` | the serial number (not recorded here) |
 | `e7 00 00 00 00 00 00 40 00 00` | firmware `0V00`, then `ff` padding |
 | `d9 00 00 00 20 00` | three equal u32 page counters |
@@ -313,6 +313,15 @@ in order: `F1 00`, `1D` pre-read (32 bytes), MODE SELECT pages `3C` (automatic l
   another, each within the wait for the next sheet. Three sheets came back as three pages in the order fed,
   about 5 s apart. `USBScanner` sends the whole setup again (feeder, pre-read, mode pages, SET WINDOW, gamma,
   lamp) before each sheet's feed (`31 01`); the job ended when no sheet came within the wait.
+- The scanner's own grey (2026-11-29): SET WINDOW with composition 2 instead of 5, the vendor colour code
+  (descriptor 0x28) and RGB pixel order (0x2A) left 0, the downloaded gamma kept, and the pre-read's last byte 2
+  instead of 5. The page came back as one byte a pixel (1274 × 634 at 150 dpi), upright, the paper white, so grey
+  samples are inverted as colour ones are. The window bytes follow Scan's iX1600 grey transcript; the pre-read
+  byte was a guess that worked.
+- The limits page (INQUIRY `12 01 f0 00 90 00`, the same answer over USB as in ScanSnap Home's capture), with
+  SANE's offsets: 600 dpi basic (u16 at 5) and maximum (0x0A), 50 minimum (0x0E); standard resolutions `ff fc`
+  at 0x12 (60 to 600 dpi); the largest window 5184 × 21153 at 600 dpi (u32 at 0x14 and 0x18: 8.64 × 35.26 in);
+  compositions `8f` at 0x1C (colour, grey, line art); paper handling `82` at 0x20 (a feeder, no duplex).
 
 Byte 4 of the hardware status read `80` with no sheet and `00` once the sheet was being loaded.
 

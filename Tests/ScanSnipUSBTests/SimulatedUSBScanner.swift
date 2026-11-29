@@ -7,7 +7,8 @@ import ScanSnipScanner
 /// every feed answers 3/80/33 and the hardware status shows it (byte 16 bit 2), until MODE SELECT page `2C`
 /// (`cloudWaitCanEnd` false keeps it on), and `2C` with 7 starts it again; image reads are whole lines, and the last one comes back full length with CHECK
 /// CONDITION, end of medium and incorrect length, the information field giving the bytes that are padding;
-/// samples are inverted, lines in the order fed.
+/// samples are inverted, lines in the order fed; SET WINDOW's composition 2 gets one grey byte a pixel; the
+/// limits INQUIRY (page `F0`) answers as the iX100's did.
 actor SimulatedUSBScanner: SCSIChannel {
     /// Line counts of the sheets the user will put in, in order.
     private var sheets: [Int]
@@ -25,6 +26,8 @@ actor SimulatedUSBScanner: SCSIChannel {
     private var pendingSense: [UInt8]?
     private var pageData: [UInt8] = []
     private var width = 0
+    /// The composition the last SET WINDOW asked for (5 colour, 2 grey).
+    private(set) var composition: UInt8 = 5
     /// Each page's upright image as the test expects it back.
     private(set) var uprightPages: [[UInt8]] = []
 
@@ -73,6 +76,7 @@ actor SimulatedUSBScanner: SCSIChannel {
             let width1200 = Int(output[22]) << 24 | Int(output[23]) << 16 | Int(output[24]) << 8 | Int(output[25])
             let resolution = Int(output[10]) << 8 | Int(output[11])
             width = width1200 * resolution / 1200
+            composition = output[8 + 0x19]
             return good([])
         case 0x31 where cdb[1] == 0x01:
             if cloudMode { return check(Self.sense(key: 3, code: 0x80, qualifier: 0x33)) }
@@ -81,11 +85,16 @@ actor SimulatedUSBScanner: SCSIChannel {
             }
             let lines = sheets.removeFirst()
             pollsForCurrentSheet = 0
-            // Pixel i is (i % 251, i % 241, i % 239). The scanner sends each sample inverted.
-            let upright = (0..<(width * lines)).flatMap { i in [UInt8(i % 251), UInt8(i % 241), UInt8(i % 239)] }
+            // Pixel i is (i % 251, i % 241, i % 239) in colour, i % 251 in grey. The scanner sends each sample
+            // inverted.
+            let upright: [UInt8] = composition == 2
+                ? (0..<(width * lines)).map { UInt8($0 % 251) }
+                : (0..<(width * lines)).flatMap { i in [UInt8(i % 251), UInt8(i % 241), UInt8(i % 239)] }
             uprightPages.append(upright)
             pageData = upright.map { 255 - $0 }
             return good([])
+        case 0x12 where cdb[1] & 1 != 0 && cdb[2] == 0xF0:
+            return good(Array(Self.limitsPage.prefix(inputLength)))
         case 0x28 where cdb[2] == 0x80:
             return good(VENS.bigEndian(UInt32(width)) + VENS.bigEndian(UInt32(14 * 150)) + [UInt8](repeating: 0, count: 24))
         case 0x28:
@@ -104,6 +113,16 @@ actor SimulatedUSBScanner: SCSIChannel {
     }
 
     func close() async {}
+
+    /// The iX100's page `F0` up to its paper-handling byte (from ScanSnap Home's capture, 2026-11-29), then
+    /// zeros to 0x90 bytes: 600 dpi basic and maximum, 50 minimum, standard bits `ff fc`, 5184 × 21153 at most,
+    /// compositions `8f`, paper handling `82`.
+    static let limitsPage: [UInt8] = {
+        let head: [UInt8] = [0x06, 0xF0, 0x02, 0x00, 0x8B, 0x02, 0x58, 0x02, 0x58, 0x11, 0x02, 0x58, 0x02, 0x58, 0x00,
+                             0x32, 0x00, 0x32, 0xFF, 0xFC, 0x00, 0x00, 0x14, 0x40, 0x00, 0x00, 0x52, 0xA1, 0x8F, 0x00,
+                             0x00, 0x00, 0x82]
+        return head + [UInt8](repeating: 0, count: 0x90 - head.count)
+    }()
 
     private func good(_ data: [UInt8]) -> SCSIResult {
         SCSIResult(data: data, status: Self.status(FujitsuUSB.StatusPacket.good))
