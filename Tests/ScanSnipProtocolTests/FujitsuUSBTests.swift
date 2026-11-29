@@ -96,10 +96,56 @@ import Testing
         #expect(FujitsuUSB.PixelSize(data: [0, 0, 4]) == nil)
     }
 
-    @Test func rgbFromSamplesInvertsAndKeepsTheOrder() {
+    @Test func samplesAreInvertedAndKeepTheirOrder() {
         // Two pixels: (0,0,0), which the scanner means as white, then (255,0,10). The order stays: the iX100's
         // lines come top edge first for a sheet fed top first.
-        #expect(FujitsuUSB.rgbFromSamples([0, 0, 0, 255, 0, 10]) == [255, 255, 255, 0, 255, 245])
+        #expect(FujitsuUSB.pixelsFromSamples([0, 0, 0, 255, 0, 10]) == [255, 255, 255, 0, 255, 245])
+    }
+
+    // Worked by hand: 1274 pixels of one byte; 0x40000 / 1274 = 205 whole lines = 261170 bytes.
+    @Test func grayWindow() {
+        let window = FujitsuUSB.Window(resolution: 150, composition: .gray)
+        #expect(window.widthPixels == 1274 && window.bytesPerLine == 1274 && window.readLength() == 261_170)
+        let data = window.windowData
+        // Composition 2 and 8 bits; no vendor colour code or RGB pixel order (descriptor 0x28 and 0x2A, so 48
+        // and 50 here); downloaded gamma kept (0x80 at 49).
+        #expect(data[33] == 2 && data[34] == 8)
+        #expect(Array(data[48..<51]) == [0, 0x80, 0])
+        // The geometry is colour's.
+        #expect(Array(data[22..<30]) == Array(FujitsuUSB.Window(resolution: 150).windowData[22..<30]))
+        // The pre-read's composition byte (after the name, two resolutions and two u32s: 16 + 4 + 8 = 28).
+        #expect(window.preReadData[28] == 2 && FujitsuUSB.Window(resolution: 150).preReadData[28] == 5)
+    }
+
+    @Test func limits() throws {
+        // The iX100's page F0 as ScanSnap Home read it (2026-11-29), up to the paper-handling byte, then zeros.
+        let head: [UInt8] = [0x06, 0xF0, 0x02, 0x00, 0x8B, 0x02, 0x58, 0x02, 0x58, 0x11, 0x02, 0x58, 0x02, 0x58, 0x00,
+                             0x32, 0x00, 0x32, 0xFF, 0xFC, 0x00, 0x00, 0x14, 0x40, 0x00, 0x00, 0x52, 0xA1, 0x8F, 0x00,
+                             0x00, 0x00, 0x82]
+        let limits = try #require(FujitsuUSB.VitalProductData(data: head + [UInt8](repeating: 0, count: 0x90 - head.count)))
+        // 0x0258 = 600, 0x0032 = 50.
+        #expect(limits.basicResolution == 600 && limits.resolutions == 50...600)
+        // ff: 60 to 200 (eight bits); fc: 240, 300, 320, 400, 480, 600 (the top six).
+        #expect(limits.standardResolutions == [60, 75, 100, 120, 150, 160, 180, 200, 240, 300, 320, 400, 480, 600])
+        // 0x1440 = 5184 and 0x52A1 = 21153 at 600 dpi: 8.64 and 35.255 in.
+        #expect(limits.maximumWidth == 5184 && limits.maximumLength == 21153)
+        #expect(abs(limits.maximumWidthInches - 8.64) < 0.001 && abs(limits.maximumLengthInches - 35.255) < 0.001)
+        // 8f = 1000 1111: colour (bit 7), grey (bit 3), line art (bit 1). 82: a feeder (bit 7), no duplex (bit 4).
+        #expect(limits.supportsColor && limits.supportsGray && limits.supportsLineArt)
+        #expect(limits.hasFeeder && !limits.hasDuplex)
+        #expect(FujitsuUSB.Command.inquiryLimits == [0x12, 0x01, 0xF0, 0x00, 0x90, 0x00])
+        // 84 = 1000 0100: colour only (bit 2 is not grey); 90: a feeder and duplex. Tells neighbouring bits apart,
+        // which the iX100's 8f and 82 cannot.
+        var colourOnly = head
+        colourOnly[0x1C] = 0x84
+        colourOnly[0x20] = 0x90
+        let other = try #require(FujitsuUSB.VitalProductData(data: colourOnly))
+        #expect(other.supportsColor && !other.supportsGray && !other.supportsLineArt && other.hasFeeder && other.hasDuplex)
+        // Another page, or too short to hold the paper-handling byte.
+        var wrongPage = head
+        wrongPage[1] = 0xF1
+        #expect(FujitsuUSB.VitalProductData(data: wrongPage) == nil)
+        #expect(FujitsuUSB.VitalProductData(data: Array(head.prefix(0x20))) == nil)
     }
 
     @Test func cloudWaiting() {

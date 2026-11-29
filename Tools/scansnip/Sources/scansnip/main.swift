@@ -10,8 +10,8 @@ let usage = """
     usage: scansnip discover [<scanner address>]
            scansnip scan [<scanner address>] [options]
            scansnip info [<scanner address>]       battery, firmware and page counts
-           scansnip usb                             identify a ScanSnap connected over USB
-           scansnip usb scan [options]              scan over USB (--color color|gray|bw,
+           scansnip usb                             identify a ScanSnap connected over USB, with its limits
+           scansnip usb scan [options]              scan over USB (--color color|gray|bw, --gray-from-color,
                                                     --resolution 150|200|300|600, --out, --next-sheet, --trace)
            scansnip decode-usb <capture> [--bytes n]  the scanner commands in a USB capture (pcap or pcapng from
                                                     USBPcap on Windows or usbmon on Linux)
@@ -123,6 +123,16 @@ do {
             }
             print("hardware status: " + info.hardwareStatus.map { String(format: "%02x", $0) }.joined(separator: " "))
             print("waiting to scan for ScanSnap Cloud: " + (info.isWaitingToScan ? "yes (a scan ends the wait first)" : "no"))
+            if let limits = info.limits {
+                let modes = [(limits.supportsColor, "colour"), (limits.supportsGray, "grey"), (limits.supportsLineArt, "line art")]
+                    .filter(\.0).map(\.1).joined(separator: ", ")
+                print("resolutions: \(limits.resolutions.lowerBound) to \(limits.resolutions.upperBound) dpi; standard: "
+                      + limits.standardResolutions.map(String.init).joined(separator: ", "))
+                print(String(format: "largest page: %.2f x %.2f in", limits.maximumWidthInches, limits.maximumLengthInches)
+                      + "; modes: \(modes); feeder: \(limits.hasFeeder ? "yes" : "no"), duplex: \(limits.hasDuplex ? "yes" : "no")")
+            } else {
+                print("limits: not answered")
+            }
             await channel.close()
             break
         }
@@ -135,6 +145,7 @@ do {
         default: fail("--color is color, gray or bw over USB")
         }
         var configuration = USBScanner.Configuration(resolution: resolution, colorMode: colorMode)
+        configuration.grayFromScanner = !arguments.contains("--gray-from-color")
         if let seconds = option("--next-sheet", in: arguments).flatMap(Int.init) { configuration.nextSheetTimeout = .seconds(seconds) }
         let showStatus = tracing
         configuration.onProgress = { progress in

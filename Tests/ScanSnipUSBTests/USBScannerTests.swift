@@ -29,9 +29,35 @@ import ScanSnipScanner
         #expect(Array(page.data) == (await device.uprightPages)[0])
     }
 
-    @Test func grayAndBlackAndWhitePagesAreMadeFromColour() async throws {
+    @Test func grayAndBlackAndWhitePagesComeFromTheScannersGray() async throws {
         var gray = configuration()
         gray.colorMode = .gray
+        let grayDevice = SimulatedUSBScanner(sheets: [4])
+        let grayPage = try #require(try await pages(USBScanner(channel: grayDevice, configuration: gray)).first)
+        #expect(await grayDevice.composition == 2)
+        #expect(grayPage.format == .gray8 && grayPage.width == 1274 && grayPage.data.count == 1274 * 4)
+        #expect(Array(grayPage.data) == (await grayDevice.uprightPages)[0])
+
+        var blackAndWhite = configuration()
+        blackAndWhite.colorMode = .blackAndWhite(threshold: 100)
+        let device = SimulatedUSBScanner(sheets: [4])
+        let page = try #require(try await pages(USBScanner(channel: device, configuration: blackAndWhite)).first)
+        #expect(await device.composition == 2)
+        #expect(page.format == .blackAndWhite1 && page.data.count == 160 * 4)
+        #expect(Array(page.data) == PixelConversion.blackAndWhite(fromGray: (await device.uprightPages)[0], width: 1274,
+                                                                   threshold: 100))
+    }
+
+    @Test func colourPagesStayColour() async throws {
+        let device = SimulatedUSBScanner(sheets: [4])
+        _ = try await pages(USBScanner(channel: device, configuration: configuration()))
+        #expect(await device.composition == 5)
+    }
+
+    @Test func grayAndBlackAndWhitePagesCanBeMadeFromColour() async throws {
+        var gray = configuration()
+        gray.colorMode = .gray
+        gray.grayFromScanner = false
         let grayDevice = SimulatedUSBScanner(sheets: [4])
         let grayPage = try #require(try await pages(USBScanner(channel: grayDevice, configuration: gray)).first)
         #expect(grayPage.format == .gray8 && grayPage.data.count == 1274 * 4)
@@ -39,8 +65,10 @@ import ScanSnipScanner
 
         var blackAndWhite = configuration()
         blackAndWhite.colorMode = .blackAndWhite(threshold: 100)
+        blackAndWhite.grayFromScanner = false
         let device = SimulatedUSBScanner(sheets: [4])
         let page = try #require(try await pages(USBScanner(channel: device, configuration: blackAndWhite)).first)
+        #expect(await device.composition == 5)
         // 1274 pixels need 160 bytes a line (159.25 rounded up).
         #expect(page.format == .blackAndWhite1 && page.data.count == 160 * 4)
         let expected = PixelConversion.blackAndWhite(fromGray: PixelConversion.gray(fromRGB: (await device.uprightPages)[0]),
@@ -144,6 +172,8 @@ import ScanSnipScanner
         let info = try await USBScanner(channel: SimulatedUSBScanner(sheets: []), configuration: configuration()).readInfo()
         #expect(info.hardwareStatus.count == 0x20)
         #expect(!info.isWaitingToScan)
+        let limits = try #require(info.limits)
+        #expect(limits.resolutions == 50...600 && limits.supportsGray && !limits.hasDuplex)
         let device = SimulatedUSBScanner(sheets: [])
         await device.setCloudMode(true)
         #expect(try await USBScanner(channel: device, configuration: configuration()).readInfo().isWaitingToScan)
