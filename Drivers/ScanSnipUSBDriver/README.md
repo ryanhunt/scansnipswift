@@ -28,10 +28,12 @@ it. `USBScanner` runs on that channel unchanged.
 > **An app killed mid-scan** (SIGKILL while reading a 600 dpi page) left the scanner holding the rest of the page: the
 > next session's first read overran (`0xE00002E8`) and every write after it timed out, until the scanner dropped off
 > USB and came back. `DriverKitChannel` now reads and drops anything pending, in 1 MiB reads, before its first command
-> (`bytesDroppedAtStart`; it costs one 0.3 s read on a scanner with nothing pending). Tested against a fake; two
-> attempts to confirm it on hardware were spoiled by drop-offs and the kill's timing.
+> (`bytesDroppedAtStart`; it costs one 0.3 s read on a scanner with nothing pending). Confirmed later the same day:
+> after a kill as the read began, the next session dropped 13 bytes (a status packet); after a kill 3 s into a 600 dpi
+> page, it dropped 260,113 bytes. Both times info answered at once, and a scan after each worked (after the second,
+> once the scanner had dropped off USB and come back, which it also does unprovoked).
 >
-> **Not yet checked on hardware:** that recovery, deliberately unplugging mid-scan, a device reset, the iX500 (not matched yet), and macOS (it builds there,
+> **Not yet checked on hardware:** deliberately unplugging mid-scan, a device reset, the iX500 (not matched yet), and macOS (it builds there,
 > but `IOUSBHostChannel` needs no driver).
 
 ## Where it works

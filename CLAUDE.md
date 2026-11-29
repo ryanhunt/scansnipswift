@@ -140,7 +140,8 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   installed under the same IDs). On the iPad the iX100 sometimes drops off USB by itself and returns seconds later
   (`0xE00002ED`, `0xE00002D8`, `0x10000003`; a new driver registry entry ID): not a protocol bug, retry. An app
   killed mid-read leaves the rest of the page queued: the next first read overruns and writes time out until it is
-  read (hence the drain in `DriverKitChannel`). The maintainer's local build reuses
+  read. `DriverKitChannel` drains it before its first command (checked: 260 KB dropped after a kill 3 s into a
+  600 dpi page, then info and a scan worked). The maintainer's local build reuses
   the bundle IDs of another project's DriverKit harness, whose profiles exist; new IDs need one build in Xcode's GUI.
 - **Capturing the iOS app:** with the iPhone on USB, `rvictl -s <UDID>` (UDID from `xcrun devicectl list
   devices`) adds interface `rvi0`; the user runs `sudo tcpdump -i rvi0 -s 0 -w captures/<name>.pcap` (BPF

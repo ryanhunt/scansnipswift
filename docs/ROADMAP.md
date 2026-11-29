@@ -67,8 +67,8 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
    scanner's limits (`readInfo().limits`). On iPadOS through the driver extension (`Drivers/ScanSnipUSBDriver`,
    `DriverKitChannel`), checked 2026-11-29 on an iPad Pro M1 (iPadOS 27.2.1): the driver loads for the iX100, info
    answers, colour, grey and black-and-white pages at 150 dpi scan, colour at 300 and 600 dpi, and three sheets in
-   one job. Next: the scanner's own line-art mode; on the iPad, confirming the recovery after an app killed mid-scan
-   (`DriverKitChannel` drains leftovers first), finding why the iX100 drops off the iPad's USB by itself (a powered
+   one job, and recovery from an app killed mid-page (`DriverKitChannel` drains the leftovers). Next: the scanner's
+   own line-art mode; on the iPad, finding why the iX100 drops off the iPad's USB by itself (a powered
    hub? a USB log with `log collect --device`), and resuming a scan across a drop-off; matching the iX500 in the
    driver once its USB path exists.
    Done: ending ScanSnap Cloud's wait before a scan and restarting it after (from USB captures of ScanSnap Home

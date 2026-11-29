@@ -122,7 +122,7 @@ colour, grey and black-and-white pages at 150 dpi, colour at 300 and 600 dpi (38
 one job came over USB. On the iPad the iX100 sometimes dropped off USB and came back seconds later, mid-session;
 the scan then fails with a "dropped off USB" error and the next one works. An app killed mid-scan left the scanner
 refusing commands until its leftover data was read, so `DriverKitChannel` now reads and drops that before its first
-command; that recovery is tested against a fake but not yet confirmed on hardware.
+command; checked on the iPad after kills at the start of a page read and 3 s into a 600 dpi page.
 
 The protocol layer underneath builds and parses packets without opening sockets:
 
