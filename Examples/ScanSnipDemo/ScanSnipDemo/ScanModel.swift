@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 /// Launch arguments (handy from `xcrun devicectl device process launch ... -- <args>`):
 /// `-scannerHost 192.0.2.20` sets the address, `-forgetScanner YES` forgets the remembered scanner,
 /// `-autoScan YES` starts a scan at launch, `-autoUSB info` or `-autoUSB scan` runs a USB check at launch (the
-/// ScanSnipDemoUSB variant on an M-series iPad). The log is also written to Documents/scansnip-log.txt.
+/// ScanSnipDemoUSB variant on an M-series iPad), with `-usbColor color|gray|bw` and `-usbResolution 300`. The log is also written to Documents/scansnip-log.txt.
 @MainActor
 final class ScanModel: ObservableObject {
     struct ScannedPage: Identifiable {
@@ -266,8 +266,13 @@ final class ScanModel: ObservableObject {
     /// Whether this build embeds the ScanSnip USB driver (the ScanSnipDemoUSB target does).
     let hasUSBDriver = FileManager.default.fileExists(
         atPath: Bundle.main.bundleURL.appending(path: "SystemExtensions/ScanSnipUSBDriver.dext").path)
-    @Published var usbColorMode: USBColorMode = .color
-    @Published var usbResolution = 150
+    @Published var usbColorMode: USBColorMode = switch UserDefaults.standard.string(forKey: "usbColor") {
+    case "gray": .gray
+    case "bw": .blackAndWhite
+    default: .color
+    }
+    @Published var usbResolution = UserDefaults.standard.integer(forKey: "usbResolution") > 0
+        ? UserDefaults.standard.integer(forKey: "usbResolution") : 150
     private var activeUSBScanner: USBScanner?
 
     enum USBColorMode: String, CaseIterable, Identifiable {

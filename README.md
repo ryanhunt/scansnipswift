@@ -11,7 +11,7 @@ top.
 > **Status: early.** On hardware so far: the iX100 over Wi-Fi, scanning through `ScanSnipScanner` from a Mac
 > (automatic, colour, grey and black-and-white pages, and pages larger than one read) and from an iPhone
 > and an iPad (the demo app), including in the background; and the iX100 over USB from a Mac (`ScanSnipUSB`,
-> colour, grey, black and white) and from an M1 iPad Pro through the driver extension (colour, one sheet). The clients do not drive the iX500 yet. The maintainer tests with a
+> colour, grey, black and white) and from an M1 iPad Pro through the driver extension (colour, grey, black and white). The clients do not drive the iX500 yet. The maintainer tests with a
 > **ScanSnap iX500** and a **ScanSnap iX100**, so those are the only models this package aims to support.
 > Other models may be added by people who own them. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -118,8 +118,8 @@ let scanner = USBScanner(channel: channel, configuration: .init(resolution: 300)
 
 It needs an iPad with an M-series chip (iPadOS 16+), not an iPhone, and a paid developer team. Checked on an iPad Pro
 12.9-inch (5th generation, M1) with iPadOS 27.2.1 on 2026-11-29: the driver loaded for the iX100, and info and a
-colour page at 150 dpi came over USB. Not yet checked on hardware there: grey, black and white, other resolutions,
-several sheets, unplugging mid-scan, and recovery after an app killed mid-scan.
+colour, grey and black-and-white pages at 150 dpi came over USB. Not yet checked on hardware there: other
+resolutions, several sheets, unplugging mid-scan, and recovery after an app killed mid-scan.
 
 The protocol layer underneath builds and parses packets without opening sockets:
 

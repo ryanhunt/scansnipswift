@@ -66,8 +66,8 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
    grey mode (a third of colour's data; black and white is made from it on the device), and reading the
    scanner's limits (`readInfo().limits`). On iPadOS through the driver extension (`Drivers/ScanSnipUSBDriver`,
    `DriverKitChannel`), checked 2026-11-29 on an iPad Pro M1 (iPadOS 27.2.1): the driver loads for the iX100, info
-   answers, and a colour page at 150 dpi scans. Next: the scanner's own line-art mode; on the iPad, grey, black and
-   white, other resolutions, several sheets, unplugging and an app killed mid-scan; matching the iX500 in the
+   answers, and colour, grey and black-and-white pages at 150 dpi scan. Next: the scanner's own line-art mode; on
+   the iPad, other resolutions, several sheets, unplugging and an app killed mid-scan; matching the iX500 in the
    driver once its USB path exists.
    Done: ending ScanSnap Cloud's wait before a scan and restarting it after (from USB captures of ScanSnap Home
    starting and quitting; checked on hardware 2026-11-29).
