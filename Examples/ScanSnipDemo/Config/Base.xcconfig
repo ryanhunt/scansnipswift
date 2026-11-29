@@ -1,5 +1,10 @@
 // Shared settings. Put your team and bundle ID in Local.xcconfig (git-ignored); see Local.xcconfig.example.
 SCANSNIP_DEMO_BUNDLE_ID = io.github.scansnipswift.demo
+// The USB variant for M-series iPads; its driver is "<this>.Driver".
+SCANSNIP_DEMO_USB_BUNDLE_ID = io.github.scansnipswift.demo.usb
+// The driver's CFBundleVersion, a plain whole number: raise it (in Local.xcconfig) to replace a driver already
+// running on the iPad under the same bundle ID.
+SCANSNIP_DRIVER_VERSION = 1
 DEVELOPMENT_TEAM =
 
 #include? "Local.xcconfig"

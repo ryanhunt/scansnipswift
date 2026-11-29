@@ -22,3 +22,8 @@ jobs:
         run: swift build --package-path Tools/scansnip
       - name: Build (iOS Simulator)
         run: xcodebuild -scheme ScanSnip-Package -destination 'generic/platform=iOS Simulator' build
+      - name: Build the iPad USB driver (DriverKit, unsigned)
+        run: |
+          brew install xcodegen
+          cd Examples/ScanSnipDemo && xcodegen generate
+          xcodebuild -project ScanSnipDemo.xcodeproj -target ScanSnipUSBDriver -sdk driverkit build CODE_SIGNING_ALLOWED=NO

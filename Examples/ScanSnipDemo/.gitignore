@@ -3,3 +3,4 @@ ScanSnipDemo.xcodeproj/
 ScanSnipDemo/Info.plist
 # Your team and bundle ID (see Config/Local.xcconfig.example)
 Config/Local.xcconfig
+ScanSnipDemoUSB-Info.plist

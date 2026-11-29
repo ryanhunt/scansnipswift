@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>DEXT</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<!-- A plain whole number (SCANSNIP_DRIVER_VERSION): raise it to replace a driver already running on the iPad.
+	     A build number like 3433099.287482533 stops a driver loading. -->
+	<key>CFBundleVersion</key>
+	<string>$(SCANSNIP_DRIVER_VERSION)</string>
+	<key>OSBundleUsageDescription</key>
+	<string>Scans with a ScanSnap scanner connected by USB.</string>
+	<key>IOKitPersonalities</key>
+	<dict>
+		<key>ScanSnapIX100</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleIdentifierKernel</key>
+			<string>com.apple.kpi.iokit</string>
+			<key>IOClass</key>
+			<string>IOUserService</string>
+			<key>IOProviderClass</key>
+			<string>IOUSBHostInterface</string>
+			<key>IOUserClass</key>
+			<string>ScanSnipUSBDriver</string>
+			<key>IOUserServerName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<!-- the iX100's one interface: 0x04C5 = 1221, 0x13F4 = 5108 -->
+			<key>idVendor</key>
+			<integer>1221</integer>
+			<key>idProduct</key>
+			<integer>5108</integer>
+			<key>bConfigurationValue</key>
+			<integer>1</integer>
+			<key>bInterfaceNumber</key>
+			<integer>0</integer>
+			<key>UserClientProperties</key>
+			<dict>
+				<key>IOClass</key>
+				<string>IOUserUserClient</string>
+				<key>IOUserClass</key>
+				<string>ScanSnipUSBUserClient</string>
+			</dict>
+		</dict>
+	</dict>
+</dict>
+</plist>

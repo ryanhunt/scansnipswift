@@ -1,20 +1,25 @@
 import Foundation
+import ImageIO
 import ScanSnipProtocol
 import ScanSnipScanner
+import ScanSnipUSB
 import UIKit
+import UniformTypeIdentifiers
 
 /// Finds a ScanSnap and scans from it with `WiFiScanner`. It remembers the scanner it used last and looks there
 /// first; with no address, or if the scanner is not there any more, it searches the local network.
 ///
 /// Launch arguments (handy from `xcrun devicectl device process launch ... -- <args>`):
 /// `-scannerHost 192.0.2.20` sets the address, `-forgetScanner YES` forgets the remembered scanner,
-/// `-autoScan YES` starts a scan at launch. The log is also written to Documents/scansnip-log.txt.
+/// `-autoScan YES` starts a scan at launch, `-autoUSB info` or `-autoUSB scan` runs a USB check at launch (the
+/// ScanSnipDemoUSB variant on an M-series iPad). The log is also written to Documents/scansnip-log.txt.
 @MainActor
 final class ScanModel: ObservableObject {
     struct ScannedPage: Identifiable {
         let id = UUID()
         let index: Int
-        let format: WiFiScanner.PageFormat
+        /// "JPEG", "TIFF" or "PNG".
+        let format: String
         let image: UIImage?
         let byteCount: Int
     }
@@ -242,7 +247,7 @@ final class ScanModel: ObservableObject {
                 let size = image.map { "\(Int($0.size.width * $0.scale))×\(Int($0.size.height * $0.scale))" } ?? "?"
                 let name = String(format: "page-%03d.%@", page.index + 1, page.format == .tiff ? "tif" : "jpg")
                 try? page.data.write(to: URL.documentsDirectory.appending(path: name))
-                pages.append(ScannedPage(index: page.index, format: page.format, image: image,
+                pages.append(ScannedPage(index: page.index, format: page.format == .tiff ? "TIFF" : "JPEG", image: image,
                                          byteCount: page.data.count))
                 write("Page \(page.index + 1): \(page.format == .tiff ? "TIFF" : "JPEG"), \(page.data.count) bytes, "
                       + "\(size). Put in another sheet, or wait to finish.")
@@ -254,6 +259,145 @@ final class ScanModel: ObservableObject {
         }
         await client.waitUntilIdle()
         write("Scanner released")
+    }
+
+    // MARK: USB (ScanSnipDemoUSB on an M-series iPad)
+
+    /// Whether this build embeds the ScanSnip USB driver (the ScanSnipDemoUSB target does).
+    let hasUSBDriver = FileManager.default.fileExists(
+        atPath: Bundle.main.bundleURL.appending(path: "SystemExtensions/ScanSnipUSBDriver.dext").path)
+    @Published var usbColorMode: USBColorMode = .color
+    @Published var usbResolution = 150
+    private var activeUSBScanner: USBScanner?
+
+    enum USBColorMode: String, CaseIterable, Identifiable {
+        case color = "Colour", gray = "Grey", blackAndWhite = "Black and white"
+        var id: Self { self }
+        var mode: USBScanner.ColorMode {
+            switch self {
+            case .color: .color
+            case .gray: .gray
+            case .blackAndWhite: .blackAndWhite()
+            }
+        }
+    }
+
+    var autoUSB: String? { UserDefaults.standard.string(forKey: "autoUSB") }
+
+    /// Opens the driver, or logs why not.
+    private func openUSB() -> DriverKitChannel? {
+        let driver = DriverKitChannel.defaultDriverBundleID ?? "?"
+        write("USB: driver \(driver) " + (DriverKitChannel.isScannerConnected() ? "running" : "not running"))
+        do {
+            let channel = try DriverKitChannel.open()
+            write("USB: connected to the driver")
+            return channel
+        } catch {
+            write("USB: \(error)")
+            return nil
+        }
+    }
+
+    /// INQUIRY, the scanner's limits and its hardware status, over USB.
+    func usbInfo() {
+        guard !busy else { return }
+        busy = true
+        scanTask = Task {
+            defer { busy = false }
+            guard let channel = openUSB() else { return }
+            let scanner = USBScanner(channel: channel)
+            do {
+                let started = Date()
+                let info = try await scanner.readInfo()
+                if let inquiry = info.inquiry {
+                    write("USB: \(inquiry.vendor) \(inquiry.product), firmware \(inquiry.revision)")
+                }
+                if let limits = info.limits {
+                    write(String(format: "USB: largest page %.2f x %.2f in", limits.maximumWidthInches,
+                                 limits.maximumLengthInches))
+                }
+                write("USB: hardware status " + info.hardwareStatus.map { String(format: "%02x", $0) }.joined(separator: " ")
+                      + (info.isWaitingToScan ? " (waiting for ScanSnap Cloud)" : ""))
+                write(String(format: "USB: info took %.0f ms", Date().timeIntervalSince(started) * 1000))
+            } catch {
+                write("USB info failed: \(error)")
+            }
+            await channel.close()
+        }
+    }
+
+    /// Scans every sheet put in, over USB. Pages are saved to Documents as PNG.
+    func usbScan() {
+        guard !busy else { return }
+        busy = true
+        UIApplication.shared.isIdleTimerDisabled = true
+        let mode = usbColorMode, resolution = usbResolution
+        scanTask = Task {
+            await runUSB(mode: mode, resolution: resolution)
+            busy = false
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+    }
+
+    private func runUSB(mode: USBColorMode, resolution: Int) async {
+        guard let channel = openUSB() else { return }
+        var configuration = USBScanner.Configuration(resolution: resolution, colorMode: mode.mode)
+        configuration.onProgress = { [weak self] event in
+            Task { @MainActor in self?.write("  · \(event)") }
+        }
+        let scanner = USBScanner(channel: channel, configuration: configuration)
+        activeUSBScanner = scanner
+        defer { activeUSBScanner = nil }
+        write("USB: put a sheet in the scanner (\(mode.rawValue), \(resolution) dpi)")
+        let started = Date()
+        var bytes = 0
+        do {
+            for try await page in await scanner.scan() {
+                bytes += page.data.count
+                let image = Self.cgImage(page)
+                let name = String(format: "usb-page-%03d.png", page.index + 1)
+                if let image { Self.writePNG(image, resolution: page.resolution, to: URL.documentsDirectory.appending(path: name)) }
+                pages.append(ScannedPage(index: page.index, format: "PNG", image: image.map { UIImage(cgImage: $0) },
+                                         byteCount: page.data.count))
+                write("USB page \(page.index + 1): \(page.width)×\(page.height) at \(page.resolution) dpi, "
+                      + "\(page.format), \(page.data.count) bytes. Put in another sheet, or wait to finish.")
+            }
+            write(String(format: "USB: done, %d bytes in %.1f s", bytes, Date().timeIntervalSince(started)))
+        } catch {
+            write("USB scan ended: \(error)")
+        }
+        await scanner.waitUntilIdle()
+        await channel.close()
+        write("USB: closed")
+    }
+
+    func usbStop() {
+        write("USB: stopping after the sheet in hand")
+        Task { await activeUSBScanner?.stopAfterCurrentSheet() }
+    }
+
+    /// A USB page as an image. Black and white pages have 1 for black, so their samples are inverted for Core
+    /// Graphics' grey (1 white).
+    nonisolated static func cgImage(_ page: USBScanner.Page) -> CGImage? {
+        let (bitsPerPixel, space): (Int, CGColorSpace) = switch page.format {
+        case .rgb8: (24, CGColorSpaceCreateDeviceRGB())
+        case .gray8: (8, CGColorSpaceCreateDeviceGray())
+        case .blackAndWhite1: (1, CGColorSpaceCreateDeviceGray())
+        }
+        let data = page.format == .blackAndWhite1 ? Data(page.data.map { ~$0 }) : page.data
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        return CGImage(width: page.width, height: page.height, bitsPerComponent: bitsPerPixel == 24 ? 8 : bitsPerPixel,
+                       bitsPerPixel: bitsPerPixel, bytesPerRow: page.format.bytesPerLine(width: page.width),
+                       space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+
+    nonisolated static func writePNG(_ image: CGImage, resolution: Int, to url: URL) {
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+        else { return }
+        CGImageDestinationAddImage(destination, image, [kCGImagePropertyDPIWidth: resolution,
+                                                        kCGImagePropertyDPIHeight: resolution] as CFDictionary)
+        CGImageDestinationFinalize(destination)
     }
 
     nonisolated static func describe(_ event: WiFiScanner.Progress) -> String {

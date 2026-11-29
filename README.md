@@ -2,7 +2,8 @@
 
 Open-source Swift packages for Fujitsu/Ricoh **ScanSnap** document scanners on iOS, iPadOS and macOS. It has the
 Wi-Fi protocol the iX500 and iX100 share, as pure tested wire formats, a Wi-Fi client that scans from the
-iX100, and a USB client that scans from the iX100 on a Mac.
+iX100, and a USB client that scans from the iX100 on a Mac and, through a DriverKit driver the app embeds, on an
+iPad with an M-series chip.
 
 This is a library, not an app: it has no UI. Apps add it as a Swift package and build their own interface on
 top.
@@ -10,7 +11,7 @@ top.
 > **Status: early.** On hardware so far: the iX100 over Wi-Fi, scanning through `ScanSnipScanner` from a Mac
 > (automatic, colour, grey and black-and-white pages, and pages larger than one read) and from an iPhone
 > and an iPad (the demo app), including in the background; and the iX100 over USB from a Mac (`ScanSnipUSB`,
-> colour). The clients do not drive the iX500 yet. The maintainer tests with a
+> colour, grey, black and white) and from an M1 iPad Pro through the driver extension (colour, one sheet). The clients do not drive the iX500 yet. The maintainer tests with a
 > **ScanSnap iX500** and a **ScanSnap iX100**, so those are the only models this package aims to support.
 > Other models may be added by people who own them. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -19,7 +20,7 @@ top.
 | Model | USB | Wi-Fi | Notes |
 |---|---|---|---|
 | iX500 (the iX500 EE is not yet checked on hardware) | planned | protocol ported (`VENS`); the client does not support it yet | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
-| iX100 | scans in colour with `USBScanner` (macOS; ends ScanSnap Cloud's wait first) | scans with `WiFiScanner` (checked from a Mac, an iPhone and an iPad) | One sheet at a time, single-sided, battery. [Notes](docs/PROTOCOL-iX100-WiFi.md). |
+| iX100 | scans with `USBScanner` (macOS; iPadOS on M-series iPads through `Drivers/ScanSnipUSBDriver`; ends ScanSnap Cloud's wait first) | scans with `WiFiScanner` (checked from a Mac, an iPhone and an iPad) | One sheet at a time, single-sided, battery. [Notes](docs/PROTOCOL-iX100-WiFi.md). |
 
 ## Packages
 
@@ -27,7 +28,7 @@ top.
 |---|---|
 | `ScanSnipProtocol` | Wire formats only, no I/O: the Wi-Fi protocol of the iX500 and iX100 (`VENS`: discovery, notices, registration, the SCSI tunnel, scan parameters for each model), SCSI sense data, and the model table (`ScanSnapModel`). |
 | `ScanSnipScanner` | Talks to a scanner over Wi-Fi: `ScannerDiscovery.locate` finds it (remembered address, then a broadcast search), `WiFiScanner` scans pages. iX100 only for now. |
-| `ScanSnipUSB` | Talks to a scanner over USB: `IOUSBHostChannel` opens it with Apple's IOUSBHost (macOS, no driver, no libusb), `USBScanner` scans pages in colour, grey (the scanner's own) or black and white (made from grey on the device), and reads the scanner's limits (`readInfo().limits`: resolutions, largest page, colour modes). iX100 only for now. |
+| `ScanSnipUSB` | Talks to a scanner over USB: `IOUSBHostChannel` opens it with Apple's IOUSBHost (macOS, no driver, no libusb), `DriverKitChannel` through the ScanSnip driver extension (iPadOS, M-series iPads), `USBScanner` scans pages in colour, grey (the scanner's own) or black and white (made from grey on the device), and reads the scanner's limits (`readInfo().limits`: resolutions, largest page, colour modes). iX100 only for now. |
 | `ScanSnipCapture` | Tooling, not needed by apps: reads USB captures (pcap/pcapng from USBPcap or Linux usbmon) and rebuilds the scanner commands in them (`scansnip decode-usb`; see [docs/CAPTURING-USB.md](docs/CAPTURING-USB.md)). |
 
 Requires iOS 16 / macOS 13 or later and Swift 6.
@@ -105,6 +106,20 @@ scanner back to waiting when it ends (`Configuration.resumesCloudWaiting`), as H
 Scan button sends to the cloud again (both checked on an iX100, 2026-11-29). If the scanner still refuses, `scan` throws `ScannerError.paper`
 with `SCSISense.PaperProblem.heldByCloudOrMobile`. ScanSnap Home's background helper holds the USB connection
 while it runs, so quit ScanSnap Home first.
+
+On an iPad, iPadOS gives apps no USB access of their own: the app embeds the driver extension in
+[Drivers/ScanSnipUSBDriver](Drivers/ScanSnipUSBDriver/README.md), the user turns it on in Settings > General >
+Drivers, and `DriverKitChannel` talks to it. `USBScanner` is the same:
+
+```swift
+let channel = try DriverKitChannel.open()       // the driver embedded as "<app bundle ID>.Driver"
+let scanner = USBScanner(channel: channel, configuration: .init(resolution: 300))
+```
+
+It needs an iPad with an M-series chip (iPadOS 16+), not an iPhone, and a paid developer team. Checked on an iPad Pro
+12.9-inch (5th generation, M1) with iPadOS 27.2.1 on 2026-11-29: the driver loaded for the iX100, and info and a
+colour page at 150 dpi came over USB. Not yet checked on hardware there: grey, black and white, other resolutions,
+several sheets, unplugging mid-scan, and recovery after an app killed mid-scan.
 
 The protocol layer underneath builds and parses packets without opening sockets:
 
@@ -190,10 +205,16 @@ in `Config/Local.xcconfig` (see `Config/Local.xcconfig.example`):
 cd Examples/ScanSnipDemo && xcodegen generate && open ScanSnipDemo.xcodeproj
 ```
 
+Its `ScanSnipDemoUSB` target is the same app for M-series iPads with the USB driver embedded and a USB section
+(scan and scanner info over USB); see [Drivers/ScanSnipUSBDriver](Drivers/ScanSnipUSBDriver/README.md) for signing
+and turning the driver on.
+
 ## Credits and licence
 
 MIT, see [LICENSE](LICENSE). It contains no GPL or LGPL code, so closed-source apps can use it; ship
-the LICENSE text with your app. This package stands on three MIT-licensed projects:
+the LICENSE text with your app. The iPadOS USB driver and its C client are adapted from the maintainer's
+[phastphotoswift](https://github.com/ryanhunt/phastphotoswift) (MIT), a driver for another scanner. This package
+stands on three MIT-licensed projects:
 
 - **[holgerkrupp/Scan](https://github.com/holgerkrupp/Scan)** by Holger Krupp: a native macOS ScanSnap app in
   Swift. `ScanSnipProtocol`'s Wi-Fi code is adapted from its `VENSProtocol.swift` and tests, and its USB

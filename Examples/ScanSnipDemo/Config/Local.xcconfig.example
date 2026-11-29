@@ -2,3 +2,5 @@
 // Use a bundle ID under your own team's prefix; do not sign with a Personal Team.
 DEVELOPMENT_TEAM = ABCDE12345
 SCANSNIP_DEMO_BUNDLE_ID = com.example.scansnipdemo
+// For the USB variant (ScanSnipDemoUSB, M-series iPads): a paid team is required for DriverKit.
+SCANSNIP_DEMO_USB_BUNDLE_ID = com.example.scansnipdemo.usb

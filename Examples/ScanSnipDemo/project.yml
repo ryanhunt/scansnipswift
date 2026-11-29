@@ -18,6 +18,8 @@ targets:
         product: ScanSnipScanner
       - package: ScanSnip
         product: ScanSnipProtocol
+      - package: ScanSnip
+        product: ScanSnipUSB
     info:
       path: ScanSnipDemo/Info.plist
       properties:
@@ -35,3 +37,64 @@ targets:
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
+  # The same app with the USB driver embedded, for iPads with an M-series chip (iPadOS 16+). Needs a paid team:
+  # DriverKit cannot be signed by a Personal Team, and the first build must be in Xcode's GUI, which creates the
+  # DriverKit profiles; after that xcodebuild -allowProvisioningUpdates works. SCANSNIP_DEMO_USB_BUNDLE_ID in
+  # Config/Local.xcconfig; the driver is "<that ID>.Driver", which is where the app looks for it.
+  ScanSnipDemoUSB:
+    type: application
+    platform: iOS
+    sources:
+      - path: ScanSnipDemo
+        excludes: [Info.plist]  # the Wi-Fi target's, generated there
+      - path: ../../Drivers/ScanSnipUSBDriver/Settings.bundle
+        buildPhase: resources
+    dependencies:
+      - package: ScanSnip
+        product: ScanSnipScanner
+      - package: ScanSnip
+        product: ScanSnipProtocol
+      - package: ScanSnip
+        product: ScanSnipUSB
+      - target: ScanSnipUSBDriver
+        embed: true
+        codeSign: true
+    info:
+      path: ScanSnipDemoUSB-Info.plist
+      properties:
+        CFBundleDisplayName: ScanSnip USB
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSLocalNetworkUsageDescription: ScanSnip Demo talks to your ScanSnap scanner on your local network.
+        UIFileSharingEnabled: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SCANSNIP_DEMO_USB_BUNDLE_ID)
+        PRODUCT_NAME: ScanSnipDemoUSB
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: ScanSnipDemoUSB.entitlements
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "2"
+        GENERATE_INFOPLIST_FILE: NO
+  # Drivers/ScanSnipUSBDriver, built under the USB app's bundle ID.
+  ScanSnipUSBDriver:
+    type: driver-extension
+    platform: macOS
+    sources:
+      - path: ../../Drivers/ScanSnipUSBDriver/ScanSnipUSBDriver
+    settings:
+      base:
+        SDKROOT: driverkit
+        SUPPORTED_PLATFORMS: driverkit
+        DRIVERKIT_DEPLOYMENT_TARGET: "22.0"  # DriverKit 22 = iPadOS 16 / macOS 13
+        CODE_SIGN_STYLE: Automatic
+        PRODUCT_BUNDLE_IDENTIFIER: $(SCANSNIP_DEMO_USB_BUNDLE_ID).Driver
+        PRODUCT_NAME: ScanSnipUSBDriver
+        INFOPLIST_FILE: ../../Drivers/ScanSnipUSBDriver/ScanSnipUSBDriver/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ../../Drivers/ScanSnipUSBDriver/ScanSnipUSBDriver/ScanSnipUSBDriver.entitlements
+        HEADER_SEARCH_PATHS: $(SRCROOT)/../../Sources/CScanSnipDriverKit/include
+        CLANG_CXX_LANGUAGE_STANDARD: gnu++20
+        OTHER_LDFLAGS: [-framework, USBDriverKit]
+        GCC_TREAT_WARNINGS_AS_ERRORS: YES

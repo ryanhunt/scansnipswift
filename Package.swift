@@ -9,7 +9,8 @@ let package = Package(
         .library(name: "ScanSnipProtocol", targets: ["ScanSnipProtocol"]),
         // Talks to a scanner over Wi-Fi with Network.framework: discovery and scan sessions.
         .library(name: "ScanSnipScanner", targets: ["ScanSnipScanner"]),
-        // Talks to a scanner over USB: IOUSBHost on macOS. (Builds on iOS without the IOUSBHost channel.)
+        // Talks to a scanner over USB: IOUSBHost on macOS, the ScanSnip driver extension (Drivers/ScanSnipUSBDriver)
+        // on iPadOS.
         .library(name: "ScanSnipUSB", targets: ["ScanSnipUSB"]),
         // Reads USB captures (pcap/pcapng from USBPcap or Linux usbmon) and rebuilds the scanner commands in them,
         // for learning what an app sends. Tooling, not needed by apps.
@@ -20,7 +21,10 @@ let package = Package(
         .testTarget(name: "ScanSnipProtocolTests", dependencies: ["ScanSnipProtocol"]),
         .target(name: "ScanSnipScanner", dependencies: ["ScanSnipProtocol"]),
         .testTarget(name: "ScanSnipScannerTests", dependencies: ["ScanSnipScanner"]),
-        .target(name: "ScanSnipUSB", dependencies: ["ScanSnipProtocol", "ScanSnipScanner"]),
+        // C client for the iPadOS driver extension: IOKit has no Swift module on iOS.
+        .target(name: "CScanSnipDriverKit",
+                linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreFoundation")]),
+        .target(name: "ScanSnipUSB", dependencies: ["ScanSnipProtocol", "ScanSnipScanner", "CScanSnipDriverKit"]),
         .testTarget(name: "ScanSnipUSBTests", dependencies: ["ScanSnipUSB"]),
         .target(name: "ScanSnipCapture", dependencies: ["ScanSnipProtocol"]),
         .testTarget(name: "ScanSnipCaptureTests", dependencies: ["ScanSnipCapture"]),
