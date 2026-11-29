@@ -307,7 +307,31 @@ DIAGNOSTIC RESULTS (`1C`).
 
 ## Notes from scansnipswift
 
-None yet. Record what the iX500 and iX100 do on real hardware here, with the firmware version and date.
+What the iX500 does on real hardware, with the firmware version and date.
+
+### Over USB: identifying it
+
+Checked on 2026-11-30, firmware 0U00, from a Mac (macOS 27.2.1, `scansnip usb`) and in USB captures of ScanSnap
+Home for Windows (2026-11-29):
+
+- **Device:** vendor `04C5`, product `132B`, as the model table had it. On the Mac it linked at USB 3
+  (5 Gb/s, `bcdUSB` 3.00); on the Windows laptop's port at USB 2 (`bcdUSB` 2.10). One vendor-specific interface (`FF/FF/FF`)
+  with a bulk OUT and a bulk IN endpoint and no macOS driver attached, so `IOUSBHostChannel` opens it from a plain
+  process, as with the iX100. ScanSnap Home must be quit first: its helper holds the interface.
+- **INQUIRY** answers `FUJITSU`, `ScanSnap iX500`, `0U00`.
+- **The limits page** (INQUIRY `F0`, `FujitsuUSB.VitalProductData`): 600 dpi basic and maximum, 50 dpi minimum,
+  60 to 600 dpi as standard resolutions, 8.71 × 34.52 in at most (5224 × 20712 at 600 dpi), colour, grey and
+  line art, a feeder and duplex. ScanSnap Home asks for it twice, with lengths `79` and `8B`; asking `90`
+  (as `readInfo()` does) also works.
+- **Hardware status (`C2`)** with the feeder empty: `00 00 00 80 00 01 00 00`, byte 16 `80`; with a sheet in the
+  feeder byte 3 is `00`. So byte 3 bit 7 is set while the feeder is empty, as over Wi-Fi
+  (`VENS.hopperHasPaper`). Byte 2 bit 7, the iX100's "sheet loaded" bit, stays clear: the iX500 has no
+  loading step. Byte 16 bit 2 (ScanSnap Cloud's wait on the iX100) was clear.
+- **What ScanSnap Home sends on finding it:** TEST UNIT READY, INQUIRY, the limits page, a short INQUIRY,
+  SEND DIAGNOSTIC `FIRST READ DATE ` with the current date and time (a write this package does not send),
+  the limits page again, SEND DIAGNOSTIC `DEBUG,E2T,RED   ` then RECEIVE DIAGNOSTIC of 255 bytes (meaning
+  unknown), hardware status, MODE SELECT page `2C` with `00`, `01` and `06` (as on the iX100, where these end
+  ScanSnap Cloud's wait), `GET POWOFF TIME ` (answered `10 1E`), then hardware status about once a second.
 
 What ScanSnap Manager 7.2.70's files say about both models (consumables, capabilities, power settings,
 Wi-Fi setup) is in docs/PROTOCOL-iX100-WiFi.md, "What ScanSnap Manager's files say"; it was not checked on

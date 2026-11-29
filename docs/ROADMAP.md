@@ -44,9 +44,10 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 1. **Hardware check of what exists [HW].** On the iX500 (once it is back on the desk): capture a discovery
    reply and a registration (redact serial, MAC, host ID and IP) and compare them with the parsers; check
    that a mobile registration is accepted, that `VENS.hostID(mac:)` from en1 is accepted, and that a made-up
-   client MAC works; time how long a reservation lasts without heartbeats. On both scanners: confirm the USB
-   product IDs with `system_profiler SPUSBHostDataType`. Record results in
-   `docs/PROTOCOL-iX500-WiFi.md` ("Notes from scansnipswift").
+   client MAC works; time how long a reservation lasts without heartbeats. Record results in
+   `docs/PROTOCOL-iX500-WiFi.md` ("Notes from scansnipswift"). Done: both scanners' USB product IDs
+   (iX500 `132B`, checked 2026-11-30; iX100 `13F4`), and the iX500's INQUIRY, limits page and hardware status
+   over USB.
 2. **Wi-Fi client, the rest:** the iX500's scan sequence (two sides, `E9`, image information, `D6` on a new
    connection) once it is back on the desk; registering as a paired host (`VENS.hostID`) for
    Macs paired by ScanSnap Home; whether a `D4` byte controls the empty blank-sheet reads (capture the app

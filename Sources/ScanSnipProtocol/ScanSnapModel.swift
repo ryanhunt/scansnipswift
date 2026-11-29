@@ -36,8 +36,9 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
 
     public var description: String { "ScanSnap \(name)" }
 
-    /// ScanSnap iX500 (2012): duplex sheet feeder, USB and Wi-Fi. `0x13F3` is the iX500 EE, which is not yet
-    /// checked on hardware (SANE lists it as untested).
+    /// ScanSnap iX500 (2012): duplex sheet feeder, USB and Wi-Fi. Its USB ID `0x132B` was confirmed on hardware
+    /// (firmware 0U00, 2026-11-30), and its limits page gives 50 to 600 dpi. `0x13F3` is the iX500 EE, which is not
+    /// yet checked on hardware (SANE lists it as untested).
     public static let iX500 = ScanSnapModel(
         name: "iX500",
         usbProductIDs: [0x132B, 0x13F3],
