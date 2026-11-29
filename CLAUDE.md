@@ -56,6 +56,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipProtocol/ScanSnapModel.swift` | The models this package knows: USB IDs, duplex, Wi-Fi protocol |
 | `Sources/ScanSnipProtocol/VENSiX100.swift` | iX100 scan settings, the sheet-loaded bit, joining multi-read pages |
 | `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs, window data (colour or grey) and the limits page (`VitalProductData`) |
+| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The iX500's Wi-Fi setup session over USB (`SETUP NET CMD`), reads only: requests, the reply header, the network list, the settings INI |
 | `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
 | `Sources/CScanSnipDriverKit/` | C client for the iPadOS driver (IOKit has no Swift module on iOS) and the selector contract the driver includes |
 | `Drivers/ScanSnipUSBDriver/` | The DriverKit driver extension for M-series iPads (C++ `.iig`/`.cpp`, personality, entitlements, Settings bundle); built and embedded by the demo's `ScanSnipDemoUSB` target |

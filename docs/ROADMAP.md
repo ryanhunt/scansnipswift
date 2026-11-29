@@ -80,10 +80,16 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
    table (room for 31) is open. Lets an app pair a Mac without ScanSnap Home, and lets an iPhone set up an
    iX100 through its own network, iOS having no USB. A wrong network or key cuts the scanner off, so go in
    stages and **never try opcodes blind** (the opcode space includes resets and mode changes):
-   1. Read only, over USB: the host table, then a `SETUP NET` session reading opcodes 0x0A, 7 and 6
-      (always send `SETUP NET END`). Then the same reads over 0x40 on the iX100.
-   2. Captures of the ScanSnap iOS app's Wi-Fi setup and the Mac Wi-Fi tool (viewing the settings,
-      re-applying the same network, starting and cancelling WPS, changing the mode), for the layouts.
+   1. Read only, over USB: the host table, then a `SETUP NET` session reading opcodes 0x0A, 1, 2, 7 and 6
+      (always send `SETUP NET END`), with `FujitsuUSB.NetworkSetup`'s requests and parsers. The settings
+      file (2) holds the encoded Wi-Fi keys and the scanner's password: never log it. Then the same reads
+      over 0x40 on the iX100.
+   2. Captures of the setup tools, for the layouts. Done for ScanSnap Home for Windows on the iX500
+      (2026-11-29: viewing the settings, and applying another network, which also re-paired the computer):
+      the header, polling, opcodes 0x0A, 5, 1, 2, 7, 9, 6 and 0x1006 (join), the key's encoding and the
+      pairing commands are in docs/PROTOCOL-iX500-WiFi.md ("Over USB: Wi-Fi setup and pairing"). Still to
+      capture: the ScanSnap iOS app's setup and the Mac Wi-Fi tool, re-applying the same network, starting and
+      cancelling WPS, changing the mode (`WifiMode`, the scanner's own access point), and an iX100.
    3. The first write over USB, cable attached: re-apply the settings read in step 1.
    4. On the iX500: read the host table, `REG` without `CLR`, read it again, restore it.
 7. **Scan button:** UDP notices over Wi-Fi (`VENS.Notice`), hardware-status polling over USB (byte 4, mask

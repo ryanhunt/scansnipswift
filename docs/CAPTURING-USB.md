@@ -38,6 +38,21 @@ Each line is one command: its name, CDB, the data sent (SEND DIAGNOSTIC's 16-cha
 `SETUP NET START `, is shown as text), the data read back and the SCSI status. `ScanSnipCapture` does the
 decoding (classic pcap and pcapng; USBPcap and Linux usbmon link types).
 
+## Wi-Fi setup captures
+
+ScanSnap Home's Wi-Fi settings talk to the scanner over USB with SEND DIAGNOSTIC `SETUP NET CMD   ` and RECEIVE
+DIAGNOSTIC (layouts in docs/PROTOCOL-iX500-WiFi.md, "Over USB: Wi-Fi setup and pairing"). Its replies run to
+4100 bytes, so decode with `--bytes 4200` to see them whole:
+
+```bash
+Tools/scansnip/.build/debug/scansnip decode-usb captures/<what>.pcapng --bytes 4200
+```
+
+These captures are the most private kind: the settings file (opcode 2) and the join (opcode `0x1006`) carry the
+network's name and the encoded key (which decodes with a published key), the scanner's password, its serial
+number and the computer's host ID. When working out a layout, print each field's offset, length and kind
+(digits, text, binary) rather than its value, and write placeholders such as `<SSID>` in the notes.
+
 ## What to capture next
 
 - Done: opening and quitting ScanSnap Home with an iX100 in Cloud mode (MODE SELECT page `2C` ends and restarts
