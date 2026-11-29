@@ -1,0 +1,155 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import ScanSnipProtocol
+import ScanSnipScanner
+import UniformTypeIdentifiers
+@testable import ScanSnipUSB
+
+/// An in-memory iX500 on USB that keeps the rules seen on hardware and in ScanSnap Home's captures (2026-11-29
+/// and 30): INQUIRY names it; hardware status byte 3 bit 7 is set while the feeder is empty; a feed with none
+/// answers 3/80/03; a sheet gives a JPEG for each side whose frame header has the window's length, not the
+/// sheet's; each side's reads answer 3/80/13 a few times before data, then come in whole 64 KiB reads, and the last
+/// is CHECK CONDITION with end of medium and incorrect length, the information field the bytes that are not image
+/// (all of them on reads after the end); READ of data type 0x80 gives the window's and the sheet's size; halt with
+/// sheets left ejects the one the scanner had started to pick.
+actor SimulatedIX500: SCSIChannel {
+    /// Each sheet's lines. Every sheet's sides are uniform grey `frontGray` and `backGray`, or noise when `noisy`
+    /// (a JPEG that takes many reads).
+    private var sheets: [Int]
+    private let frontGray: UInt8
+    private let backGray: UInt8
+    private let noisy: Bool
+    /// Data reads of each side that answer "not ready" before its data starts.
+    private let readsBeforeData: Int
+    /// Every CDB run, in order.
+    private(set) var cdbs: [[UInt8]] = []
+    /// The data of each SEND DIAGNOSTIC, MODE SELECT, SET WINDOW and SEND, in order.
+    private(set) var dataOut: [[UInt8]] = []
+    /// Sheets halt threw out unscanned.
+    private(set) var ejected = 0
+    /// Each sheet's JPEGs as a client should get them back (with the sheet's real height).
+    private(set) var expectedJPEGs: [[FujitsuUSB.Side: [UInt8]]] = []
+    private var pendingSense: [UInt8]?
+    private var sideData: [FujitsuUSB.Side: [UInt8]] = [:]
+    private var notReadyLeft: [FujitsuUSB.Side: Int] = [:]
+    private var ended: Set<FujitsuUSB.Side> = []
+    private var window = FujitsuUSB.DuplexJPEGWindow(resolution: 150)
+    private var lines = 0
+
+    init(sheets: [Int], frontGray: UInt8 = 200, backGray: UInt8 = 60, noisy: Bool = false, readsBeforeData: Int = 2) {
+        self.sheets = sheets
+        self.noisy = noisy
+        self.frontGray = frontGray
+        self.backGray = backGray
+        self.readsBeforeData = readsBeforeData
+    }
+
+    var opcodes: [UInt8] { cdbs.map { $0[0] } }
+
+    func run(_ cdb: [UInt8], output: [UInt8], inputLength: Int, timeout: Duration) async throws -> SCSIResult {
+        cdbs.append(cdb)
+        switch cdb[0] {
+        case 0x03:
+            let sense = pendingSense ?? SimulatedUSBScanner.sense(key: 0)
+            pendingSense = nil
+            return good(Array(sense.prefix(inputLength)))
+        case 0x12 where cdb[1] & 1 == 0:
+            var data = [UInt8](repeating: 0x20, count: 0x60)
+            data.replaceSubrange(8..<36, with: Array("FUJITSU ScanSnap iX500  0U00".utf8))
+            return good(Array(data.prefix(inputLength)))
+        case 0xC2:
+            var status = [UInt8](repeating: 0, count: 0x20)
+            status[3] = sheets.isEmpty ? 0x80 : 0
+            status[5] = 1
+            status[16] = 0x80
+            return good(status)
+        case 0x1D, 0x15, 0x2A:
+            dataOut.append(output)
+            return good([])
+        case 0x24:
+            dataOut.append(output)
+            let resolution = Int(output[10]) << 8 | Int(output[11])
+            window = FujitsuUSB.DuplexJPEGWindow(resolution: resolution)
+            return good([])
+        case 0x31 where cdb[1] == 0x01:
+            guard !sheets.isEmpty else { return check(SimulatedUSBScanner.sense(key: 3, code: 0x80, qualifier: 0x03)) }
+            lines = sheets.removeFirst()
+            var expected: [FujitsuUSB.Side: [UInt8]] = [:]
+            for side in FujitsuUSB.Side.allCases {
+                let jpeg = Self.jpeg(width: window.widthPixels, height: lines, gray: side == .front ? frontGray : backGray,
+                                     noisy: noisy)
+                expected[side] = jpeg
+                sideData[side] = FujitsuUSB.settingJPEGHeight(jpeg, to: window.maximumLines - 1)
+                notReadyLeft[side] = readsBeforeData
+            }
+            expectedJPEGs.append(expected)
+            ended = []
+            return good([])
+        case 0x31 where cdb[1] == 0x04:
+            if !sheets.isEmpty {
+                sheets.removeFirst()
+                ejected += 1
+            }
+            return good([])
+        case 0x28 where cdb[2] == 0x80:
+            let size = [window.widthPixels, window.maximumLines - 1, window.widthPixels, lines]
+            return good(Array(size.flatMap { VENS.bigEndian(UInt32($0)) }.prefix(inputLength)))
+        case 0x28:
+            let side = FujitsuUSB.Side(rawValue: cdb[5])!
+            let filler = [UInt8](repeating: 0x55, count: inputLength)
+            if ended.contains(side) {
+                return check(SimulatedUSBScanner.sense(key: 0, endOfMedium: true, incorrectLength: true,
+                                                       information: UInt32(inputLength)), data: filler)
+            }
+            if notReadyLeft[side, default: 0] > 0 {
+                notReadyLeft[side, default: 0] -= 1
+                return check(SimulatedUSBScanner.sense(key: 3, code: 0x80, qualifier: 0x13), data: filler)
+            }
+            let data = sideData[side] ?? []
+            if data.count > inputLength {
+                sideData[side] = Array(data.dropFirst(inputLength))
+                return good(Array(data.prefix(inputLength)))
+            }
+            ended.insert(side)
+            sideData[side] = []
+            let missing = inputLength - data.count
+            return check(SimulatedUSBScanner.sense(key: 0, endOfMedium: true, incorrectLength: true,
+                                                   information: UInt32(missing)),
+                         data: data + filler.prefix(missing))
+        default:
+            return good([])
+        }
+    }
+
+    func close() async {}
+
+    private func good(_ data: [UInt8]) -> SCSIResult {
+        SCSIResult(data: data, status: SimulatedUSBScanner.status(FujitsuUSB.StatusPacket.good))
+    }
+
+    private func check(_ sense: [UInt8], data: [UInt8] = []) -> SCSIResult {
+        pendingSense = sense
+        return SCSIResult(data: data, status: SimulatedUSBScanner.status(FujitsuUSB.StatusPacket.checkCondition))
+    }
+
+    /// A real colour JPEG, `width` × `height`, every pixel the grey `gray` (or noise), encoded by ImageIO at full
+    /// quality.
+    static func jpeg(width: Int, height: Int, gray: UInt8, noisy: Bool = false) -> [UInt8] {
+        var seed: UInt32 = UInt32(gray) | 1
+        let pixels = (0..<(width * height * 3)).map { _ -> UInt8 in
+            guard noisy else { return gray }
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            return UInt8(seed >> 24)
+        }
+        let provider = CGDataProvider(data: Data(pixels) as CFData)!
+        let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 24, bytesPerRow: width * 3,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: 0),
+                            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 1.0] as CFDictionary)
+        CGImageDestinationFinalize(destination)
+        return [UInt8](data as Data)
+    }
+}

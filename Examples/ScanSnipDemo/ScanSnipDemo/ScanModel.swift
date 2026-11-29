@@ -391,10 +391,14 @@ final class ScanModel: ObservableObject {
     /// A USB page as an image. Black and white pages have 1 for black, so their samples are inverted for Core
     /// Graphics' grey (1 white).
     nonisolated static func cgImage(_ page: USBScanner.Page) -> CGImage? {
+        if page.format == .jpeg {
+            guard let source = CGImageSourceCreateWithData(page.data as CFData, nil) else { return nil }
+            return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        }
         let (bitsPerPixel, space): (Int, CGColorSpace) = switch page.format {
         case .rgb8: (24, CGColorSpaceCreateDeviceRGB())
         case .gray8: (8, CGColorSpaceCreateDeviceGray())
-        case .blackAndWhite1: (1, CGColorSpaceCreateDeviceGray())
+        case .blackAndWhite1, .jpeg: (1, CGColorSpaceCreateDeviceGray())
         }
         let data = page.format == .blackAndWhite1 ? Data(page.data.map { ~$0 }) : page.data
         guard let provider = CGDataProvider(data: data as CFData) else { return nil }

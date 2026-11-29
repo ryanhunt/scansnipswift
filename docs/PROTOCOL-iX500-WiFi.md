@@ -337,6 +337,50 @@ What ScanSnap Manager 7.2.70's files say about both models (consumables, capabil
 Wi-Fi setup) is in docs/PROTOCOL-iX100-WiFi.md, "What ScanSnap Manager's files say"; it was not checked on
 an iX500.
 
+### Over USB: scanning
+
+From USB captures of ScanSnap Home for Windows scanning a sheet (duplex colour, and grey front only), 2026-11-29,
+then run by `USBScanner` from a Mac (macOS 27.2.1, firmware 0U00) on 2026-11-30. Home scans in **colour, both
+sides, compressed by the scanner as JPEG** whatever the profile asks for, and makes grey and single sides on the
+computer. The bytes are in `FujitsuUSB.DuplexJPEGWindow`.
+
+1. MODE SELECT page `2C` with `04` and page `3A` with `80 11` when Home's scan starts (not sent by this package;
+   not needed), `GET POWOFF TIME `, hardware status.
+2. SEND DIAGNOSTIC `SET PRE READMODE` with the resolution twice and a fixed 8.85 × 14.34 in (`29 7C`, `43 32`
+   in 1/1200 in), colour; TEST UNIT READY.
+3. MODE SELECT pages `3C 00 80 00 C0`, `3A C0 00 00 00 80`, `38 D0`, `39 88`, `34` (zeros), `35 01 81`. Their
+   meanings are not known; they differ from what this package sends the iX100.
+4. SET WINDOW with two 64-byte descriptors, front (`00`) and back (`80`): width 5224 pixels at 600 dpi (the
+   limits page's widest; 1304 at 150), about 14.86 in long, colour, 8 bits, **compression `81` (JPEG)** with an
+   argument (`05` at 600 dpi, `07` at 150), then `C1 80 01 05`. Only the front has the custom paper size.
+5. SEND gamma (data type `83`; Home's is a curve, this package sends a straight line) and SEND the JPEG
+   quantisation tables (data type `88`, two 64-byte tables, which the scanner copies into each JPEG).
+6. OBJECT POSITION feed, then SCAN with `00 80`. No feeder select (`F1 00`) or lamp on (`F1 05`), which the iX100
+   path sends.
+7. Reads of both sides, taking turns: READ with the side in CDB byte 5, 64 KiB at a time. Home first asks `F1 10`
+   with the side and length (CHECK CONDITION 3/80/13 until that much is ready); READ itself answers 3/80/13
+   the same way, so this package skips `F1 10`. A side's last read is CHECK CONDITION with sense key 0, end of
+   medium and incorrect length, the information field giving how many of the bytes asked for are not image;
+   reads after that give the same with all of them. The front and back end at different times.
+8. READ data type `80`, 16 bytes: the window's width and length, then the sheet's (5224 × 8912, then
+   5224 × 2848 for a 4.75 in sheet at 600 dpi). **Each JPEG's frame header gives the window's length**, so
+   `USBScanner` writes the sheet's into it (`FujitsuUSB.settingJPEGHeight`); otherwise a decoder pads the page
+   with grey. Home then reads data type `81` (8 bytes) and sends `F1 09`, neither understood nor needed.
+9. For the next sheet: SET WINDOW again, feed, SCAN. With the feeder empty the feed answers 3/80/03, which
+   ends the job; Home then sends page `2C` with `05`.
+
+Checked from the Mac: colour at 150, 300 and 600 dpi, grey and black and white (made from the JPEG), nine
+sheets in one job. **Pages come upright over USB**, the front window giving the side that faced the feeder
+chute; the 180° rotation in Scan's notes is the Wi-Fi path's. The hopper bit is the only sheet sensor
+(`VENS.hopperHasPaper`).
+
+**Stopping partway through a stack.** The scanner starts picking the next sheet while it reads one. A scan that
+stopped with paper left and did not end the job was followed by a jam on the next scan, most likely of that
+half-picked sheet: the Scan button flashed
+orange, USB stopped answering, and the sheet had to be taken out and the scanner turned off and on. Halt
+(`31 04`) then cancel (`F1 04`), as Scan's iX500 cancel does, ended it cleanly but ejected the half-picked sheet
+unscanned. What Home sends to stop is not captured yet.
+
 ### Over USB: Wi-Fi setup and pairing, from ScanSnap Home
 
 Decoded from two USB captures of ScanSnap Home for Windows and an iX500 (firmware 0U00, 2026-11-29): Home's

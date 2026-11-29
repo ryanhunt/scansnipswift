@@ -12,7 +12,8 @@ let usage = """
            scansnip info [<scanner address>]       battery, firmware and page counts
            scansnip usb                             identify a ScanSnap connected over USB, with its limits
            scansnip usb scan [options]              scan over USB (--color color|gray|bw, --gray-from-color,
-                                                    --resolution 150|200|300|600, --out, --next-sheet, --trace)
+                                                    --resolution 150|200|300|600, --out, --next-sheet, --trace,
+                                                    --front-only to drop the iX500's backs, --sheets n)
            scansnip decode-usb <capture> [--bytes n]  the scanner commands in a USB capture (pcap or pcapng from
                                                     USBPcap on Windows or usbmon on Linux)
 
@@ -66,6 +67,7 @@ func writePNG(_ page: USBScanner.Page, to url: URL) throws {
     case .rgb8: (24, CGColorSpaceCreateDeviceRGB())
     case .gray8: (8, CGColorSpaceCreateDeviceGray())
     case .blackAndWhite1: (1, CGColorSpaceCreateDeviceGray())
+    case .jpeg: throw CocoaError(.fileWriteUnknown)
     }
     // In the page 1 is black; in a 1-bit grey PNG 1 is white. The PNG encoder writes the raw bits and ignores a
     // decode array (checked 2026-11-29: a page saved with decode [1, 0] came out inverted), so flip the bits.
@@ -146,6 +148,8 @@ do {
         }
         var configuration = USBScanner.Configuration(resolution: resolution, colorMode: colorMode)
         configuration.grayFromScanner = !arguments.contains("--gray-from-color")
+        configuration.includeBacks = !arguments.contains("--front-only")
+        configuration.maximumSheets = option("--sheets", in: arguments).flatMap(Int.init)
         if let seconds = option("--next-sheet", in: arguments).flatMap(Int.init) { configuration.nextSheetTimeout = .seconds(seconds) }
         let showStatus = tracing
         configuration.onProgress = { progress in
@@ -167,9 +171,11 @@ do {
         let scanner = USBScanner(channel: channel, configuration: configuration)
         do {
             for try await page in await scanner.scan() {
-                let file = out.appending(path: "usb-page-\(page.index + 1).png")
-                try writePNG(page, to: file)
-                print("saved \(file.lastPathComponent): \(page.width) x \(page.height) at \(page.resolution) dpi, \(page.format)")
+                let side = page.side == .back ? "-back" : ""
+                let file = out.appending(path: "usb-page-\(page.index + 1)\(side).\(page.format == .jpeg ? "jpg" : "png")")
+                if page.format == .jpeg { try page.data.write(to: file) } else { try writePNG(page, to: file) }
+                print("saved \(file.lastPathComponent): \(page.width) x \(page.height) at \(page.resolution) dpi, \(page.format)"
+                      + ", sheet \(page.sheet + 1) \(page.side == .back ? "back" : "front")")
             }
         } catch {
             await scanner.waitUntilIdle()
