@@ -4,14 +4,17 @@ A DriverKit driver extension that lets an iPad app use a ScanSnap over USB. iPad
 the app ships this driver, the user turns it on in Settings, and `DriverKitChannel` (in `ScanSnipUSB`) talks to
 it. `USBScanner` runs on that channel unchanged.
 
-> **Status: one scan on one iPad.** On an iPad Pro 12.9-inch (5th generation, M1) with iPadOS 27.2.1, with the
+> **Status: works on one iPad, at 150 dpi.** On an iPad Pro 12.9-inch (5th generation, M1) with iPadOS 27.2.1, with the
 > iX100 on the iPad's USB-C port through a USB-C to micro-B cable (2026-11-29):
 > - the driver loaded and matched the iX100;
 > - the demo app connected, and INQUIRY, the limits page and the hardware status took 74 ms;
 > - a colour page at 150 dpi (1274 × 638, 2.4 MB in 256 KiB reads) scanned, with ScanSnap Cloud's wait ended
->   before and restarted after.
+>   before and restarted after;
+> - so did a grey page (the scanner's own grey: 1274 × 635, 809 KB, a third of colour) and a black-and-white page
+>   (made from grey on the device: 1 bit per pixel, 102 KB). A thin ballpoint line came through broken in places at
+>   the default threshold (128), as the same conversion does on a Mac.
 >
-> **Not yet checked on hardware:** grey, black and white, 200 to 600 dpi, several sheets in one job, unplugging
+> **Not yet checked on hardware:** 200 to 600 dpi, several sheets in one job, unplugging
 > mid-scan, an app killed mid-scan, a device reset, the iX500 (not matched yet), and macOS (it builds there,
 > but `IOUSBHostChannel` needs no driver).
 
@@ -101,7 +104,7 @@ authorisation.
    xcrun devicectl device process launch --device <udid> --terminate-existing <bundle id> -- -autoUSB info
    ```
 
-   `-autoUSB scan` starts a scan instead. The log is `Documents/scansnip-log.txt` (`devicectl device copy from
+   `-autoUSB scan` starts a scan instead; add `-usbColor gray` or `-usbColor bw`, and `-usbResolution 300`. The log is `Documents/scansnip-log.txt` (`devicectl device copy from
    --domain-type appDataContainer`), and pages are saved there as PNG.
 4. Turn the driver on, plug the scanner into the iPad and wake it. (A hub with power passthrough keeps the iPad
    charged; the iPad's battery ran flat during long USB sessions with the FastFoto driver.) `xcrun devicectl device info processes` lists
