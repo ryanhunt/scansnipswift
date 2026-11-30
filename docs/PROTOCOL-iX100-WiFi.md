@@ -390,9 +390,14 @@ included, works; the failures came from the scanner's state, cause unknown. Befo
 had been used that day over USB (a halt and cancel with a sheet loaded, then a scan reading it) and over Wi-Fi
 (control command 0x40 reads), in an order not recorded; the second failure came after a Wi-Fi registration
 (`scansnip info`, which registers and releases) and a broadcast discovery, but the same Wi-Fi `info` followed by
-`usb info` and a traced USB scan worked (1274 × 642), so a Wi-Fi registration alone does not cause it. Hardware
-status byte 4 read `80` in the `usb info` before each failure and `00` before each of the two scans that worked;
-whether that means anything is not known. If a USB scan fails like this, restart the scanner with its cable unplugged before trying again.
+`usb info` and a traced USB scan worked (1274 × 642), so a Wi-Fi registration alone does not cause it. Nor does
+#34's ending: a scan paused after its page while a second sheet loaded, so the clean end found it loaded and sent
+HALT and CANCEL (both GOOD, the sheet held in the slot); `usb info` then answered, and a traced scan read the held
+sheet (1274 × 640). Grey (1274 × 657, the scanner's own grey, one read of 261,170 bytes) and black and white
+(1274 × 637) at 150 dpi worked the same day, so the iX100's USB scans are rechecked on main. Hardware status byte 4
+read `80` in the `usb info` before each failure, but also at the start of the halt-and-cancel scan, which worked:
+it does not predict a failure. If a USB scan fails like this, run it again with `--trace` only after restarting the
+scanner with its cable unplugged.
 
 ### What ScanSnap Home sends on finding the scanner (USB capture)
 
