@@ -784,6 +784,11 @@ The same slip with the usual `80` came back as two pages, 1304 × 696 each. So t
 the iX100's setting, though ScanSnap Home does not send it over USB. `VENS.ScanParameters.removesBlankPages` sets
 it (off by default) and `scansnip scan --remove-blank` asks for it.
 
-Not yet checked: a sheet with print on one side only (the case that matters for receipts: whether the marked
-side comes back and the blank one is dropped), how faint a mark survives, and what ScanSnap Home or the iOS app
+**One side printed: the front comes back, the blank back is dropped** (same evening, the committed
+`scansnip scan --remove-blank`, 150 dpi): a slip with a small pen mark on the front only came back as one page,
+the front (1304 × 696, 58 KB), while the back's read held only its header (`01 00`) and end of medium. The image
+information and `D6` followed as usual. `WiFiScanner` yielded the front and counted the back in
+`blankPagesSkipped`.
+
+Not yet checked: how faint a mark survives, and what ScanSnap Home or the iOS app
 send over Wi-Fi (not captured). Over USB there is no known equivalent; the `D4` block is Wi-Fi only.
