@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import ScanSnipProtocol
 import ScanSnipScanner
@@ -9,8 +10,14 @@ import ScanSnipScanner
 /// asked. Synthetic values only.
 actor SimulatedSetupScanner: SCSIChannel {
     static let settings = "[system]\nScannerName=Desk\nWifiMode=0\n[conn]\nPwdMode=1\nPwdCode=157142\n"
+        + "[wlan]\nEssid=Net-A\nApAuth=WPA2\nApCiphers=AES\nSecKey=205190\n"
+    var settings = SimulatedSetupScanner.settings
     var busyReplies = 1
     var echoWrongOpcode = false
+    /// The payload of each join (`0x1006`).
+    private(set) var joins: [[UInt8]] = []
+
+    func setSettings(_ text: String) { settings = text }
     private var pending: [UInt8] = []
     private var busyLeft = 0
     /// The 16-character name of each SEND DIAGNOSTIC, and the opcode for setup commands.
@@ -30,6 +37,7 @@ actor SimulatedSetupScanner: SCSIChannel {
             case "SETUP NET CMD   ":
                 let opcode = UInt32(output[20]) | UInt32(output[21]) << 8
                 sent.append(name + String(opcode, radix: 16))
+                if opcode == 0x1006 { joins.append(Array(output[36...])) }
                 pending = reply(opcode)
                 busyLeft = busyReplies
                 return SCSIResult(data: [], status: SimulatedUSBScanner.status(FujitsuUSB.StatusPacket.good))
@@ -56,8 +64,8 @@ actor SimulatedSetupScanner: SCSIChannel {
     private func reply(_ opcode: UInt32) -> [UInt8] {
         let data: [UInt8] = switch opcode {
         case 0x0A: Array("02.02".utf8) + [UInt8](repeating: 0, count: 11)
-        case 0x01: [UInt8(Self.settings.utf8.count), 0, 0, 0]
-        case 0x02: Array(Self.settings.utf8)
+        case 0x01: [UInt8(settings.utf8.count), 0, 0, 0]
+        case 0x02: Array(settings.utf8)
         case 0x07: { var state = [UInt8](repeating: 0, count: 560); state[116] = 1; return state }()
         case 0x06: [1, 0, 0, 0, 1, 0, 0, 0] + Array("Net-A".utf8) + [UInt8](repeating: 0, count: 31)
             + Array("WPA2".utf8) + [0, 0, 0, 0] + Array("AES".utf8) + [0, 0, 0, 0, 0] + [0xD9, 0xFF, 0xFF, 0xFF, 3, 0, 0, 0]
@@ -92,4 +100,34 @@ actor SimulatedSetupScanner: SCSIChannel {
         await #expect(throws: ScannerError.self) { try await USBScanner(channel: device).readNetworkSetup() }
         #expect(await device.sent == ["SETUP NET START ", "SETUP NET CMD   a", "SETUP NET END   "])
     }
+
+    @Test func reappliesTheNetworkFromTheSettings() async throws {
+        let device = SimulatedSetupScanner()
+        let result = try await USBScanner(channel: device).reapplyNetwork()
+        #expect(result.settingsUnchanged && result.after.isJoined)
+        #expect(await device.joins == [FujitsuUSB.NetworkSetup.joinPayload(ssid: "Net-A", authentication: "WPA2",
+                                                                            cipher: "AES", encodedKey: "205190")])
+        #expect(await device.sent == ["SETUP NET START ", "SETUP NET CMD   a", "SETUP NET CMD   1",
+                                      "SETUP NET CMD   2", "SETUP NET CMD   7", "SETUP NET CMD   6",
+                                      "GET HOSTID LEN  ", "GET HOSTID DATA ", "SETUP NET CMD   1006",
+                                      "SETUP NET CMD   a", "SETUP NET CMD   1", "SETUP NET CMD   2",
+                                      "SETUP NET CMD   7", "GET HOSTID LEN  ", "GET HOSTID DATA ", "SETUP NET END   "])
+    }
+
+    @Test func refusesToReapplyAnythingButWPA2AES() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setSettings("[system]\nWifiMode=0\n[wlan]\nEssid=Cafe\nApAuth=WPA\nApCiphers=TKIP\nSecKey=205190\n")
+        await #expect(throws: ScannerError.self) { try await USBScanner(channel: device).reapplyNetwork() }
+        #expect(await device.joins.isEmpty)
+        #expect(await device.sent.last == "SETUP NET END   ")
+    }
+
+    @Test func refusesToReapplyInAccessPointMode() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setSettings(SimulatedSetupScanner.settings.replacingOccurrences(of: "WifiMode=0", with: "WifiMode=1"))
+        await #expect(throws: ScannerError.self) { try await USBScanner(channel: device).reapplyNetwork() }
+        #expect(await device.joins.isEmpty)
+        #expect(await device.sent.last == "SETUP NET END   ")
+    }
 }
+

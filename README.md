@@ -120,7 +120,9 @@ while it runs, so quit ScanSnap Home first.
 (`settings`, sections of `key=value`), whether the scanner is on its network, the networks it sees and how many
 computers are paired. The scanner's password (`password`) and its Wi-Fi keys (`settings.secret("SecKey", in:
 "wlan")`, `"ap"` for its own access point) come back decoded, so treat the result as secret and never log it.
-Checked on an iX500 (2026-11-30); not yet on the iX100.
+Checked on an iX500 (2026-11-30); not yet on the iX100. `reapplyNetwork()` joins the network the iX500 is already
+set up for again, the one write so far (only a WPA2/AES network; the scanner leaves Wi-Fi for a few seconds):
+checked on an iX500, which came back on Wi-Fi with its settings unchanged.
 
 On an iPad, iPadOS gives apps no USB access of their own: the app embeds the driver extension in
 [Drivers/ScanSnipUSBDriver](Drivers/ScanSnipUSBDriver/README.md), the user turns it on in Settings > General >
