@@ -67,6 +67,12 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   wifi-setup`). Re-applying the current network over USB (`USBScanner.reapplyNetwork()`, `scansnip usb wifi
   --reapply`), back on Wi-Fi at the same address (2026-11-30). Captures of ScanSnap Home for Windows gave the
   layouts, the join (`0x1006`), WPS and the pairing commands (docs/PROTOCOL-iX500-WiFi.md).
+- **Scan information in files, optional** (`ScanSnipMetadata`, `scansnip ... --metadata`): `ScanProvenance` stamps
+  JPEG, PNG and TIFF pages (Group 4 included) without re-encoding, and merges document info into a `PDFDocument` the
+  app made; the serial number only on request. **[HW]** for the iX500 over USB (colour JPEG, both sides, 150 dpi,
+  firmware 0U00, 2026-11-30): every tag read back, the firmware from INQUIRY before the scan, and a second copy of the
+  real pages kept their compressed data byte for byte. Not yet checked on hardware: grey and black-and-white USB
+  pages (PNG, stamped as encoded), and Wi-Fi pages (the iX100's Group 4 TIFFs, the iX500's JPEGs).
 - **Tools and CI:** the `scansnip` tool for hardware checks, `scansnip decode-usb` for USB captures; CI runs
   `swift test` on macOS and an iOS Simulator build.
 
