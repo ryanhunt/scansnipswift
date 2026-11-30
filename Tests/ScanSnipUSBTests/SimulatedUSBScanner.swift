@@ -30,6 +30,12 @@ actor SimulatedUSBScanner: SCSIChannel {
     private(set) var composition: UInt8 = 5
     /// Each page's upright image as the test expects it back.
     private(set) var uprightPages: [[UInt8]] = []
+    /// Hold the next hardware status poll until `releaseStatus()`, so a test can act while the client waits on it.
+    private var holdStatus = false
+    private var heldStatus: CheckedContinuation<Void, Never>?
+    var isHoldingStatus: Bool { heldStatus != nil }
+    /// Sheets the user has put in and not yet fed.
+    var sheetsLeft: Int { sheets.count }
 
     init(sheets: [Int], pollsBeforeLoaded: Int = 2, failuresBeforeAnswering: Int = 0) {
         self.sheets = sheets
@@ -40,6 +46,22 @@ actor SimulatedUSBScanner: SCSIChannel {
     func setCloudMode(_ on: Bool, canEnd: Bool = true) {
         cloudMode = on
         cloudWaitCanEnd = canEnd
+    }
+
+    func holdNextStatus() {
+        holdStatus = true
+    }
+
+    /// Answers a poll held by `holdNextStatus()`, with the sensor as it is now.
+    func releaseStatus() {
+        heldStatus?.resume()
+        heldStatus = nil
+    }
+
+    /// Puts a sheet in that is already loaded: the next poll reads it ready.
+    func loadSheet(lines: Int) {
+        sheets.append(lines)
+        pollsForCurrentSheet = pollsBeforeLoaded
     }
 
     func run(_ cdb: [UInt8], output: [UInt8], inputLength: Int, timeout: Duration) async throws -> SCSIResult {
@@ -54,6 +76,10 @@ actor SimulatedUSBScanner: SCSIChannel {
             pendingSense = nil
             return good(Array(sense.prefix(inputLength)))
         case 0xC2:
+            if holdStatus {
+                holdStatus = false
+                await withCheckedContinuation { heldStatus = $0 }
+            }
             var status = [UInt8](repeating: 0, count: 0x20)
             if !sheets.isEmpty {
                 pollsForCurrentSheet += 1

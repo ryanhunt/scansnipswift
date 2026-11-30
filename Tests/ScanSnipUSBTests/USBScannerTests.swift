@@ -153,6 +153,32 @@ import ScanSnipScanner
         #expect(await device.dataOut.last == [0, 0, 0, 0, 0x2C, 6, 7, 0, 0, 0, 0, 0])
     }
 
+    @Test func aStopWhileWaitingWinsOverASheetLoadedInTheSamePoll() async throws {
+        let device = SimulatedUSBScanner(sheets: [5])
+        var configuration = configuration()
+        configuration.nextSheetTimeout = .seconds(5)  // the stop, not the timeout, has to end the wait
+        let scanner = USBScanner(channel: device, configuration: configuration)
+        var pages: [USBScanner.Page] = []
+        for try await page in await scanner.scan() {
+            pages.append(page)
+            guard pages.count == 1 else { continue }
+            // Hold the scanner's next poll for a sheet; ask for the stop and load a sheet before it is answered.
+            await device.holdNextStatus()
+            for _ in 0..<400 where await !device.isHoldingStatus {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(await device.isHoldingStatus)
+            await scanner.stopAfterCurrentSheet()
+            await device.loadSheet(lines: 8)
+            await device.releaseStatus()
+        }
+        await scanner.waitUntilIdle()
+        #expect(pages.map(\.height) == [5])
+        // One SCAN, for the first sheet. (The feed that ends an iX100 job still moves a loaded sheet; that is
+        // apart from the race.)
+        #expect(await device.opcodes.filter { $0 == 0x1B }.count == 1)
+    }
+
     @Test func noSheetEndsWithAnError() async throws {
         let device = SimulatedUSBScanner(sheets: [])
         await #expect(throws: ScannerError.noSheet) {

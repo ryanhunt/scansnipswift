@@ -463,12 +463,14 @@ public actor USBScanner {
                 lastStatus = head
                 report(.hardwareStatus(head))
             }
+            // A stop asked for while waiting wins over a sheet that is loaded at the same moment.
+            if stopRequested { return false }
             let ready = duplexJPEG ? VENS.hopperHasPaper(status) == true : status.count > 2 && status[2] & 0x80 != 0
             if ready {
                 report(.sheetLoaded)
                 return true
             }
-            if stopRequested || clock.now >= deadline { return false }
+            if clock.now >= deadline { return false }
             try await Task.sleep(for: configuration.pollInterval)
         }
     }

@@ -607,15 +607,16 @@ public actor WiFiScanner {
             let head = Array(status.data.prefix(4))
             if head != lastStatus { configuration.onProgress?(.hardwareStatus(head)) }
             lastStatus = head
-            switch VENS.iX100SheetReady(status.data) {
-            case true?:
+            let ready = VENS.iX100SheetReady(status.data)
+            guard ready != nil else { throw ScannerError.protocolError(.truncated(expected: 3, actual: status.data.count)) }
+            // A stop asked for while waiting wins over a sheet that is loaded at the same moment.
+            if stopRequested { return false }
+            if ready == true {
                 report(.sheetLoaded)
                 return true
-            case false?:
-                report(VENS.hopperHasPaper(status.data) == true ? .sheetAtSlot : .waitingForSheet)
-            case nil: throw ScannerError.protocolError(.truncated(expected: 3, actual: status.data.count))
             }
-            if ContinuousClock.now >= deadline || stopRequested { return false }
+            report(VENS.hopperHasPaper(status.data) == true ? .sheetAtSlot : .waitingForSheet)
+            if ContinuousClock.now >= deadline { return false }
             try await Task.sleep(for: configuration.pollInterval)
         }
     }
