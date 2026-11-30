@@ -305,6 +305,11 @@ in order: `F1 00`, `1D` pre-read (32 bytes), MODE SELECT pages `3C` (automatic l
   "top" and fed top edge first came out upright. (The first sheet came out upside down; it must have gone in
   bottom first.)
 - A second OBJECT POSITION answered 3/80/03 (no paper): the end of the job.
+- **Ending a job with a sheet loaded** (2026-11-30, firmware 0V00): that second OBJECT POSITION would take the
+  sheet in. After a sheet was read and the next one loaded (byte 2 bit 7), ending the job either with nothing that
+  moves paper (just MODE SELECT page `3A`) or with HALT (`31 04`) then CANCEL (`F1 04`), both answered GOOD, left
+  the sheet held in the slot, unmoved and still reported loaded 5 s later; each time the next scan fed and read it
+  normally. `USBScanner` halts and cancels, as on the iX500.
 - The same sequence with the resolution changed (pre-read, SET WINDOW and reads sized for it) also scanned at
   200, 300 and 600 dpi in colour (2026-11-29): pages 1700, 2550 and 5100 pixels wide, as the window asks, reading
   51, 34 and 17 lines at a time. At 600 dpi a pen line showed no colour fringes, so the colour lines need no
