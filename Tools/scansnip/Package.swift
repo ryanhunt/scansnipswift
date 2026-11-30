@@ -15,6 +15,7 @@ let package = Package(
                 .product(name: "ScanSnipScanner", package: "scansnipswift"),
                 .product(name: "ScanSnipUSB", package: "scansnipswift"),
                 .product(name: "ScanSnipCapture", package: "scansnipswift"),
+                .product(name: "ScanSnipMetadata", package: "scansnipswift"),
             ]
         ),
     ]

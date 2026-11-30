@@ -15,17 +15,22 @@ let package = Package(
         // Reads USB captures (pcap/pcapng from USBPcap or Linux usbmon) and rebuilds the scanner commands in them,
         // for learning what an app sends. Tooling, not needed by apps.
         .library(name: "ScanSnipCapture", targets: ["ScanSnipCapture"]),
+        // Optional scan provenance (scanner, firmware, time, resolution, side) written into JPEG, PNG and TIFF pages
+        // without re-encoding, and into a PDFDocument's info. Apple frameworks only (ImageIO, CoreGraphics, PDFKit).
+        .library(name: "ScanSnipMetadata", targets: ["ScanSnipMetadata"]),
     ],
     targets: [
         .target(name: "ScanSnipProtocol"),
+        .target(name: "ScanSnipMetadata"),
+        .testTarget(name: "ScanSnipMetadataTests", dependencies: ["ScanSnipMetadata"]),
         .testTarget(name: "ScanSnipProtocolTests", dependencies: ["ScanSnipProtocol"]),
-        .target(name: "ScanSnipScanner", dependencies: ["ScanSnipProtocol"]),
-        .testTarget(name: "ScanSnipScannerTests", dependencies: ["ScanSnipScanner"]),
+        .target(name: "ScanSnipScanner", dependencies: ["ScanSnipProtocol", "ScanSnipMetadata"]),
+        .testTarget(name: "ScanSnipScannerTests", dependencies: ["ScanSnipScanner", "ScanSnipMetadata"]),
         // C client for the iPadOS driver extension: IOKit has no Swift module on iOS.
         .target(name: "CScanSnipDriverKit",
                 linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreFoundation")]),
-        .target(name: "ScanSnipUSB", dependencies: ["ScanSnipProtocol", "ScanSnipScanner", "CScanSnipDriverKit"]),
-        .testTarget(name: "ScanSnipUSBTests", dependencies: ["ScanSnipUSB"]),
+        .target(name: "ScanSnipUSB", dependencies: ["ScanSnipProtocol", "ScanSnipScanner", "ScanSnipMetadata", "CScanSnipDriverKit"]),
+        .testTarget(name: "ScanSnipUSBTests", dependencies: ["ScanSnipUSB", "ScanSnipMetadata"]),
         .target(name: "ScanSnipCapture", dependencies: ["ScanSnipProtocol"]),
         .testTarget(name: "ScanSnipCaptureTests", dependencies: ["ScanSnipCapture"]),
     ]
