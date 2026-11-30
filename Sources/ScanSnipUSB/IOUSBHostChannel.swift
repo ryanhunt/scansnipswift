@@ -18,17 +18,43 @@ public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable
     private let queue = DispatchQueue(label: "scansnip.usb")
     private let closed = LockedFlag()
 
-    /// The product IDs of ScanSnaps connected now (vendor `FujitsuUSB.vendorID`).
-    public static func connectedProductIDs() -> [UInt16] {
-        interfaces().map(\.productID)
+    /// A ScanSnap on USB, found without opening it.
+    public struct Connected: Sendable, Hashable {
+        /// Its USB product ID (vendor `FujitsuUSB.vendorID`).
+        public let productID: UInt16
+        /// macOS's location ID: which port it is plugged into, so two scanners of one model can be told apart. It
+        /// stays the same while the scanner stays in that port. The scanners give no USB serial number
+        /// (`iSerialNumber` 0 on the iX500 and iX100, 2026-11-30), so this is the only way to pick one without
+        /// sending it a command.
+        public let locationID: UInt32
+        /// The model, if this package knows it.
+        public var model: ScanSnapModel? {
+            ScanSnapModel.matching(usbVendorID: ScanSnapModel.usbVendorID, productID: productID)
+        }
     }
 
-    /// Opens the first connected ScanSnap with one of `productIDs` (any Fujitsu device if empty).
-    public static func open(productIDs: [UInt16] = ScanSnapModel.all.flatMap(\.usbProductIDs)) throws -> IOUSBHostChannel {
+    /// The ScanSnaps connected now.
+    public static func connected() -> [Connected] {
+        let found = interfaces()
+        defer { for candidate in found { IOObjectRelease(candidate.service) } }
+        return found.map { Connected(productID: $0.productID, locationID: $0.locationID) }
+    }
+
+    /// The product IDs of ScanSnaps connected now (vendor `FujitsuUSB.vendorID`).
+    public static func connectedProductIDs() -> [UInt16] {
+        connected().map(\.productID)
+    }
+
+    /// Opens the first connected ScanSnap with one of `productIDs` (any Fujitsu device if empty) and, if given, at
+    /// `locationID`.
+    public static func open(productIDs: [UInt16] = ScanSnapModel.all.flatMap(\.usbProductIDs),
+                            locationID: UInt32? = nil) throws -> IOUSBHostChannel {
         var found = interfaces()
         defer { for candidate in found { IOObjectRelease(candidate.service) } }
-        guard let index = found.firstIndex(where: { productIDs.isEmpty || productIDs.contains($0.productID) }) else {
-            throw ScannerError.network("no ScanSnap on USB")
+        guard let index = found.firstIndex(where: {
+            (productIDs.isEmpty || productIDs.contains($0.productID)) && (locationID == nil || $0.locationID == locationID)
+        }) else {
+            throw ScannerError.network("no ScanSnap on USB" + (locationID.map { String(format: " at location %08X", $0) } ?? ""))
         }
         let service = found.remove(at: index).service
         defer { IOObjectRelease(service) }
@@ -121,6 +147,7 @@ public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable
     private struct Candidate {
         let service: io_service_t
         let productID: UInt16
+        let locationID: UInt32
     }
 
     /// Every IOUSBHostInterface from Fujitsu/PFU. Walking the registry found the iX100 where IOUSBHost's own
@@ -137,7 +164,8 @@ public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable
                     .takeRetainedValue() as? Int
             }
             if number("idVendor") == Int(FujitsuUSB.vendorID), let product = number("idProduct") {
-                found.append(Candidate(service: service, productID: UInt16(truncatingIfNeeded: product)))
+                found.append(Candidate(service: service, productID: UInt16(truncatingIfNeeded: product),
+                                       locationID: UInt32(truncatingIfNeeded: number("locationID") ?? 0)))
             } else {
                 IOObjectRelease(service)
             }

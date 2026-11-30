@@ -103,6 +103,12 @@ for try await page in await scanner.scan() {
 await channel.close()
 ```
 
+With more than one ScanSnap plugged in, pick one: `IOUSBHostChannel.connected()` lists them without opening any
+(product ID, model, and `locationID`, the port), and `open(productIDs: ScanSnapModel.iX100.usbProductIDs)` or
+`open(locationID:)` opens that one. The scanners give no USB serial number, so two of the same model are told apart
+by port. The tool takes `scansnip usb --model ix100|ix500` or `--location <location>`, and refuses to guess when
+more than one could match.
+
 On the iX500 each sheet gives two pages, front then back (`page.side`, `page.sheet`; `includeBacks = false` drops
 the backs). Colour pages are JPEG files (`page.format == .jpeg`), compressed by the scanner as for ScanSnap Home;
 grey and black and white are made on the device from them. Pages come out upright over USB. Stopping before the

@@ -70,6 +70,15 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         return all.first { $0.usbProductIDs.contains(productID) }
     }
 
+    /// The model with this name, ignoring case and an optional "ScanSnap " in front: "ix500", "iX100",
+    /// "ScanSnap iX500".
+    public static func matching(name: String) -> ScanSnapModel? {
+        var words = name.lowercased().split(separator: " ")
+        if words.first == "scansnap" { words.removeFirst() }
+        guard words.count == 1 else { return nil }
+        return all.first { $0.name.lowercased() == words[0] }
+    }
+
     /// The model behind a Wi-Fi discovery reply's model field, for example `"ScanSnap iX500  "`.
     public static func matching(announcedModel: String) -> ScanSnapModel? {
         let words = announcedModel.split(separator: " ")

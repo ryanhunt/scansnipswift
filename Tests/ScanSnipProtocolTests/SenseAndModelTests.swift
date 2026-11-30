@@ -60,6 +60,14 @@ import Testing
         #expect(ScanSnapModel.matching(announcedModel: "iX500") == nil)
     }
 
+    @Test func nameLookup() {
+        #expect(ScanSnapModel.matching(name: "ix500") == .iX500)
+        #expect(ScanSnapModel.matching(name: "iX100") == .iX100)
+        #expect(ScanSnapModel.matching(name: "ScanSnap IX100 ") == .iX100)
+        #expect(ScanSnapModel.matching(name: "ix1500") == nil)
+        #expect(ScanSnapModel.matching(name: "") == nil)
+    }
+
     @Test func capabilities() {
         #expect(ScanSnapModel.iX500.duplex && ScanSnapModel.iX500.sheetFeeder)
         #expect(!ScanSnapModel.iX100.duplex && !ScanSnapModel.iX100.sheetFeeder)
