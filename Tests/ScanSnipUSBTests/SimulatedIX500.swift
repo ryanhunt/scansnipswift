@@ -35,6 +35,15 @@ actor SimulatedIX500: SCSIChannel {
     private var notReadyLeft: [FujitsuUSB.Side: Int] = [:]
     private var ended: Set<FujitsuUSB.Side> = []
     private var window = FujitsuUSB.DuplexJPEGWindow(resolution: 150)
+    /// Answer the page size with 8 bytes, too short.
+    var shortPageSize = false
+    /// Answer every image read GOOD with no data, a scanner that never ends a side.
+    var emptyReads = false
+
+    func setFaults(shortPageSize: Bool = false, emptyReads: Bool = false) {
+        self.shortPageSize = shortPageSize
+        self.emptyReads = emptyReads
+    }
     private var lines = 0
 
     init(sheets: [Int], frontGray: UInt8 = 200, backGray: UInt8 = 60, noisy: Bool = false, readsBeforeData: Int = 2) {
@@ -93,9 +102,11 @@ actor SimulatedIX500: SCSIChannel {
             }
             return good([])
         case 0x28 where cdb[2] == 0x80:
-            let size = [window.widthPixels, window.maximumLines - 1, window.widthPixels, lines]
+            let size = (shortPageSize ? [window.widthPixels, lines]
+                : [window.widthPixels, window.maximumLines - 1, window.widthPixels, lines])
             return good(Array(size.flatMap { VENS.bigEndian(UInt32($0)) }.prefix(inputLength)))
         case 0x28:
+            if emptyReads { return good([]) }
             let side = FujitsuUSB.Side(rawValue: cdb[5])!
             let filler = [UInt8](repeating: 0x55, count: inputLength)
             if ended.contains(side) {

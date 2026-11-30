@@ -64,7 +64,7 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
    are GPL-derived. Hardware JPEG gives one stream per side on the iX500. **Done for the iX500 [HW]**
    (2026-11-30, firmware 0U00, from a Mac): `USBScanner` runs ScanSnap Home's sequence from USB captures (both
    sides, the scanner's JPEG, 150, 300 and 600 dpi, grey and black and white made on the device, nine sheets in
-   one job). Next: what Home sends to stop partway through a stack (we halt and cancel, which ejects the sheet
+   one job; not yet checked: 200 dpi, and the iX100 since the scan starts with INQUIRY). Next: what Home sends to stop partway through a stack (we halt and cancel, which ejects the sheet
    the scanner had started to pick); the scanner's own grey (its limits page claims it; Home never uses it); the
    iPad driver.
 5. **iX100 over USB [HW]:** done on macOS (`USBScanner`), checked 2026-11-29: colour, grey and black and white

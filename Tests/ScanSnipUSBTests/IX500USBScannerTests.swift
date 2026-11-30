@@ -35,7 +35,9 @@ import ScanSnipScanner
         #expect(expected[0][.front]!.count > 3 * 0x10000)
     }
 
-    @Test func theSequenceIsHomes() async throws {
+    /// The order of Home's commands; their bytes are checked in `FujitsuUSBiX500Tests`. One difference: Home sends
+    /// a gamma curve, this package a straight line.
+    @Test func theSequenceFollowsHomes() async throws {
         let device = SimulatedIX500(sheets: [10, 10])
         _ = try await pages(USBScanner(channel: device, configuration: configuration()))
         let window = FujitsuUSB.DuplexJPEGWindow(resolution: 150)
@@ -105,6 +107,26 @@ import ScanSnipScanner
         let pages = try await pages(USBScanner(channel: device, configuration: configuration))
         #expect(pages.count == 2)
         #expect(await !device.opcodes.contains(0x12))
+    }
+
+    @Test func aShortPageSizeIsAnError() async throws {
+        let device = SimulatedIX500(sheets: [10])
+        await device.setFaults(shortPageSize: true)
+        await #expect(throws: ScannerError.commandFailed("READ page size", nil)) {
+            _ = try await pages(USBScanner(channel: device, configuration: configuration()))
+        }
+        // Ended as after any error: halt, then cancel.
+        #expect(Array(await device.cdbs.suffix(2)) == [FujitsuUSB.Command.halt, FujitsuUSB.Command.cancel])
+    }
+
+    @Test func readsThatNeverBringDataTimeOut() async throws {
+        let device = SimulatedIX500(sheets: [10])
+        await device.setFaults(emptyReads: true)
+        var configuration = configuration()
+        configuration.readTimeout = .milliseconds(200)
+        await #expect(throws: ScannerError.timedOut("READ")) {
+            _ = try await pages(USBScanner(channel: device, configuration: configuration))
+        }
     }
 
     @Test func noSheetEndsWithAnError() async throws {

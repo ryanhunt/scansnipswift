@@ -37,7 +37,9 @@ public actor USBScanner {
         /// On a duplex scanner (the iX500), return the back of each sheet too, as a page after the front. It
         /// scans both sides either way; false drops the backs.
         public var includeBacks = true
-        /// End the scan after this many sheets, leaving any others in the feeder; nil scans until none is left.
+        /// End the scan after this many sheets; nil scans until none is left. On the iX500 a sheet left in the
+        /// feeder may already have started to feed: the scan ends with halt and cancel, which ejects it unscanned
+        /// (checked 2026-11-30). On the iX100 the job's ending feed takes a sheet already loaded through.
         public var maximumSheets: Int?
         /// How long to wait for an ordinary command.
         public var commandTimeout: Duration = .seconds(10)
@@ -80,7 +82,8 @@ public actor USBScanner {
         /// A colour JPEG file, as the iX500 compresses it, with the page's real height in its frame header.
         case jpeg
 
-        /// Bytes in one line of `width` pixels; 0 for JPEG, which is compressed.
+        /// Bytes in one line of `width` pixels. 0 for JPEG, which is compressed: never divide by it; the page's
+        /// `width` and `height` are the JPEG's.
         public func bytesPerLine(width: Int) -> Int {
             switch self {
             case .rgb8: width * 3
@@ -95,7 +98,7 @@ public actor USBScanner {
     public enum Progress: Sendable, Equatable {
         /// Waiting for a sheet to be put in.
         case waitingForSheet
-        /// The scanner has loaded a sheet; it is fed at once.
+        /// The scanner has loaded a sheet (the iX500: the feeder holds paper); it is fed at once.
         case sheetLoaded
         /// Scanning the sheet that becomes this page (pages count from 0).
         case reading(page: Int)
@@ -132,7 +135,8 @@ public actor USBScanner {
     public struct Info: Sendable, Equatable {
         /// Vendor, product and firmware revision.
         public let inquiry: VENS.Inquiry?
-        /// The 32-byte hardware status (byte 2 bit 7: a sheet is loaded).
+        /// The 32-byte hardware status (iX100: byte 2 bit 7, a sheet is loaded; iX500: byte 3 bit 7 clear, paper
+        /// in the feeder).
         public let hardwareStatus: [UInt8]
 
         /// The scanner's own limits (resolutions, page size, colour modes), or nil if it did not answer them.
@@ -290,7 +294,8 @@ public actor USBScanner {
         if let model = configuration.model { return model == .iX500 }
         let inquiry = try await command("INQUIRY", FujitsuUSB.Command.inquiry, inputLength: 0x60)
         let product = VENS.Inquiry(data: inquiry)?.product ?? ""
-        return ScanSnapModel.matching(announcedModel: product) == .iX500
+        // "ScanSnap iX500"; the iX500 EE's product name is not known, so any name with iX500 in it.
+        return product.contains("iX500")
     }
 
     /// Polls the paper sensor until a sheet is loaded (true) or the time passes (false). On the iX500, until the
@@ -427,6 +432,7 @@ public actor USBScanner {
                                                                      inputLength: 0x20, timeout: short) {
             paperLeft = VENS.hopperHasPaper(status.data) == true
         }
+        // A sheet put in between this read and the ending feed would still be half fed: one round trip's window.
         if cleanly && !paperLeft {
             _ = try? await channel.run(FujitsuUSB.Command.feed, output: [], inputLength: 0, timeout: short)
             _ = try? await requestSense()
@@ -485,7 +491,10 @@ public actor USBScanner {
             try await command("SCAN", FujitsuUSB.Command.scanBothSides, output: FujitsuUSB.Side.allCases.map(\.rawValue))
             let sides = try await readBothSides()
             let sizeData = try await command("READ page size", FujitsuUSB.Command.readPageSize, inputLength: 0x10)
-            let size = FujitsuUSB.PageSize(data: sizeData)
+            guard let size = FujitsuUSB.PageSize(data: sizeData) else {
+                // Without it each JPEG would claim the window's length and decode padded with grey.
+                throw ScannerError.commandFailed("READ page size", nil)
+            }
             for side in FujitsuUSB.Side.allCases where side == .front || configuration.includeBacks {
                 guard let page = try makePage(sides[side] ?? [], size: size, side: side, sheet: sheet, index: index) else {
                     blankPagesSkipped += 1
@@ -517,7 +526,8 @@ public actor USBScanner {
                                                    inputLength: length, timeout: configuration.readTimeout)
                 if result.status.isGood {
                     data[side, default: []] += result.data
-                    progressed = true
+                    // An empty answer is no progress, so a scanner that keeps sending nothing reaches the timeout.
+                    if !result.data.isEmpty { progressed = true }
                     continue
                 }
                 guard result.status.isCheckCondition else {

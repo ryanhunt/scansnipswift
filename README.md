@@ -12,7 +12,8 @@ top.
 > (automatic, colour, grey and black-and-white pages, and pages larger than one read) and from an iPhone
 > and an iPad (the demo app), including in the background; and the iX100 over USB from a Mac (`ScanSnipUSB`,
 > colour, grey, black and white) and from an M1 iPad Pro through the driver extension (colour, grey, black and white); and
-> the iX500 over USB from a Mac (both sides, colour JPEG, grey, black and white). The Wi-Fi client does not drive
+> the iX500 over USB from a Mac (both sides, colour JPEG at 150, 300 and 600 dpi, grey, black and white; 200 dpi
+> not yet checked). The Wi-Fi client does not drive
 > the iX500 yet, nor does the iPad driver. The maintainer tests with a
 > **ScanSnap iX500** and a **ScanSnap iX100**, so those are the only models this package aims to support.
 > Other models may be added by people who own them. See [docs/ROADMAP.md](docs/ROADMAP.md).
