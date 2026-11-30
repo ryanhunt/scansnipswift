@@ -49,7 +49,8 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
    (iX500 `132B`, checked 2026-11-30; iX100 `13F4`), and the iX500's INQUIRY, limits page and hardware status
    over USB.
 2. **Wi-Fi client, the rest:** the iX500's scan sequence (two sides, `E9`, image information, `D6` on a new
-   connection) once it is back on the desk; registering as a paired host (`VENS.hostID`) for
+   connection): `WiFiScanner.scan(_:includeBacks:)`, **checked on hardware at 150 dpi** (three sheets, 2026-11-30;
+   pages upright); not yet at 200, 300 or 600 dpi, nor a side larger than one read; registering as a paired host (`VENS.hostID`) for
    Macs paired by ScanSnap Home; whether a `D4` byte controls the empty blank-sheet reads (capture the app
    with blank-page removal off); a `status` command in `scansnip`.
 3. **iOS, the rest:** whether a TestFlight or App Store build can broadcast without the multicast
@@ -86,11 +87,15 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
    table (room for 31) is open. Lets an app pair a Mac without ScanSnap Home, and lets an iPhone set up an
    iX100 through its own network, iOS having no USB. A wrong network or key cuts the scanner off, so go in
    stages and **never try opcodes blind** (the opcode space includes resets and mode changes):
-   1. Read only, over USB: the host table, then a `SETUP NET` session reading opcodes 0x0A, 1, 2, 7 and 6
-      (always send `SETUP NET END`). Done on the iX500 from a Mac (2026-11-30): `USBScanner.readNetworkSetup`,
+   1. Read only. **Done (2026-11-30).** Over USB, the host table, then a `SETUP NET` session reading opcodes
+      0x0A, 1, 2, 7 and 6 (always send `SETUP NET END`), on the iX500 from a Mac: `USBScanner.readNetworkSetup`,
       `scansnip usb wifi`. The settings file (2) holds the scanner's password and Wi-Fi keys, which decode
-      (checked against their pre-shared keys): never log it. Still to do: whether `PwdCode` is the password
-      Wi-Fi registration takes, and the same reads over 0x40 on the iX100.
+      (checked against their pre-shared keys): never log it. `PwdCode` is the password Wi-Fi registration takes
+      (the iX500 accepted it in a mobile registration). Over Wi-Fi, the same reads on the iX100 through control
+      command 0x40, with no START or END: `WiFiScanner.readNetworkSetup`, `scansnip wifi-setup`; they answered
+      while the scanner waited for ScanSnap Cloud, and they hand the network's key to any client that knows the
+      scanner's password (docs/PROTOCOL-iX100-WiFi.md, "Wi-Fi setup over Wi-Fi"). Not done: the iX100 over USB,
+      and 0x40 on the iX500.
    2. Captures of the setup tools, for the layouts. Done for ScanSnap Home for Windows on the iX500
       (2026-11-29: viewing the settings, and applying another network, which also re-paired the computer):
       the header, polling, opcodes 0x0A, 5, 1, 2, 7, 9, 6 and 0x1006 (join), the key's encoding and the
@@ -109,7 +114,8 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 
 ## Later
 
-- **Page finishing** in a separate target: rotate the iX500's Wi-Fi pages by 180°, drop backs for
+- **Page finishing** in a separate target: rotate pages loaded upside down (ScanSnack's notes say iX500
+  Wi-Fi pages arrive rotated by 180°; ours came upright, so it follows the loading), drop backs for
   single-sided output, blank-page detection, grey and black-and-white conversion, deskew and crop. These are
   host-side on the iX500.
 - **eSCL/AirScan bridge**, as ScanSnack does (ADR 0001 there), so other apps can scan through this package.

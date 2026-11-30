@@ -7,6 +7,11 @@ import ScanSnipProtocol
 /// touching the slot for a few reads before it is loaded, blank sheets (an empty sheet image) read back with no image, and a
 /// release mid-job leaving it busy until reset. A sheet fed before it is loaded scans nothing here; the real
 /// iX100's read then did not answer within 15 s.
+///
+/// With `model` "ScanSnap iX500" and `duplexSheets` it follows ScanSnack's iX500 notes instead (not checked
+/// against hardware): the feeder sensor is hardware status byte 3 bit 7, each sheet gives a front (image index
+/// 2n) and a back (2n + 1) in one read each, ending with CHECK CONDITION and end of medium, and `D6` is answered
+/// only on another connection, once the one that started the job is closed.
 actor SimulatedScanner {
     /// What the client did, in order: "register", "status", "release", SCSI opcodes as "D8", "D4(128)",
     /// "28#0" (read page 0) and so on. Hardware-status polls are counted, not listed.
@@ -29,6 +34,22 @@ actor SimulatedScanner {
     var silent = false
     /// Sheets the user will put in, one after another.
     var sheets: [[UInt8]] = []
+    /// An iX500's sheets, front and back.
+    var duplexSheets: [(front: [UInt8], back: [UInt8])] = []
+    private var duplexImages: (front: [UInt8], back: [UInt8]) = ([], [])
+    /// Held, not just identified: a freed connection's address can be reused by the next one.
+    private var jobConnection: SimulatedStream?
+    /// Every `D6` the scanner did not answer because it came on the job's own connection.
+    private(set) var unansweredEndJobs = 0
+    /// The image indexes of the reads, in order, "F0" for the front of index 0, "B1" for the back of index 1.
+    private(set) var duplexReads: [String] = []
+    private var isIX500: Bool { model == "ScanSnap iX500" }
+    /// The iX500's next feed answers 3/80/01 (a jam).
+    var jamOnFeed = false
+
+    func setJamOnFeed(_ jam: Bool) {
+        jamOnFeed = jam
+    }
     /// Close the scan connection instead of answering this page's read.
     var failReadOfPage: Int?
     /// Answer reads only after this many later commands have arrived (a late reply, as on hardware).
@@ -39,6 +60,10 @@ actor SimulatedScanner {
     var failEndJob = false
     /// Close each datagram socket from the scanner's side after this many heartbeats on it.
     var closeSocketsAfterHeartbeats: Int?
+    /// The settings file the Wi-Fi setup read (control command 0x40, opcode 2) returns.
+    var setupSettings = "[system]\nScannerName=test\nWifiMode=0\n[conn]\nPwdMode=0\n"
+    /// Answer 0x40 in the USB busy reply's shape (`01`, then zeros), which has not been seen over Wi-Fi.
+    var busyWiFiTool = false
     private var lateReply: (() -> Void)?
 
     /// Reads left while the next sheet touches the slot but is not loaded yet.
@@ -55,6 +80,10 @@ actor SimulatedScanner {
 
     func setModel(_ model: String) {
         self.model = model
+    }
+
+    func setDuplexSheets(_ sheets: [(front: [UInt8], back: [UInt8])]) {
+        duplexSheets = sheets
     }
 
     func setSerial(_ serial: String) {
@@ -87,6 +116,10 @@ actor SimulatedScanner {
 
     func setDropStatus(_ drop: Bool) {
         dropStatus = drop
+    }
+
+    func setBusyWiFiTool(_ busy: Bool) {
+        busyWiFiTool = busy
     }
 
     func setFailEndJob(_ fail: Bool) {
@@ -152,9 +185,47 @@ actor SimulatedScanner {
             stream.inbound.append(VENS.bigEndian(UInt32(32)) + VENS.magic + [UInt8](repeating: 0, count: 8)
                                   + [0, 0, 0, 3, 2, 0, batteryPercent < 10 ? 0xC0 : 0x80, batteryPercent]
                                   + [UInt8](repeating: 0, count: 8))
+        case VENS.ControlCommand.wifiTool.rawValue:
+            let opcode = body.count >= 8 ? body[4] : 0
+            events.append(String(format: "wifi-tool %02X", opcode))
+            guard let reply = wifiToolReply(opcode: opcode, body: body) else { return stream.closeFromScanner() }
+            stream.inbound.append(VENS.bigEndian(UInt32(16 + reply.count)) + VENS.magic + [UInt8](repeating: 0, count: 8)
+                                  + reply)
         default:
             stream.closeFromScanner()
         }
+    }
+
+    /// The body of the answer to a 0x40 read, as the iX100 answers opcode 0x0A: `00 00 10 00`, the opcode, 8 zero
+    /// bytes, the data length, then the data, zero-padded to 4100 bytes. Nil (no answer) for other opcodes.
+    private func wifiToolReply(opcode: UInt8, body: [UInt8]) -> [UInt8]? {
+        guard body.count == VENS.WiFiTool.bodyLength else { return nil }
+        if busyWiFiTool { return [1] + [UInt8](repeating: 0, count: VENS.WiFiTool.bodyLength - 1) }
+        let asked = Int(body[16]) | Int(body[17]) << 8
+        func padded(_ bytes: [UInt8]) -> [UInt8] { bytes + [UInt8](repeating: 0, count: max(0, asked - bytes.count)) }
+        let settings = Array(setupSettings.utf8)
+        let data: [UInt8]
+        switch opcode {
+        case 0x0A: data = padded(Array("02.02".utf8))
+        case 0x01: data = [UInt8(settings.count & 0xFF), UInt8(settings.count >> 8), 0, 0]
+        case 0x02: data = padded(settings)
+        case 0x07:
+            var state = [UInt8](repeating: 0, count: 560)
+            state[116] = 1
+            data = state
+        case 0x06:
+            var entry = [UInt8](repeating: 0, count: 60)
+            entry.replaceSubrange(0..<4, with: Array("home".utf8))
+            entry.replaceSubrange(36..<40, with: Array("WPA2".utf8))
+            entry.replaceSubrange(44..<47, with: Array("AES".utf8))
+            entry.replaceSubrange(52..<56, with: [0xC4, 0xFF, 0xFF, 0xFF]) // -60
+            entry[56] = 2
+            data = padded([1, 0, 0, 0, 1, 0, 0, 0] + entry)
+        default: return nil
+        }
+        let header: [UInt8] = [0, 0, 0x10, 0, opcode, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                               UInt8(data.count & 0xFF), UInt8(data.count >> 8), 0, 0]
+        return header + data + [UInt8](repeating: 0, count: VENS.WiFiTool.bodyLength - header.count - data.count)
     }
 
     private func scsi(_ frame: [UInt8], stream: SimulatedStream) {
@@ -190,7 +261,35 @@ actor SimulatedScanner {
         case 0xD5:
             events.append("D5")
             jobOpen = true
+            jobConnection = stream
             reply(0, [UInt8](repeating: 0, count: 8))
+        case 0xC2 where isIX500:
+            statusPolls += 1
+            var status = [UInt8](repeating: 0, count: 32)
+            status[3] = duplexSheets.isEmpty ? 0x80 : 0
+            reply(0, status)
+        case 0xE9:
+            events.append("E9(\(output.count))")
+            reply(0)
+        case 0xE0 where isIX500:
+            events.append("E0")
+            if jamOnFeed { return checkCondition(key: 3, code: 0x80, qualifier: 1) }
+            guard !duplexSheets.isEmpty else { return checkCondition(key: 3, code: 0x80, qualifier: 3) }
+            duplexImages = duplexSheets.removeFirst()
+            reply(0)
+        case 0x28 where isIX500 && cdb[2] == 0x80:
+            events.append("info#\(cdb[10])")
+            reply(0, [UInt8](repeating: 0, count: 0x20))
+        case 0x28 where isIX500:
+            let index = cdb[10]
+            let back = cdb[5] == 0x80
+            duplexReads.append("\(back ? "B" : "F")\(index)")
+            events.append("28#\(index)")
+            var sense = [UInt8](repeating: 0, count: 18)
+            sense[0] = 0xF0
+            sense[2] = 0x40  // end of medium
+            lastSense = sense
+            reply(2, [index, 0] + (back ? duplexImages.back : duplexImages.front))
         case 0xC2:
             statusPolls += 1
             var status = [UInt8](repeating: 0, count: 32)
@@ -255,10 +354,13 @@ actor SimulatedScanner {
             events.append("D9")
             let count = VENS.bigEndian(pagesScanned)
             reply(0, count + count + count + [UInt8](repeating: 0, count: 20))
+        case 0xD6 where isIX500 && jobConnection != nil && (jobConnection === stream || jobConnection?.isClosed == false):
+            unansweredEndJobs += 1
         case 0xD6:
             events.append("D6")
             if failEndJob { return checkCondition(key: 5, code: 0x2C, qualifier: 0) }
             jobOpen = false
+            jobConnection = nil
             reply(0)
         default:
             events.append(String(format: "%02X?", cdb[0]))
@@ -383,6 +485,12 @@ final class SimulatedStream: VENSStream, @unchecked Sendable {
     func closeFromScanner() {
         markClosed()
         inbound.close(.connectionClosed("closed by the scanner"))
+    }
+
+    var isClosed: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return closed
     }
 
     private func markClosed() {

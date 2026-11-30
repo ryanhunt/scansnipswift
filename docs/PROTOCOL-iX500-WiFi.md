@@ -372,7 +372,7 @@ computer. The bytes are in `FujitsuUSB.DuplexJPEGWindow`.
 Checked from the Mac: colour at 150, 300 and 600 dpi, grey and black and white (made from the JPEG), nine
 sheets in one job. Not yet checked: 200 dpi (the `fine` tables, which Home sent at 150, worked at 300), and the
 iX100 since `USBScanner` began each scan with INQUIRY to tell the models apart. **Pages come upright over USB**, the front window giving the side that faced the feeder
-chute; the 180° rotation in Scan's notes is the Wi-Fi path's. The hopper bit is the only sheet sensor
+chute (over Wi-Fi too: see "Over Wi-Fi"). The hopper bit is the only sheet sensor
 (`VENS.hopperHasPaper`).
 
 **Stopping partway through a stack.** The scanner starts picking the next sheet while it reads one. A scan that
@@ -586,7 +586,7 @@ rounds, 32 bytes), in both `[wlan]` and `[ap]`. That checks the decoding without
 any program that can open the scanner over USB can read the key of the network it joins and the key of its own
 access point. `PwdCode` (`[conn]`, the scanner's password) decodes to printable text too. On this scanner it is
 not the factory password (the serial's last four; `[ap]`'s `Essid` is the model and serial, like the scanner's
-Wi-Fi name); whether it is the password a Wi-Fi registration takes is not yet checked. `ScannerName` held a
+Wi-Fi name); it is the password a Wi-Fi registration takes (checked 2026-11-30; see "Over Wi-Fi"). `ScannerName` held a
 name chosen by the user, not the serial.
 
 **Re-applying the network** (the first write, 2026-11-30, same iX500, `USBScanner.reapplyNetwork()`, `scansnip
@@ -596,3 +596,39 @@ against them first), the reads again, then `SETUP NET END`. The session took 10.
 network before and after, the settings file came back unchanged, the host table still held its one computer,
 and the scanner answered Wi-Fi discovery at the same address afterwards. Only a WPA2/AES network with `WifiMode`
 0 is re-applied, the only case seen.
+
+### Over Wi-Fi
+
+Checked from a Mac on 2026-11-30 (firmware 0U00, `scansnip discover` and `info`), after ScanSnap Home for Windows
+had set the scanner up again:
+
+- **Discovery** answered a broadcast: interface version 6, a registered host (the Windows computer Home paired),
+  state 2 while the USB cable was in this Mac and 1 a few minutes after it was unplugged, matching the notes
+  above.
+- **Renaming hides the serial** (open question 8): Home's setup named the scanner `ix500`, and that is the name
+  discovery announces, with no `iX500-<serial>`. The factory password cannot then be worked out from discovery
+  (`Announcement.factoryPassword` is nil), and the client needs `Configuration.password`.
+- **A mobile registration** (reserve mode 1, zero host ID, a made-up client MAC) with the factory password was
+  answered −3 (wrong password), not −6 or −7: the iX500 checked the password rather than the host table, as the
+  iX100 does. This scanner's password had been changed from the factory one.
+- **The scanner's password** is the one in its settings file (`[conn] PwdCode`, decoded with the iX500 key; see
+  "Over USB: the Wi-Fi setup read"): a mobile registration with it was accepted.
+- **A scan** (2026-11-30, `scansnip scan --resolution 150`, three slips about 4.75 in long): `WiFiScanner.scan(_:includeBacks:)`
+  ran the scan sequence above (start, window, parameters, then per sheet a feed, the front and back reads and the
+  image information, `D6` on a new connection), without the REQUEST SENSE Home sends after `D4`, the hardware
+  status coming from its wait for paper. Six pages, front then back, image indexes 0 to 5; the scanner took a new
+  registration straight afterwards, so the job had ended and the reservation been released.
+  - Each side came in **one read** of `0x300000` asked: CHECK CONDITION, sense `60` (end of medium, incorrect
+    length) with the information field the bytes not sent; the data starts with the image index and chunk 0.
+  - The **image information** (32 bytes) has the layout of USB's page size: the window's width and length, then
+    the sheet's (`00 00 05 18 00 00 08 98 00 00 05 18 00 00 02 C8`, 1304 × 2200, then 1304 × 712).
+  - Unlike USB, **each JPEG's frame header already has the sheet's length** (712 lines), so nothing is fixed.
+  - **Pages came upright**, front and back, with the slip loaded top edge first and its front towards the feeder
+    chute, as over USB. ScanSnack's notes above say pages arrive rotated by 180°; orientation probably follows how
+    the sheet is loaded, and no rotation is applied here.
+  - The USB cable was in this Mac throughout (with nothing using it), and discovery showed state 1, not 2: state 2
+    seems to mean a computer is using the scanner over USB, not just a cable.
+
+Not yet checked on hardware: 200, 300 and 600 dpi; a side larger than one read (whether the chunk number rises;
+only the image index is checked); more than 120 sheets (a new job); and whether ending a job with `D6` while the
+scanner has started picking the next sheet leaves that sheet ready, as halting did not over USB.

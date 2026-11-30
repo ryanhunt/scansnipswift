@@ -21,6 +21,9 @@ let usage = """
                                                     the scanner's password and access-point key)
            scansnip usb wifi --reapply              join the network the iX500 is already set up for again (a
                                                     write; the scanner leaves Wi-Fi for a few seconds)
+           scansnip wifi-setup [<scanner address>] [--networks] [--password <password>]
+                                                    read an iX100's Wi-Fi setup over Wi-Fi (control command 0x40),
+                                                    changing nothing; secrets shown as their length only
            scansnip decode-usb <capture> [--bytes n]  the scanner commands in a USB capture (pcap or pcapng from
                                                     USBPcap on Windows or usbmon on Linux)
 
@@ -30,7 +33,8 @@ let usage = """
 
     scan options:
       --color auto|color|gray|bw       colour mode (default auto)
-      --resolution auto|150|200|300    (default auto)
+      --resolution auto|150|200|300    (default auto; on the iX500 150|200|300|600, default 300)
+      --front-only                     iX500: drop the backs (it reads both sides anyway)
       --paper auto|a4                  (default auto)
       --out <directory>                where pages go (default: the current directory)
       --password <password>            the scanner's password (default: the factory password)
@@ -41,8 +45,9 @@ let usage = """
     usb commands take --model ix100|ix500 or --location <location> (the port, as usb lists it) to pick a
     scanner; one of them is required when more than one ScanSnap could match. The scanners give no USB serial number.
 
-    Put a sheet in when asked. Supports the ScanSnap iX100. Never prints the serial number or password, except
-    usb wifi --reveal, which prints the passwords.
+    Put a sheet in when asked. Supports the ScanSnap iX100, and the iX500 (colour JPEGs of both sides; checked at
+    150 dpi). Never prints the serial number or password, except usb wifi --reveal,
+    which prints the passwords.
     """
 
 func fail(_ message: String) -> Never {
@@ -123,20 +128,22 @@ func remember(_ scanner: DiscoveredScanner) {
     try? JSONEncoder().encode(scanner.remembered).write(to: memoryFile)
 }
 
-/// Prints what `readNetworkSetup` read without the secrets: names, keys and addresses are shown as their length,
-/// except values that only name a mode. `reveal` adds the scanner's password and access-point key.
-func printNetworkSetup(_ reading: USBScanner.NetworkSetupReading, reveal: Bool) {
+/// Prints what a `readNetworkSetup` (over USB or Wi-Fi) read without the secrets: names, keys and addresses are shown
+/// as their length, except values that only name a mode. `pairedHosts` is the host table's count (USB only); `reveal`
+/// adds the scanner's password and access-point key.
+func printNetworkSetup(version: String, settings: FujitsuUSB.NetworkSetup.Settings, isJoined: Bool,
+                       networks: [FujitsuUSB.NetworkSetup.Network]?, pairedHosts: String?, reveal: Bool) {
     let shown: Set<String> = ["WifiMode", "PwdMode", "PwdDisp", "ReadyNotificationPort", "Mode", "ApAuth", "ApCiphers",
                               "EapMode", "Phase2Auth", "CaCertAuth", "DhcpMode", "IPv6DhcpMode", "DnsMode",
                               "HttpProxyMode", "CloudAccessMode", "WpsState", "ApChannel", "HiddenSsid", "DhcpSvrMode",
                               "DhcpLease"]
     let encoded: Set<String> = ["PwdCode", "SecKey", "SecKeyHex"]
-    print("setup version: \(reading.version)")
-    for section in reading.settings.sections {
+    print("setup version: \(version)")
+    for section in settings.sections {
         let entries = section.entries.map { entry in
             if entry.value.isEmpty { return "\(entry.key)=" }
             if shown.contains(entry.key) { return "\(entry.key)=\(entry.value)" }
-            if encoded.contains(entry.key), let secret = reading.settings.secret(entry.key, in: section.name) {
+            if encoded.contains(entry.key), let secret = settings.secret(entry.key, in: section.name) {
                 return "\(entry.key)=<encoded, \(secret.count) characters>"
             }
             return "\(entry.key)=<\(entry.value.count) characters>"
@@ -144,9 +151,10 @@ func printNetworkSetup(_ reading: USBScanner.NetworkSetupReading, reveal: Bool) 
         print("[\(section.name)] " + entries.joined(separator: ", "))
     }
     // The access point is named after the model and serial number, as the scanner's Wi-Fi name is.
-    let apName = reading.settings.value("Essid", in: "ap") ?? ""
+    let apName = settings.value("Essid", in: "ap") ?? ""
     let serial = apName.hasPrefix("iX") && apName.contains("-") ? apName.split(separator: "-").last.map(String.init) : nil
-    if let password = reading.password {
+    let password = settings.secret("PwdCode", in: "conn")
+    if let password {
         let factory = serial.map { password == String($0.suffix(4)) }
         print("scanner password: \(password.count) characters"
               + (factory.map { $0 ? ", the factory password (the serial's last four)" : ", not the factory password" } ?? ""))
@@ -156,9 +164,9 @@ func printNetworkSetup(_ reading: USBScanner.NetworkSetupReading, reveal: Bool) 
     // A WPA2 pre-shared key is PBKDF2-HMAC-SHA1 of the passphrase, salted with the SSID, 4096 rounds, 32 bytes: if
     // SecKeyHex is that of SecKey, both decoded right.
     for section in ["wlan", "ap"] {
-        guard let key = reading.settings.secret("SecKey", in: section),
-              let hex = reading.settings.secret("SecKeyHex", in: section),
-              let ssid = reading.settings.value("Essid", in: section) else { continue }
+        guard let key = settings.secret("SecKey", in: section),
+              let hex = settings.secret("SecKeyHex", in: section),
+              let ssid = settings.value("Essid", in: section) else { continue }
         var derived = [UInt8](repeating: 0, count: 32)
         let salt = Array(ssid.utf8)
         CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), key, key.utf8.count, salt, salt.count,
@@ -166,16 +174,16 @@ func printNetworkSetup(_ reading: USBScanner.NetworkSetupReading, reveal: Bool) 
         let matches = derived.map { String(format: "%02x", $0) }.joined() == hex.lowercased()
         print("[\(section)] key: \(key.count) characters; SecKeyHex is its pre-shared key: \(matches ? "yes" : "no")")
     }
-    print("on its network: \(reading.isJoined ? "yes" : "no")")
-    if let networks = reading.networks {
+    print("on its network: \(isJoined ? "yes" : "no")")
+    if let networks {
         print("networks seen: \(networks.count)" + (networks.isEmpty ? "" : "; " + networks.map {
             "\($0.authentication)/\($0.cipher) \($0.signalDBm) dBm"
         }.joined(separator: ", ")))
     }
-    print("computers paired for Wi-Fi: " + (reading.hostCount.map(String.init) ?? "unknown"))
+    if let pairedHosts { print("computers paired for Wi-Fi: \(pairedHosts)") }
     if reveal {
-        print("scanner password (Wi-Fi registration): \(reading.password ?? "not found")")
-        print("access-point key ([ap] SecKey): \(reading.settings.secret("SecKey", in: "ap") ?? "not set")")
+        print("scanner password (Wi-Fi registration): \(password ?? "not found")")
+        print("access-point key ([ap] SecKey): \(settings.secret("SecKey", in: "ap") ?? "not set")")
     }
 }
 
@@ -236,7 +244,9 @@ do {
                 throw error
             }
             await channel.close()
-            printNetworkSetup(reading, reveal: arguments.contains("--reveal"))
+            printNetworkSetup(version: reading.version, settings: reading.settings, isJoined: reading.isJoined,
+                              networks: reading.networks, pairedHosts: reading.hostCount.map(String.init) ?? "unknown",
+                              reveal: arguments.contains("--reveal"))
             break
         }
         guard givenHost == "scan" else {
@@ -315,6 +325,20 @@ do {
             print(String(format: "%4d ", index + 1) + Transcript.describe(exchange, bytesShown: bytes))
         }
 
+    case "wifi-setup":
+        let scanner = if let host = givenHost {
+            try await ScannerDiscovery.find(using: makeTransport(host))
+        } else {
+            try await ScannerDiscovery.locate(remembered: rememberedScanner())
+        }
+        print(describe(scanner))
+        let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
+                                 configuration: .init(clientMAC: WiFiScanner.Configuration.randomClientMAC(),
+                                                      password: option("--password", in: arguments)))
+        let reading = try await client.readNetworkSetup(listNetworks: arguments.contains("--networks"))
+        printNetworkSetup(version: reading.version, settings: reading.settings, isJoined: reading.isJoined,
+                          networks: reading.networks, pairedHosts: nil, reveal: false)
+
     case "info":
         let scanner = if let host = givenHost {
             try await ScannerDiscovery.find(using: makeTransport(host))
@@ -324,7 +348,8 @@ do {
         print(describe(scanner))
         remember(scanner)
         let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
-                                 configuration: .init(clientMAC: WiFiScanner.Configuration.randomClientMAC()))
+                                 configuration: .init(clientMAC: WiFiScanner.Configuration.randomClientMAC(),
+                                                      password: option("--password", in: arguments)))
         let info = try await client.readInfo()
         if let inquiry = info.inquiry {
             print("product: \(inquiry.vendor) \(inquiry.product), firmware \(inquiry.revision)")
@@ -362,6 +387,7 @@ do {
         case "150": parameters.resolution = .dpi150
         case "200": parameters.resolution = .dpi200
         case "300": parameters.resolution = .dpi300
+        case "600": break  // the iX500 only; checked below
         case let other: fail("unknown resolution \(other)")
         }
         switch option("--paper", in: arguments) ?? "auto" {
@@ -389,13 +415,30 @@ do {
         let client = WiFiScanner(transport: transport, scanner: scanner, configuration: configuration)
         print("Put a sheet in the scanner.")
         let stamp = Int(Date().timeIntervalSince1970)
-        let pages = await client.scan(parameters)
+        let pages: AsyncThrowingStream<WiFiScanner.Page, Error>
+        if scanner.model == .iX500 {
+            // The iX500 scans colour, both sides; --resolution is a number here, and --front-only drops backs.
+            let dpi = Int(option("--resolution", in: arguments) ?? "300") ?? 0
+            var duplex = VENS.ScanParameters(resolution: dpi)
+            guard duplex.isValid else { fail("--resolution is 150, 200, 300 or 600 on the iX500") }
+            if let color = option("--color", in: arguments), color != "color" {
+                fail("the iX500 scans colour only over Wi-Fi; make grey or black and white from the pages")
+            }
+            if option("--paper", in: arguments) == "a4" { duplex.pageSize = .a4 }
+            pages = await client.scan(duplex, includeBacks: !arguments.contains("--front-only"))
+        } else {
+            if option("--resolution", in: arguments) == "600" { fail("600 dpi is for the iX500 only") }
+            if arguments.contains("--front-only") { fail("--front-only is for the iX500 only") }
+            pages = await client.scan(parameters)
+        }
         // The scan runs as a task, so Ctrl-C or a failed write can cancel it; the tool then waits for the
         // library to end the job and release the scanner before exiting (an iX100 left mid-job stays busy).
         let scanTask = Task { () throws -> Int in
             var count = 0
             for try await page in pages {
-                let name = String(format: "scan-%d-%03d.%@", stamp, page.index + 1, page.format == .tiff ? "tif" : "jpg")
+                // A sheet's front and back share its number.
+                let name = String(format: "scan-%d-%03d%@.%@", stamp, page.sheet + 1, page.side == .back ? "-back" : "",
+                                  page.format == .tiff ? "tif" : "jpg")
                 try page.data.write(to: directory.appendingPathComponent(name))
                 count += 1
                 print("page \(page.index + 1): \(page.data.count) bytes, \(name). Put in another sheet, or wait to finish.")
