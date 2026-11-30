@@ -39,7 +39,8 @@ public actor USBScanner {
         public var includeBacks = true
         /// End the scan after this many sheets; nil scans until none is left. On the iX500 a sheet left in the
         /// feeder may already have started to feed: the scan ends with halt and cancel, which ejects it unscanned
-        /// (checked 2026-11-30). On the iX100 the job's ending feed takes a sheet already loaded through.
+        /// (checked 2026-11-30). On the iX100 a sheet already loaded stays loaded, and the next scan reads it
+        /// (checked 2026-11-30).
         public var maximumSheets: Int?
         /// How long to wait for an ordinary command.
         public var commandTimeout: Duration = .seconds(10)
@@ -573,27 +574,30 @@ public actor USBScanner {
         return image
     }
 
-    /// Ends the job. A clean end feeds once more (answered 3/80/03, no paper) and clears buffering; after an
-    /// error or cancellation the scanner is halted and the scan cancelled, with short timeouts, since a stuck
-    /// scanner would otherwise hold each command for the full timeout.
+    /// Ends the job. A clean end feeds once more (answered 3/80/03, no paper) and clears buffering; with paper
+    /// left (the iX500's feeder, or a sheet loaded in the iX100), and after an error or cancellation, the scanner
+    /// is halted and the scan cancelled instead. All with short timeouts, since a stuck scanner would otherwise
+    /// hold each command for the full timeout.
     private func finish(cleanly: Bool) async {
         guard jobStarted else { return }
         jobStarted = false
         report(.finishing)
         let short = Duration.seconds(3)
         var paperLeft = false
-        if cleanly, duplexJPEG, let status = try? await channel.run(FujitsuUSB.Command.hardwareStatus, output: [],
-                                                                     inputLength: 0x20, timeout: short) {
-            paperLeft = VENS.hopperHasPaper(status.data) == true
+        if cleanly, let status = try? await channel.run(FujitsuUSB.Command.hardwareStatus, output: [], inputLength: 0x20,
+                                                         timeout: short) {
+            paperLeft = duplexJPEG ? VENS.hopperHasPaper(status.data) == true : VENS.iX100SheetReady(status.data) == true
         }
         // A sheet put in between this read and the ending feed would still be half fed: one round trip's window.
         if cleanly && !paperLeft {
             _ = try? await channel.run(FujitsuUSB.Command.feed, output: [], inputLength: 0, timeout: short)
             _ = try? await requestSense()
         } else {
-            // After an error, or when an iX500 scan stops with paper still in the feeder: the feed that normally
-            // ends the job would pull the next sheet in, and leaving the job open let the next scan jam a sheet the
-            // scanner had started to pick (2026-11-30). Halt, then cancel, as Scan's iX500 cancel does.
+            // After an error, or when a scan stops with paper left: the feed that normally ends the job would pull
+            // the next sheet in. On the iX500 leaving the job open let the next scan jam a sheet the scanner had
+            // started to pick (2026-11-30). Halt, then cancel, as Scan's iX500 cancel does. On the iX100 this
+            // leaves a loaded sheet where it was, and the next scan reads it (checked 2026-11-30, firmware 0V00;
+            // sending nothing that moves paper did the same).
             _ = try? await channel.run(FujitsuUSB.Command.halt, output: [], inputLength: 0, timeout: short)
             _ = try? await channel.run(FujitsuUSB.Command.cancel, output: [], inputLength: 0, timeout: short)
         }

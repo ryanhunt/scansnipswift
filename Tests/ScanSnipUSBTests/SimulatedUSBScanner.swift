@@ -23,6 +23,8 @@ actor SimulatedUSBScanner: SCSIChannel {
     private var failuresLeft: Int
     /// The first byte of each CDB run, in order.
     private(set) var opcodes: [UInt8] = []
+    /// Each CDB run, in order.
+    private(set) var commands: [[UInt8]] = []
     private var pendingSense: [UInt8]?
     private var pageData: [UInt8] = []
     private var width = 0
@@ -70,6 +72,7 @@ actor SimulatedUSBScanner: SCSIChannel {
             throw ScannerError.network("USB write: Unable to send IO.")
         }
         opcodes.append(cdb[0])
+        commands.append(cdb)
         switch cdb[0] {
         case 0x03:
             let sense = pendingSense ?? Self.sense(key: 0)

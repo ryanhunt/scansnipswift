@@ -174,9 +174,41 @@ import ScanSnipScanner
         }
         await scanner.waitUntilIdle()
         #expect(pages.map(\.height) == [5])
-        // One SCAN, for the first sheet. (The feed that ends an iX100 job still moves a loaded sheet; that is
-        // apart from the race.)
+        // One SCAN, for the first sheet.
         #expect(await device.opcodes.filter { $0 == 0x1B }.count == 1)
+    }
+
+    @Test func anIX100StopLeavesALoadedSheetForTheNextScan() async throws {
+        let device = SimulatedUSBScanner(sheets: [5])
+        var configuration = configuration()
+        configuration.nextSheetTimeout = .seconds(5)
+        let scanner = USBScanner(channel: device, configuration: configuration)
+        var pages: [USBScanner.Page] = []
+        for try await page in await scanner.scan() {
+            pages.append(page)
+            guard pages.count == 1 else { continue }
+            // The stop is asked while the next poll is held, and a sheet is loaded before the scan ends.
+            await device.holdNextStatus()
+            for _ in 0..<400 where await !device.isHoldingStatus {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(await device.isHoldingStatus)
+            await scanner.stopAfterCurrentSheet()
+            await device.loadSheet(lines: 8)
+            await device.releaseStatus()
+        }
+        await scanner.waitUntilIdle()
+        #expect(pages.map(\.height) == [5])
+        // After the first sheet's SCAN the job ended with halt and cancel, not the feed that would take the loaded
+        // sheet in. The sheet is still loaded, and the next scan reads it.
+        let commands = await device.commands
+        let afterScan = commands[(commands.lastIndex(of: FujitsuUSB.Command.scan) ?? 0)...]
+        #expect(!afterScan.contains(FujitsuUSB.Command.feed))
+        #expect(afterScan.filter { $0 == FujitsuUSB.Command.halt || $0 == FujitsuUSB.Command.cancel }
+                == [FujitsuUSB.Command.halt, FujitsuUSB.Command.cancel])
+        #expect(await device.sheetsLeft == 1)
+        let next = try await self.pages(USBScanner(channel: device, configuration: self.configuration()))
+        #expect(next.map(\.height) == [8])
     }
 
     @Test func noSheetEndsWithAnError() async throws {
