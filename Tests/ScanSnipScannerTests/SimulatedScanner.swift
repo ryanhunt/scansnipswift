@@ -37,7 +37,8 @@ actor SimulatedScanner {
     /// An iX500's sheets, front and back.
     var duplexSheets: [(front: [UInt8], back: [UInt8])] = []
     private var duplexImages: (front: [UInt8], back: [UInt8]) = ([], [])
-    private var jobConnection: ObjectIdentifier?
+    /// Held, not just identified: a freed connection's address can be reused by the next one.
+    private var jobConnection: SimulatedStream?
     /// Every `D6` the scanner did not answer because it came on the job's own connection.
     private(set) var unansweredEndJobs = 0
     /// The image indexes of the reads, in order, "F0" for the front of index 0, "B1" for the back of index 1.
@@ -208,7 +209,7 @@ actor SimulatedScanner {
         case 0xD5:
             events.append("D5")
             jobOpen = true
-            jobConnection = ObjectIdentifier(stream)
+            jobConnection = stream
             reply(0, [UInt8](repeating: 0, count: 8))
         case 0xC2 where isIX500:
             statusPolls += 1
@@ -300,7 +301,7 @@ actor SimulatedScanner {
             events.append("D9")
             let count = VENS.bigEndian(pagesScanned)
             reply(0, count + count + count + [UInt8](repeating: 0, count: 20))
-        case 0xD6 where isIX500 && jobConnection == ObjectIdentifier(stream):
+        case 0xD6 where isIX500 && jobConnection === stream:
             unansweredEndJobs += 1
         case 0xD6:
             events.append("D6")
