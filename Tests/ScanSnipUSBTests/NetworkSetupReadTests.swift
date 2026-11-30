@@ -27,6 +27,9 @@ actor SimulatedSetupScanner: SCSIChannel {
     }
 
     func setSettings(_ text: String) { settings = text }
+    /// The name of the one network the scanner sees (WPA2/AES, -39 dBm).
+    private var seenName = "Net-A"
+    func setSeenName(_ name: String) { seenName = name }
     /// The result each join answers with, in turn (0, joined, once they run out); a wrong passphrase answered
     /// `0x1000` (2026-11-30).
     private var joinResults: [UInt32] = []
@@ -96,7 +99,7 @@ actor SimulatedSetupScanner: SCSIChannel {
         case 0x01: [UInt8(settings.utf8.count), 0, 0, 0]
         case 0x02: Array(settings.utf8)
         case 0x07: { var state = [UInt8](repeating: 0, count: 560); state[116] = 1; return state }()
-        case 0x06: [1, 0, 0, 0, 1, 0, 0, 0] + Array("Net-A".utf8) + [UInt8](repeating: 0, count: 31)
+        case 0x06: [1, 0, 0, 0, 1, 0, 0, 0] + Array(seenName.utf8) + [UInt8](repeating: 0, count: 36 - seenName.utf8.count)
             + Array("WPA2".utf8) + [0, 0, 0, 0] + Array("AES".utf8) + [0, 0, 0, 0, 0] + [0xD9, 0xFF, 0xFF, 0xFF, 3, 0, 0, 0]
         default: []
         }
@@ -200,6 +203,17 @@ actor SimulatedSetupScanner: SCSIChannel {
             try await USBScanner(channel: device).joinNetwork(ssid: "Net-A", passphrase: "wrong-passphrase")
         }
         #expect(await device.joins.count == 2)
+    }
+
+    @Test func joinsAHotspotNamedWithACurlyApostrophe() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setSeenName("Bruce Wayne's BatPhone")
+        _ = try await USBScanner(channel: device).joinNetwork(ssid: "Bruce Wayne\u{2019}s BatPhone",
+                                                              passphrase: "12345678")
+        // The join carries the name as the scanner listed it, straight apostrophe and all.
+        #expect(await device.joins == [FujitsuUSB.NetworkSetup.joinPayload(
+            ssid: "Bruce Wayne's BatPhone", authentication: "WPA2", cipher: "AES",
+            encodedKey: "157142181164147179150188")])
     }
 
     @Test func refusesToJoinBeforeWriting() async throws {

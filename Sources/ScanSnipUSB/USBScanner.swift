@@ -329,8 +329,12 @@ public actor USBScanner {
     /// **A wrong passphrase:** the scanner answers busy for about 13 s, then `joinFailedResult`, and has saved the
     /// wrong key over the one that worked (ScanSnap Home capture, 2026-11-30). This then re-sends the join of the
     /// network it had before, built from the settings file read first (as `reapplyNetwork()` does), and throws
-    /// `ScannerError.networkJoinFailed` saying whether that worked. Joining with Home was checked on an iX500;
-    /// this method has not yet been run on hardware, on either model.
+    /// `ScannerError.networkJoinFailed` saying whether that worked. Checked on an iX500 (2026-11-30): its own
+    /// network, another, an iPhone's hotspot, and a wrong passphrase followed by a successful rejoin. Not yet run on
+    /// the iX100.
+    ///
+    /// `ssid` is matched with `Network.named`, which ignores the style of apostrophes and quotes, and the join
+    /// carries the name as the scanner listed it.
     public func joinNetwork(ssid: String, passphrase: String) async throws -> NetworkJoining {
         typealias Setup = FujitsuUSB.NetworkSetup
         guard Setup.isValidPassphrase(passphrase) else {

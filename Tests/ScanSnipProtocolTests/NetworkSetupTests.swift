@@ -76,6 +76,29 @@ import Testing
         ])
     }
 
+    @Test func networkNamedIgnoresQuoteStyle() {
+        func network(_ ssid: String, _ dBm: Int = -50) -> Setup.Network {
+            .init(ssid: ssid, authentication: "WPA2", cipher: "AES", signalDBm: dBm, quality: 3)
+        }
+        // As the iX500 listed an iPhone's hotspot: a straight apostrophe (0x27).
+        let seen = [network("Net-A"), network("Bruce Wayne's BatPhone")]
+        #expect(Setup.Network.named("Net-A", in: seen)?.ssid == "Net-A")
+        #expect(Setup.Network.named("Bruce Wayne's BatPhone", in: seen)?.ssid == "Bruce Wayne's BatPhone")
+        // Typed or copied with the phone's curly apostrophe (U+2019): the scanner's name comes back.
+        #expect(Setup.Network.named("Bruce Wayne\u{2019}s BatPhone", in: seen)?.ssid == "Bruce Wayne's BatPhone")
+        // The other way round: the scanner lists a curly one, the user types a straight one.
+        #expect(Setup.Network.named("Kim's Phone", in: [network("Kim\u{2019}s Phone")])?.ssid == "Kim\u{2019}s Phone")
+        #expect(Setup.Network.named("\u{201C}Lab\u{201D}", in: [network("\"Lab\"")])?.ssid == "\"Lab\"")
+        // Nothing else is loosened: case, spaces and other letters still count.
+        #expect(Setup.Network.named("net-a", in: seen) == nil)
+        #expect(Setup.Network.named("Bruce Waynes BatPhone", in: seen) == nil)
+        // The same name twice (two access points) is one network; two different names that match loosely are not.
+        #expect(Setup.Network.named("Kim\u{2019}s", in: [network("Kim's", -40), network("Kim's", -70)])?.signalDBm == -40)
+        #expect(Setup.Network.named("Kim\u{2018}s", in: [network("Kim's"), network("Kim\u{2019}s")]) == nil)
+        // An exact match wins over loose ones.
+        #expect(Setup.Network.named("Kim\u{2019}s", in: [network("Kim's"), network("Kim\u{2019}s")])?.ssid == "Kim\u{2019}s")
+    }
+
     @Test func networkListShorterThanItsCountIsRejected() {
         let data: [UInt8] = [3, 0, 0, 0, 3, 0, 0, 0] + Self.entry("Net-A", "WPA2", "AES", [0xD9, 0xFF, 0xFF, 0xFF], 3)
         #expect(Setup.Network.list(from: data) == nil)

@@ -130,18 +130,22 @@ again, the one write so far (only a network saved as WPA2/AES, or MIX/AUTO as th
 Wi-Fi for a few seconds): checked on an iX500 and an iX100, which each came back on Wi-Fi with their settings unchanged.
 
 `joinNetwork(ssid:passphrase:)` joins the scanner to a WPA2/AES network it can see, as ScanSnap Home's Wi-Fi settings
-do (not yet run on hardware). It takes `WifiMode` 0 (the iX500) or 2 (automatic, the iX100), and the join carries the
+do: checked on an iX500 (2026-11-30), which joined its own network, another one and an iPhone's hotspot; not yet
+on the iX100. It matches the name whatever its apostrophe or quote style (`Network.named`: an iPhone names its
+hotspot with `’`, which the iX500 listed as `'`) and joins with the name the scanner listed. It takes `WifiMode` 0 (the iX500) or 2 (automatic, the iX100), and the join carries the
 authentication and cipher the scanner saved for its network (`MIX`/`AUTO` on the iX100), else the network's own. It refuses a passphrase that cannot be WPA2 (8 to 63 printable characters) before
 writing. A wrong passphrase is answered after about 13 s with a failure code, and the scanner keeps the wrong key in
 place of the one that worked (seen in a capture of ScanSnap Home, 2026-11-30). `joinNetwork` then re-sends the join
 of the network the scanner had before and throws `ScannerError.networkJoinFailed(result:restored:)`, which says
-whether the scanner is back on that network. `reapplyNetwork()` throws the same error if the scanner cannot rejoin.
+whether the scanner is back on that network (checked on an iX500: `0x1000` after 14 s, then back on its network with
+the right key). `reapplyNetwork()` throws the same error if the scanner cannot rejoin.
 
 `recover()` gets a scanner that an earlier session left mid-command answering again, then identifies it. It clears
 halts, reads and drops anything still queued, wakes the scanner, reads any pending sense, then reads INQUIRY, the
 limits and the hardware status. ScanSnap Home's "Recover USB" button sends no USB reset (capture, 2026-11-30), only
 its usual find sequence; `recover()` sends that sequence's reads but not its writes. It cannot help a scanner that
-has stopped answering altogether: turn that one off and on. Not yet run on hardware.
+has stopped answering altogether: turn that one off and on. Run on a healthy iX500 (2026-11-30); not yet on a scanner
+left stuck mid-read.
 
 Over Wi-Fi, `WiFiScanner.readNetworkSetup(listNetworks:)` reads the same setup from an iX100 (control command
 0x40) and changes nothing; there is no host table over Wi-Fi. The scanner gives it to any client that knows its

@@ -702,6 +702,15 @@ passphrase), the passphrase typed at the terminal (`scansnip usb wifi --join <ne
   pre-shared key (so the right key was back), the factory password, no computer paired, and Wi-Fi discovery
   found it.
 
+- **Another network**: joined in 11.0 s, on the new network afterwards, with the new key saved (8 characters,
+  `SecKeyHex` its pre-shared key).
+- **An iPhone's Personal Hotspot**: the scanner listed it as WPA2/AES at −54 dBm, its name (the phone's name) with a
+  **straight** apostrophe (`27`), though iPhone names use a curly one (`’`). The join took 11.6 s and worked. A first
+  try had been refused with "does not see that network". The reason is not known: the hotspot screen may not have been
+  open, or, as the user suspected, the iPhone may have been plugged into the Mac by USB-C at the time. Since then
+  `NetworkSetup.Network.named` matches names whatever their apostrophe or quote style, the join sends the name as the
+  scanner listed it, and the refusal says how many networks the scanner sees.
+
 **`USBScanner.recover()`** (`scansnip usb recover`) on the same healthy iX500: nothing to drop, REQUEST SENSE all
 zero, then INQUIRY, the limits page and the hardware status as usual. It has not yet been run on a scanner that
 was left stuck mid-read.
