@@ -33,7 +33,12 @@ it. `USBScanner` runs on that channel unchanged.
 > page, it dropped 260,113 bytes. Both times info answered at once, and a scan after each worked (after the second,
 > once the scanner had dropped off USB and come back, which it also does unprovoked).
 >
-> **Not yet checked on hardware:** deliberately unplugging mid-scan, a device reset, the iX500 (not matched yet), and macOS (it builds there,
+> **The iX500** (2026-11-30, same iPad, driver version 31): the driver matched it, info answered
+> (INQUIRY, limits and hardware status in 852 ms), and a slip scanned both sides at 150 dpi (two 1304 × 712 JPEGs,
+> 1.3 MB, in 2.6 s), upright, with the job ended cleanly once the feeder was empty.
+>
+> **Not yet checked on hardware:** deliberately unplugging mid-scan, a device reset, the iX500 at other resolutions or
+> with several sheets, and macOS (it builds there,
 > but `IOUSBHostChannel` needs no driver).
 
 ## Where it works
@@ -44,9 +49,9 @@ it. `USBScanner` runs on that channel unchanged.
 
 ## What it does
 
-`ScanSnipUSBDriver` matches interface 0 of the iX100 (VID `0x04C5` = 1221, PID `0x13F4` = 5108), opens it,
-takes its bulk OUT and bulk IN pipes (`0x02` and `0x81` on the iX100; the driver takes the first of each it
-finds), and clears any halt left on them. `ScanSnipUSBUserClient` is the app's connection, with three calls
+`ScanSnipUSBDriver` matches interface 0 of the iX100 (VID `0x04C5` = 1221, PID `0x13F4` = 5108) or the iX500
+(PID `0x132B` = 4907), one personality each in `Info.plist`, opens it, takes its bulk OUT and bulk IN pipes (`0x02`
+and `0x81` on the iX100; the driver takes the first of each it finds), and clears any halt left on them. `ScanSnipUSBUserClient` is the app's connection, with three calls
 defined in `Sources/CScanSnipDriverKit/include/ScanSnipUSBDriverProtocol.h`:
 
 | Selector | In | Out |
