@@ -357,8 +357,10 @@ and on) did. The first command after the scanner wakes can also fail once; a ret
 
 A recheck of `scansnip usb scan --model ix100 --color color --resolution 150 --sheets 1` on main (`50e49f7`),
 firmware 0V00, battery 100% (read over Wi-Fi), the scanner plugged straight into the Mac and waiting for ScanSnap
-Cloud, failed twice the same way up to the first page's READ: the Cloud wait ended, the sheet loaded, the page
-started, then the read failed and the tool ended the job. No page was saved either time.
+Cloud, failed twice the same way: the Cloud wait ended, the sheet loaded, the page started, then a USB read
+failed and the tool ended the job. The tool reports the page as started before the feed, and its trace showed no
+USB commands, so which command failed (the feed, SCAN, the pixel size read or an image read) is not known; the
+sheet did pass through. No page was saved either time.
 
 1. `USB read: Unable to send IO. (0xe00002ed)`, IOKit's "not responding". The scanner dropped off USB (gone from
    `ioreg`). The sheet came out and the Scan button flashed blue, then lit solid blue, still off USB; it came

@@ -463,7 +463,7 @@ and after, and the same as after the first join. The payload can be rebuilt from
 SSID, authentication, cipher and encoded key are `[wlan]`'s `Essid`, `ApAuth`, `ApCiphers` and `SecKey`
 exactly, the rest zero (checked against this capture), so re-applying needs no passphrase. Re-applying the
 settings already there is therefore a write that changes nothing, the right first write for this package to
-try (docs/ROADMAP.md, item 6).
+try (done 2026-11-30: `USBScanner.reapplyNetwork()`).
 
 **WPS.** Home's WPS setup sent, after the usual reads and `0x06`, `0x1004` with no payload: the scanner
 answered busy for 14 s (28 polls) while it waited for the router. Home then sent `0x1007`, also with no
