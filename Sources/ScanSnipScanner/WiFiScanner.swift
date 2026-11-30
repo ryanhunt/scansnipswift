@@ -7,8 +7,8 @@ import ScanSnipProtocol
 ///
 /// Supports the iX100 (checked on hardware, firmware 0V00) with `scan(_:)` and `VENS.IX100ScanParameters`. The
 /// iX500 has its own sequence, `scan(_:includeBacks:)` with `VENS.ScanParameters`: both sides of every sheet in
-/// one job, colour JPEGs rotated by 180°. It follows ScanSnack's and open-scansnap's notes and a simulator; it is
-/// not yet checked on hardware.
+/// one job, colour JPEGs. It follows ScanSnack's and open-scansnap's notes; checked on hardware at 150 dpi
+/// (firmware 0U00, 2026-11-30), not yet at other resolutions.
 ///
 /// ```swift
 /// let transport = NetworkTransport(host: "192.0.2.20")
@@ -95,7 +95,7 @@ public actor WiFiScanner {
         /// Pages count from 0 in a scan.
         public let index: Int
         public let format: PageFormat
-        /// A JPEG or TIFF file. The iX500's JPEGs are rotated by 180° (the sheet's top edge at the bottom).
+        /// A JPEG or TIFF file. The iX500's JPEGs came upright for a sheet loaded top edge first.
         public let data: Data
         /// Which side of the sheet this is; always the front on the single-sided iX100.
         public let side: FujitsuUSB.Side
@@ -144,11 +144,11 @@ public actor WiFiScanner {
         start(.iX100(parameters))
     }
 
-    /// Scans from an iX500: one job for the whole stack, both sides of each sheet read as colour JPEGs rotated by
-    /// 180°, front then back (`includeBacks` false drops the backs; the scanner reads them anyway). Grey and
-    /// black and white are the app's to make, as ScanSnap Home makes them. Ends once the feeder has been empty
-    /// for `nextSheetTimeout` after a sheet, then ends the job on a new connection and releases the scanner.
-    /// Not yet checked on hardware.
+    /// Scans from an iX500: one job for the whole stack, both sides of each sheet read as colour JPEGs, front
+    /// then back (`includeBacks` false drops the backs; the scanner reads them anyway). Grey and black and white
+    /// are the app's to make, as ScanSnap Home makes them. Ends once the feeder has been empty for
+    /// `nextSheetTimeout` after a sheet, then ends the job on a new connection and releases the scanner. Checked
+    /// on hardware at 150 dpi (2026-11-30); 200, 300 and 600 dpi and sides larger than one read are not yet.
     ///
     /// Stopping (`stopAfterCurrentSheet()` or cancelling) with paper left in the feeder ends the job with `D6` on a
     /// new connection. Over USB the iX500 had already started picking the next sheet by then, and a job left open

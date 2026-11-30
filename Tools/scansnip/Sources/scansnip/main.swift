@@ -39,8 +39,8 @@ let usage = """
       --trace                          print every command and the shape of each reply
       --dump <directory>               with --trace, also save each image read's raw data there
 
-    Put a sheet in when asked. Supports the ScanSnap iX100; the iX500 (colour JPEGs of both sides, rotated by
-    180°) is not yet checked on hardware. Never prints the serial number or password, except usb wifi --reveal,
+    Put a sheet in when asked. Supports the ScanSnap iX100, and the iX500 (colour JPEGs of both sides; checked at
+    150 dpi). Never prints the serial number or password, except usb wifi --reveal,
     which prints the passwords.
     """
 

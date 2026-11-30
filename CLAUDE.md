@@ -111,7 +111,9 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 - **The Wi-Fi command set is not the USB one.** Wi-Fi uses vendor CDBs `C2 D5 D8 E9 D4 E0 28 D6` and rejects
   SET WINDOW, OBJECT POSITION, SCAN and the like (sense 5/20/00). USB uses Fujitsu's SCSI-over-USB set
   (SET WINDOW, OBJECT POSITION, READ, etc.) inside a 31-byte wrapper.
-- The iX500 always scans colour and both sides; pages arrive as JPEGs rotated by 180°. The image index is one
+- The iX500 always scans colour and both sides, as JPEGs. ScanSnack's notes say Wi-Fi pages arrive rotated by
+  180°, but a slip loaded top edge first came upright over Wi-Fi and USB (2026-11-30); over Wi-Fi the scanner's
+  password is the settings file's `PwdCode`, and the JPEG already has the sheet's height. The image index is one
   byte counting sides, so start a new job before 128 sheets (`VENS.maximumSheetsPerJob` is 120).
 - A feed that reports "feeder empty" (3/80/03) is also how a job ends: check the hopper bit in the hardware
   status before telling the user the feeder is empty.
