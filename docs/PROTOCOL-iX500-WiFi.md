@@ -369,9 +369,9 @@ computer. The bytes are in `FujitsuUSB.DuplexJPEGWindow`.
 9. For the next sheet: SET WINDOW again, feed, SCAN. With the feeder empty the feed answers 3/80/03, which
    ends the job; Home then sends page `2C` with `05`.
 
-Checked from the Mac: colour at 150, 300 and 600 dpi, grey and black and white (made from the JPEG), nine
-sheets in one job. Not yet checked: 200 dpi (the `fine` tables, which Home sent at 150, worked at 300), and the
-iX100 since `USBScanner` began each scan with INQUIRY to tell the models apart. **Pages come upright over USB**, the front window giving the side that faced the feeder
+Checked from the Mac: colour at 150, 200 (2026-11-30, 1736 pixels across), 300 and 600 dpi, grey and black and
+white (made from the JPEG), nine sheets in one job; the `fine` tables, which Home sent at 150, worked at 200 and
+300. Not yet checked: the iX100 since `USBScanner` began each scan with INQUIRY to tell the models apart. **Pages come upright over USB**, the front window giving the side that faced the feeder
 chute (over Wi-Fi too: see "Over Wi-Fi"). The hopper bit is the only sheet sensor
 (`VENS.hopperHasPaper`).
 
