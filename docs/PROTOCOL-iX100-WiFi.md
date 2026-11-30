@@ -661,8 +661,10 @@ blank is the scanner's; one nearly blank sheet with an edge shadow scanned with 
 pages and large pages"). `IX100ScanParameters.removesBlankPages` (default true, as in the app) sets the byte, and
 `scansnip scan --keep-blank` turns it off.
 
-Not yet checked: a scan from this package with removal off (the block is the app's byte for byte, but has not
-been sent from a Mac); which of bits `0x40` and `0x20` is the switch (the app sets or clears both; the other may
+**Checked from a Mac** the same day (battery 42%): `scansnip scan --keep-blank --resolution 200` with one
+completely blank sheet gave a page, a grey JPEG of 1136 × 792 (all near white), where removal on gives none.
+
+Not yet checked: which of bits `0x40` and `0x20` is the switch (the app sets or clears both; the other may
 be a sensitivity); whether the iX500 over Wi-Fi honours byte 8 too (its blocks have `80`; ScanSnap Home removes
 the iX500's blank pages on the computer over USB: docs/PROTOCOL-iX500-WiFi.md); and blank pages from the iX100
 over USB, whose commands are Fujitsu's SCSI set, not `D4`.

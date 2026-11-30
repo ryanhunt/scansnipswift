@@ -58,8 +58,8 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   - `scansnip usb --model`/`--location` pick a scanner when several are plugged in (the scanners give no USB
     serial number).
 - **Blank-page removal** (2026-11-30, from captures): the iX100 does it on the scanner, `D4` byte 8 `E0` on and
-  `80` off (`IX100ScanParameters.removesBlankPages`, default on; `scansnip scan --keep-blank`), not yet sent from
-  this package with removal off. The iX500 over USB does not: ScanSnap Home sends the same commands either way
+  `80` off (`IX100ScanParameters.removesBlankPages`, default on; `scansnip scan --keep-blank`, which returned a blank
+  sheet as a page from the Mac). The iX500 over USB does not: ScanSnap Home sends the same commands either way
   and drops blank sides on the computer.
 - **USB on iPadOS [HW]** (`Drivers/ScanSnipUSBDriver`, `DriverKitChannel`; M-series iPads only, iPad Pro M1,
   iPadOS 27.2.1): the driver matches both models, frames commands as on the Mac, and recovers from an app killed
@@ -133,8 +133,8 @@ In rough order of what an app needs most.
      line art;
    - why the iX100 drops off the iPad's USB by itself (a powered hub? a USB log with `log collect --device`), and
      resuming a scan across a drop-off;
-   - blank-page removal: run `--keep-blank` on the iX100 from the Mac, find which bit of `D4` byte 8 is the
-     switch, and try the iX100's `E0` on the iX500 over Wi-Fi [HW];
+   - blank-page removal: find which bit of the iX100's `D4` byte 8 is the switch, and try its `E0` on the iX500
+     over Wi-Fi [HW];
    - a `status` command in `scansnip`.
 
 ## Later
