@@ -329,6 +329,8 @@ enum CompressedData {
         #expect(attributes[PDFDocumentAttribute.creationDateAttribute] as? Date == ScanProvenanceTests.when)
         #expect(attributes[PDFDocumentAttribute.modificationDateAttribute] as? Date == ScanProvenanceTests.when)
         #expect(attributes[PDFDocumentAttribute.keywordsAttribute] as? [String] == ["scan", "Fujitsu", "ScanSnap iX500", "color", "300 dpi"])
+        // One text string in the file, as the PDF spec has Keywords, not an array.
+        #expect(String(decoding: written, as: UTF8.self).contains("/Keywords (scan, Fujitsu, ScanSnap iX500, color, 300 dpi)"))
         // The serial is never written to a PDF.
         #expect(!String(decoding: written, as: UTF8.self).contains("TEST000000"))
         #expect(document.pageCount == 1)

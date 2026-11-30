@@ -10,11 +10,12 @@ import PDFKit
 /// | scanner (make, model, firmware) | `Creator` (the device the document came from), else the software |
 /// | software | `Producer` |
 /// | scanned at | `CreationDate` and `ModDate` |
-/// | make, model, colour, resolution, "scan" | `Keywords` |
+/// | make, model, colour, resolution, "scan" | `Keywords`, one comma-separated text string as the PDF spec has it |
 /// | `title`, `author` arguments | `Title`, `Author` |
 ///
 /// PDFKit writes these to the Info dictionary only: the saved PDF has no XMP metadata stream (checked on macOS 27.2,
-/// 2026-11-30), and it writes `Keywords` as an array of strings, as its `keywordsAttribute` takes them.
+/// 2026-11-30). Given an array for `Keywords` it writes a PDF array, which the spec does not allow there, so this
+/// passes one string; PDFKit still reads it back as a list.
 ///
 /// This only stamps a document the app has made: building PDFs from pages is the app's job (docs/ROADMAP.md). The
 /// serial number is never written to a PDF, since documents are shared more than images are.
@@ -30,7 +31,7 @@ extension ScanProvenance {
             info[.creationDateAttribute] = scannedAt
             info[.modificationDateAttribute] = scannedAt
         }
-        if !keywords.isEmpty { info[.keywordsAttribute] = keywords }
+        if !keywords.isEmpty { info[.keywordsAttribute] = keywords.joined(separator: ", ") }
         return info
     }
 
