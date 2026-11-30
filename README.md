@@ -219,7 +219,8 @@ software. It writes them as standard tags (TIFF `Make`, `Model`, `Software`, `Da
 Photos and `exiftool` show them. The compressed image is copied, not re-encoded (the iX100's Group 4 TIFFs
 included), and tags already in the file are kept; the file itself is no longer byte for byte the scanner's. An empty
 `ScanProvenance` writes nothing, and in a PDF the app's own `Subject`, `Creator` and `Keywords` are kept (the
-keywords are added to). JPEG, PNG and TIFF only: HEIC is not checked. It has the same shape as `ScanProvenance` in phastphotoswift.
+keywords are added to). JPEG, PNG and TIFF only: HEIC is not checked. Checked on hardware with the iX500's colour JPEGs over USB
+(2026-11-30); Wi-Fi pages and USB grey or black and white not yet. It has the same shape as `ScanProvenance` in phastphotoswift.
 
 ```swift
 import ScanSnipMetadata
