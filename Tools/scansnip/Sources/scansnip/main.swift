@@ -3,6 +3,7 @@ import ScanSnipProtocol
 import ScanSnipScanner
 import ScanSnipUSB
 import ScanSnipCapture
+import ScanSnipMetadata
 import ImageIO
 import CommonCrypto
 import UniformTypeIdentifiers
@@ -14,7 +15,8 @@ let usage = """
            scansnip usb                             identify a ScanSnap connected over USB, with its limits
            scansnip usb scan [options]              scan over USB (--color color|gray|bw, --gray-from-color,
                                                     --resolution 150|200|300|600, --out, --next-sheet, --trace,
-                                                    --front-only to drop the iX500's backs, --sheets n)
+                                                    --front-only to drop the iX500's backs, --sheets n,
+                                                    --metadata)
            scansnip usb wifi [--networks] [--reveal]
                                                     read an iX500's Wi-Fi setup over USB, changing nothing
                                                     (--networks also lists the networks it sees; --reveal prints
@@ -50,13 +52,21 @@ let usage = """
       --next-sheet <seconds>           how long to wait for each further sheet (default 10)
       --trace                          print every command and the shape of each reply
       --dump <directory>               with --trace, also save each image read's raw data there
+      --metadata                       write scan information into each page: scanner, firmware, date and time,
+                                       resolution, size, colour, side, sheet and page (EXIF, TIFF and XMP tags)
+      --metadata-serial                with --metadata, also the scanner's serial number (Wi-Fi only; it
+                                       identifies the scanner, and its last four characters are the factory
+                                       password, so leave it out of files you share)
+
+    usb scan takes --metadata too (PNG pages get it as they are encoded, JPEG pages without re-encoding); the
+    scanners give no serial number over USB, so --metadata-serial adds nothing there.
 
     usb commands take --model ix100|ix500 or --location <location> (the port, as usb lists it) to pick a
     scanner; one of them is required when more than one ScanSnap could match. The scanners give no USB serial number.
 
     Put a sheet in when asked. Supports the ScanSnap iX100, and the iX500 (colour JPEGs of both sides; checked at
     150 dpi). Never prints the serial number or password, except usb wifi --reveal,
-    which prints the passwords.
+    which prints the passwords; and writes the serial into pages only with --metadata-serial.
     """
 
 func fail(_ message: String) -> Never {
@@ -86,8 +96,8 @@ func describe(_ scanner: DiscoveredScanner) -> String {
         + String(format: "%08x", a.state) + "; this Mac is \(local)"
 }
 
-/// Saves a USB page as a PNG (colour, grey, or 1-bit black and white).
-func writePNG(_ page: USBScanner.Page, to url: URL) throws {
+/// Saves a USB page as a PNG (colour, grey, or 1-bit black and white), with `provenance` in it when given.
+func writePNG(_ page: USBScanner.Page, to url: URL, provenance: ScanProvenance?) throws {
     let (bitsPerPixel, space): (Int, CGColorSpace) = switch page.format {
     case .rgb8: (24, CGColorSpaceCreateDeviceRGB())
     case .gray8: (8, CGColorSpaceCreateDeviceGray())
@@ -105,7 +115,12 @@ func writePNG(_ page: USBScanner.Page, to url: URL) throws {
           let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
     else { throw CocoaError(.fileWriteUnknown) }
     let dpi = Double(page.resolution)
-    CGImageDestinationAddImage(destination, image, [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi] as CFDictionary)
+    let properties: [CFString: Any] = [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi]
+    if let provenance {
+        provenance.addImage(image, to: destination, properties: properties)
+    } else {
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+    }
     guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
 }
 
@@ -120,6 +135,12 @@ let dumpDirectory = option("--dump", in: arguments).map { URL(fileURLWithPath: $
 if let dumpDirectory { try? FileManager.default.createDirectory(at: dumpDirectory, withIntermediateDirectories: true) }
 
 let tracing = arguments.contains("--trace")
+/// Scan information in saved pages: off unless asked for; the serial number only with its own flag.
+let writesMetadata = arguments.contains("--metadata")
+let writesSerial = arguments.contains("--metadata-serial")
+if writesSerial && !writesMetadata { fail("--metadata-serial goes with --metadata") }
+/// The `Software` tag.
+let softwareName = "scansnip"
 
 @MainActor func makeTransport(_ host: String) -> any VENSTransport {
     let network = NetworkTransport(host: host)
@@ -368,11 +389,25 @@ do {
         let out = URL(fileURLWithPath: option("--out", in: arguments) ?? ".")
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let scanner = USBScanner(channel: channel, configuration: configuration)
+        // Firmware for --metadata: INQUIRY, as `scansnip usb` reads it. Without it the pages still get the rest.
+        var info: USBScanner.Info?
+        // The model from the USB product ID, for when INQUIRY is not read.
+        let usbModel = candidates.count == 1 ? candidates[0].model : nil
+        if writesMetadata {
+            if writesSerial { print("the scanners give no serial number over USB: none written") }
+            info = try? await scanner.readInfo()
+        }
         do {
             for try await page in await scanner.scan() {
                 let side = page.side == .back ? "-back" : ""
                 let file = out.appending(path: "usb-page-\(page.index + 1)\(side).\(page.format == .jpeg ? "jpg" : "png")")
-                if page.format == .jpeg { try page.data.write(to: file) } else { try writePNG(page, to: file) }
+                let provenance = writesMetadata
+                    ? ScanProvenance(page: page, info: info, model: usbModel, software: softwareName) : nil
+                if page.format == .jpeg {
+                    try page.data(stampedWith: provenance).write(to: file)
+                } else {
+                    try writePNG(page, to: file, provenance: provenance)
+                }
                 print("saved \(file.lastPathComponent): \(page.width) x \(page.height) at \(page.resolution) dpi, \(page.format)"
                       + ", sheet \(page.sheet + 1) \(page.side == .back ? "back" : "front")")
             }
@@ -481,6 +516,12 @@ do {
             configuration.nextSheetTimeout = .milliseconds(Int(value * 1000))
         }
         let client = WiFiScanner(transport: transport, scanner: scanner, configuration: configuration)
+        // Firmware for --metadata, read as `scansnip info` does (its own session, released before the scan).
+        let info = writesMetadata ? try? await client.readInfo() : nil
+        if writesMetadata, writesSerial, scanner.announcement.serialNumber == nil {
+            print("the scanner was renamed, so its Wi-Fi name has no serial number: none written")
+        }
+        var resolution: Int?
         print("Put a sheet in the scanner.")
         let stamp = Int(Date().timeIntervalSince1970)
         let pages: AsyncThrowingStream<WiFiScanner.Page, Error>
@@ -493,21 +534,29 @@ do {
                 fail("the iX500 scans colour only over Wi-Fi; make grey or black and white from the pages")
             }
             if option("--paper", in: arguments) == "a4" { duplex.pageSize = .a4 }
+            resolution = dpi
             pages = await client.scan(duplex, includeBacks: !arguments.contains("--front-only"))
         } else {
             if option("--resolution", in: arguments) == "600" { fail("600 dpi is for the iX500 only") }
             if arguments.contains("--front-only") { fail("--front-only is for the iX500 only") }
+            // On automatic the iX100 picks; ScanProvenance then reads it from the page's file if the file gives it.
+            resolution = [.dpi150: 150, .dpi200: 200, .dpi300: 300][parameters.resolution]
             pages = await client.scan(parameters)
         }
         // The scan runs as a task, so Ctrl-C or a failed write can cancel it; the tool then waits for the
         // library to end the job and release the scanner before exiting (an iX100 left mid-job stays busy).
+        let pageResolution = resolution
         let scanTask = Task { () throws -> Int in
             var count = 0
             for try await page in pages {
                 // A sheet's front and back share its number.
                 let name = String(format: "scan-%d-%03d%@.%@", stamp, page.sheet + 1, page.side == .back ? "-back" : "",
                                   page.format == .tiff ? "tif" : "jpg")
-                try page.data.write(to: directory.appendingPathComponent(name))
+                let provenance = writesMetadata
+                    ? ScanProvenance(page: page, scanner: scanner, info: info, resolution: pageResolution,
+                                     software: softwareName, includingSerialNumber: writesSerial)
+                    : nil
+                try page.data(stampedWith: provenance).write(to: directory.appendingPathComponent(name))
                 count += 1
                 print("page \(page.index + 1): \(page.data.count) bytes, \(name). Put in another sheet, or wait to finish.")
             }

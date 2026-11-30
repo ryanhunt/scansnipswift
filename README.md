@@ -31,6 +31,7 @@ top.
 | `ScanSnipProtocol` | Wire formats only, no I/O: the Wi-Fi protocol of the iX500 and iX100 (`VENS`: discovery, notices, registration, the SCSI tunnel, scan parameters for each model), SCSI sense data, and the model table (`ScanSnapModel`). |
 | `ScanSnipScanner` | Talks to a scanner over Wi-Fi: `ScannerDiscovery.locate` finds it (remembered address, then a broadcast search), `WiFiScanner` scans pages. iX100 only for now. |
 | `ScanSnipUSB` | Talks to a scanner over USB: `IOUSBHostChannel` opens it with Apple's IOUSBHost (macOS, no driver, no libusb), `DriverKitChannel` through the ScanSnip driver extension (iPadOS, M-series iPads), `USBScanner` scans pages in colour, grey (the scanner's own) or black and white (made from grey on the device), and reads the scanner's limits (`readInfo().limits`: resolutions, largest page, colour modes). On the iX500 it scans both sides of each sheet as ScanSnap Home does, colour pages as the scanner's own JPEGs. |
+| `ScanSnipMetadata` | Optional: `ScanProvenance` writes where and how a page was scanned (scanner, firmware, date and time, resolution, size, colour, side) into JPEG, PNG and TIFF pages without re-encoding them, and into a `PDFDocument` the app made. |
 | `ScanSnipCapture` | Tooling, not needed by apps: reads USB captures (pcap/pcapng from USBPcap or Linux usbmon) and rebuilds the scanner commands in them (`scansnip decode-usb`; see [docs/CAPTURING-USB.md](docs/CAPTURING-USB.md)). |
 
 Requires iOS 16 / macOS 13 or later and Swift 6.
@@ -207,6 +208,43 @@ Things worth knowing (details in [docs/PROTOCOL-iX500-WiFi.md](docs/PROTOCOL-iX5
   blank-page removal); `WiFiScanner` counts them in `blankPagesSkipped`. Test with sheets that have a mark.
 - **Feed only a loaded sheet.** The iX100's hardware status shows a sheet at the slot (byte 3) before it is
   loaded (byte 2, `VENS.iX100SheetReady`); `WiFiScanner` waits for the second, as the iOS app does.
+
+## Scan information in files (optional)
+
+Off unless the app asks: `ScanProvenance` (in `ScanSnipMetadata`) holds the scanner's make and model, firmware,
+the date and time with its time zone offset, resolution, pixel size, colour, side, sheet and page, and the
+software. It writes them as standard tags (TIFF `Make`, `Model`, `Software`, `DateTime`, `X/YResolution`; EXIF
+`DateTimeOriginal`, `DateTimeDigitized`, `OffsetTime*`, `PixelX/YDimension`, `UserComment`; XMP `xmp:CreatorTool`,
+`xmp:CreateDate`, `aux:Firmware`, and a one-line `dc:description` when the file has none), so Finder, Preview,
+Photos and `exiftool` show them. The compressed image is copied, not re-encoded (the iX100's Group 4 TIFFs
+included), and tags already in the file are kept. It has the same shape as `ScanProvenance` in phastphotoswift.
+
+```swift
+import ScanSnipMetadata
+
+// Wi-Fi: size, colour and (unless given) resolution come from the page's own file; info adds the firmware.
+let provenance = ScanProvenance(page: page, scanner: scanner, info: try? await client.readInfo(), software: "MyApp 1.0")
+try page.data(stampedWith: provenance).write(to: url)     // nil writes the page as it came
+
+// USB: JPEG pages are stamped as they are; pages of raw pixels get it as you encode them.
+let provenance = ScanProvenance(page: page, info: info, software: "MyApp 1.0")
+provenance.addImage(cgImage, to: destination)              // instead of CGImageDestinationAddImage
+
+// PDF: merges Title, Author, Subject, Creator, Producer, Keywords, CreationDate and ModDate into a document
+// your app built (this package does not make PDFs).
+provenance.write(to: pdfDocument, title: "Receipt")
+```
+
+**The serial number is opt-in.** It identifies the scanner, and on Wi-Fi its last four characters are the factory
+password, so it is written (EXIF `BodySerialNumber`) only when you set `serialNumber` or pass
+`includingSerialNumber: true`, and never into a PDF or the summary line. Over Wi-Fi it comes from the scanner's
+name, so a renamed scanner has none; the scanners give none over USB. `scansnip scan` and `scansnip usb scan` take
+`--metadata`, and `--metadata-serial` adds the serial.
+
+Limits of Apple's writers (macOS 27.2): TIFF files get no EXIF `OffsetTime*` or `UserComment` (the offset is still in
+`xmp:CreateDate`, the summary in `ImageDescription`); PNG files get `xmp:CreateDate` without the offset; and PDFKit
+writes the PDF's Info dictionary but no XMP. `DateTimeOriginal` is the scan time, since for a document the scan is
+the original; set `marksScanAsOriginal = false` for photo prints.
 
 ## Development
 
