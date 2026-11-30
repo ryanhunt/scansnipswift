@@ -389,9 +389,10 @@ SCAN, pixel size 1274 × 2100, ten reads of 259,896 bytes, the last ending with 
 included, works; the failures came from the scanner's state, cause unknown. Before the first failure the scanner
 had been used that day over USB (a halt and cancel with a sheet loaded, then a scan reading it) and over Wi-Fi
 (control command 0x40 reads), in an order not recorded; the second failure came after a Wi-Fi registration
-(`scansnip info`, which registers and releases) and a broadcast discovery. Hardware status byte 4 read `80` in
-the `usb info` before each failure and `00` in the one before the scan that worked; whether that means anything
-is not known. If a USB scan fails like this, restart the scanner with its cable unplugged before trying again.
+(`scansnip info`, which registers and releases) and a broadcast discovery, but the same Wi-Fi `info` followed by
+`usb info` and a traced USB scan worked (1274 × 642), so a Wi-Fi registration alone does not cause it. Hardware
+status byte 4 read `80` in the `usb info` before each failure and `00` before each of the two scans that worked;
+whether that means anything is not known. If a USB scan fails like this, restart the scanner with its cable unplugged before trying again.
 
 ### What ScanSnap Home sends on finding the scanner (USB capture)
 

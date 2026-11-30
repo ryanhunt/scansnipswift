@@ -74,8 +74,8 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   USB write. A full restart (cable unplugged; closing the feed guide did not turn it off) cleared it, and the same
   code on main (plus `--trace`) then scanned normally: 1274 × 637, the 2026-11-29 sequence with INQUIRY in front.
   So INQUIRY at scan start (#25) is not the cause on its own. What put the scanner in that state is not known: both
-  USB and Wi-Fi (registrations, control command 0x40) had been used on it that day, and the second failure came
-  just after a Wi-Fi registration. Details in docs/PROTOCOL-iX100-WiFi.md ("Two failed reads on main"). Grey and
+  USB and Wi-Fi (registrations, control command 0x40) had been used on it that day; a Wi-Fi registration then
+  a USB scan worked, so that alone is not it. Next to try: #34's halt and cancel with a sheet loaded, then a scan. Details in docs/PROTOCOL-iX100-WiFi.md ("Two failed reads on main"). Grey and
   black and white were not rechecked.
 
 ## Next
