@@ -353,6 +353,29 @@ timeouts left the scanner accepting no transfers (every write timed out, `0xe000
 the bus; clearing the endpoint halt did not help, and closing and reopening the feed guide (which turns it off
 and on) did. The first command after the scanner wakes can also fail once; a retry works.
 
+### Two failed reads on main (2026-11-30)
+
+A recheck of `scansnip usb scan --model ix100 --color color --resolution 150 --sheets 1` on main (`50e49f7`),
+firmware 0V00, battery 100% (read over Wi-Fi), the scanner plugged straight into the Mac and waiting for ScanSnap
+Cloud, failed twice the same way up to the first page's READ: the Cloud wait ended, the sheet loaded, the page
+started, then the read failed and the tool ended the job. No page was saved either time.
+
+1. `USB read: Unable to send IO. (0xe00002ed)`, IOKit's "not responding". The scanner dropped off USB (gone from
+   `ioreg`). The sheet came out and the Scan button flashed blue, then lit solid blue, still off USB; it came
+   back only after the scanner was turned off and on and its cable reseated.
+2. After that, `usb info` answered as before, then `USB read: Unable to send IO. (0xe00002e8)`, IOKit's
+   "overrun" (a read that got more than it asked for). This time the scanner stayed on USB with the same
+   registry entry ID, so it did not re-enumerate. The last hardware status read during the job was `00 00 80 00
+   00 01 20 00` (byte 2 bit 7: a sheet loaded). The sheet came out and the button flashed blue, though after an
+   error `USBScanner` halts and cancels, which left a loaded sheet in the slot on 2026-11-29 and 2026-11-30.
+
+No cause is known. The image reads (`readImage`, whole-line reads of about 0x3F738 bytes at 150 dpi in colour)
+and `IOUSBHostChannel`'s transfers are unchanged since `83b59b6`, the 2026-11-29 checks that worked. Changes to
+the iX100's USB scan since then, all suspects and none confirmed: the INQUIRY at the start of every scan (#25),
+the hardware-status read before a clean end (#34) and the stop and poll change (#32). #34's own check on
+hardware (2026-11-30, a throwaway program) read iX100 sheets of 634 and 638 lines; how its scans started is not
+recorded. On the iPad the iX100 also drops off USB by itself (`0xE00002ED` among the codes there).
+
 ### What ScanSnap Home sends on finding the scanner (USB capture)
 
 A USB capture on Windows (2026-11-29, USBPcap, decoded with `scansnip decode-usb`; the capture is not in the
