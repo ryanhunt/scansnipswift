@@ -145,10 +145,8 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   does `USBScanner`: two windows, `READ` with the side in byte 5, no feeder select or lamp. Each JPEG's frame
   header gives the window's length; the 16-byte page size read after the sheet gives the real one
   (`FujitsuUSB.settingJPEGHeight`). Over USB pages come upright, not rotated as over Wi-Fi.
-- **The iX100 can get stuck on USB mid-scan, cause unknown** (2026-11-30): a read failed (`0xe00002ed` with the scanner
-  dropping off USB, or `0xe00002e8` with it staying), then every write timed out. Closing the feed guide did not turn
-  it off; a restart with the cable unplugged cleared it, and the same code then scanned normally. It is not the
-  INQUIRY at scan start, a Wi-Fi registration or a halt and cancel. `--trace` prints every USB command: use it.
+- **An iX100 that fails a USB read mid-page can stay stuck** (2026-11-30, cause unknown) until restarted with its cable
+  unplugged; closing the feed guide was not enough. Run scans with `--trace`, which prints every USB command.
 - **iX500: never leave a job open with paper in the feeder** (2026-11-30). The scanner starts picking the next
   sheet while it reads one; a scan that stopped without ending the job was followed by a jam on the next scan (Scan
   button flashing orange; open the ADF, remove it, power-cycle). Halt and cancel instead, which ejects the sheet
