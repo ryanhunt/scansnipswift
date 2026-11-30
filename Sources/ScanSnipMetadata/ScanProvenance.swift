@@ -25,7 +25,7 @@ public enum ScanProvenanceError: Error, Equatable, Sendable {
 /// |---|---|
 /// | make, model | TIFF `Make`, `Model` |
 /// | software | TIFF `Software`, XMP `xmp:CreatorTool` |
-/// | scanned at | TIFF `DateTime`, EXIF `DateTimeDigitized` + `OffsetTimeDigitized`, `OffsetTime`, XMP `xmp:CreateDate`; and EXIF `DateTimeOriginal` + `OffsetTimeOriginal` unless ``marksScanAsOriginal`` is false |
+/// | scanned at | XMP `xmp:ModifyDate` (ImageIO writes TIFF `DateTime` from it), EXIF `DateTimeDigitized` + `OffsetTimeDigitized`, `OffsetTime`, XMP `xmp:CreateDate`; and EXIF `DateTimeOriginal` + `OffsetTimeOriginal` unless ``marksScanAsOriginal`` is false |
 /// | resolution | TIFF `XResolution`, `YResolution`, `ResolutionUnit` (inches) |
 /// | pixel size | EXIF `PixelXDimension`, `PixelYDimension`, read from the image itself |
 /// | firmware | XMP `aux:Firmware` (Adobe's camera namespace) |
@@ -37,11 +37,11 @@ public enum ScanProvenanceError: Error, Equatable, Sendable {
 /// empty provenance writes nothing. The summary gives the size as the image is shown (orientations 5 to 8 swap it);
 /// the pixel-size tags stay the stored image's. TIFF `Orientation` is restated as it was (1 if absent), because
 /// without Make, Model or resolution ImageIO dropped the other TIFF tags. ImageIO also copies the summary into TIFF
-/// `ImageDescription`, and the digitized date into XMP `xmp:ModifyDate` (in EXIF's date format).
+/// `ImageDescription`.
 ///
 /// Two limits of ImageIO's writers (macOS 27.2, 2026-11-30): a TIFF file gets no EXIF `OffsetTime*` or `UserComment`
 /// (the offset is still in `xmp:CreateDate`, the summary in `ImageDescription` and `dc:description`); in a PNG
-/// ImageIO rewrites `xmp:CreateDate` from the digitized date, without the offset (still in `OffsetTimeDigitized`).
+/// ImageIO rewrites `xmp:CreateDate` and `xmp:ModifyDate` without the offset (still in `OffsetTimeDigitized`).
 public struct ScanProvenance: Equatable, Sendable {
     /// Scanner maker: `Fujitsu` for the ScanSnaps this package knows (what their INQUIRY answers and their badge says).
     public var make: String?
@@ -209,7 +209,9 @@ public struct ScanProvenance: Equatable, Sendable {
         }
         if let scannedAt {
             let date = Self.exifDate(scannedAt, timeZone), offset = Self.offset(scannedAt, timeZone)
-            set(tiff, kCGImagePropertyTIFFDateTime, date)
+            // Not TIFF DateTime: ImageIO copied that string, in EXIF's format, into xmp:ModifyDate, where XMP wants
+            // ISO 8601. Given xmp:ModifyDate it writes DateTime itself, in EXIF's format.
+            set("xmp:ModifyDate", Self.isoDate(scannedAt, timeZone))
             set(exif, kCGImagePropertyExifDateTimeDigitized, date)
             set(exif, kCGImagePropertyExifOffsetTimeDigitized, offset)
             set(exif, kCGImagePropertyExifOffsetTime, offset)

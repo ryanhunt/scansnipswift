@@ -215,7 +215,7 @@ Off unless the app asks: `ScanProvenance` (in `ScanSnipMetadata`) holds the scan
 the date and time with its time zone offset, resolution, pixel size, colour, side, sheet and page, and the
 software. It writes them as standard tags (TIFF `Make`, `Model`, `Software`, `DateTime`, `X/YResolution`; EXIF
 `DateTimeOriginal`, `DateTimeDigitized`, `OffsetTime*`, `PixelX/YDimension`, `UserComment`; XMP `xmp:CreatorTool`,
-`xmp:CreateDate`, `aux:Firmware`, and a one-line `dc:description` when the file has none), so Finder, Preview,
+`xmp:CreateDate`, `xmp:ModifyDate`, `aux:Firmware`, and a one-line `dc:description` when the file has none), so Finder, Preview,
 Photos and `exiftool` show them. The compressed image is copied, not re-encoded (the iX100's Group 4 TIFFs
 included), and tags already in the file are kept; the file itself is no longer byte for byte the scanner's. An empty
 `ScanProvenance` writes nothing, and in a PDF the app's own `Subject`, `Creator` and `Keywords` are kept (the
@@ -245,7 +245,7 @@ name, so a renamed scanner has none; the scanners give none over USB. `scansnip 
 scan goes on.
 
 Limits of Apple's writers (macOS 27.2): TIFF files get no EXIF `OffsetTime*` or `UserComment` (the offset is still in
-`xmp:CreateDate`, the summary in `ImageDescription`); PNG files get `xmp:CreateDate` without the offset; and PDFKit
+`xmp:CreateDate`, the summary in `ImageDescription`); PNG files get `xmp:CreateDate` and `xmp:ModifyDate` without the offset; and PDFKit
 writes the PDF's Info dictionary but no XMP, and on macOS 26 replaces `Producer`, `CreationDate` and `ModDate` with its
 own when it saves (macOS 27 keeps them). `DateTimeOriginal` is the scan time, since for a document the scan is
 the original; set `marksScanAsOriginal = false` for photo prints.

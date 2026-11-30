@@ -174,6 +174,8 @@ enum CompressedData {
         #expect(xmp(data, "dc:description") == summary)
         #expect(xmp(data, "xmp:CreatorTool") == "scansnip 1.0")
         #expect(xmp(data, "xmp:CreateDate") == (pngFile ? "2026-11-30T10:15:00" : "2026-11-30T10:15:00+11:00"))
+        // ISO 8601 as XMP has it, not TIFF DateTime's "2026:11:30 10:15:00".
+        #expect(xmp(data, "xmp:ModifyDate") == (pngFile ? "2026-11-30T10:15:00" : "2026-11-30T10:15:00+11:00"))
         #expect(xmp(data, "aux:Firmware") == "0U00")
     }
 
@@ -280,6 +282,7 @@ enum CompressedData {
         #expect(tiff[kCGImagePropertyTIFFSoftware] as? String == "scansnip")
         #expect(tiff[kCGImagePropertyTIFFDateTime] as? String == "2026:11:30 10:15:00")
         #expect((tiff[kCGImagePropertyTIFFOrientation] as? NSNumber)?.intValue == 1)
+        #expect(Self.xmp(stamped, "xmp:ModifyDate")?.hasPrefix("2026-11-30T10:15:00") == true)
     }
 
     /// EXIF's UserComment holds ASCII only; the XMP description keeps the text as it is.
@@ -351,6 +354,18 @@ enum CompressedData {
         return out as Data
     }
 
+    /// A text string in the PDF's Info dictionary; nil if it is missing or not a string.
+    static func infoString(_ pdf: Data, _ key: String) -> String? {
+        // The Info dictionary belongs to the document: keep the document alive while reading it.
+        guard let provider = CGDataProvider(data: pdf as CFData), let document = CGPDFDocument(provider) else { return nil }
+        return withExtendedLifetime(document) {
+            guard let info = document.info else { return nil }
+            var value: CGPDFStringRef?
+            guard CGPDFDictionaryGetString(info, key, &value), let value else { return nil }
+            return CGPDFStringCopyTextString(value) as String?
+        }
+    }
+
     @Test func documentInfoRoundTrip() throws {
         var provenance = ScanProvenanceTests.full
         provenance.serialNumber = "TEST000000"
@@ -375,8 +390,9 @@ enum CompressedData {
             #expect(attributes[PDFDocumentAttribute.producerAttribute] as? String != "scansnip 1.0")
         }
         #expect(attributes[PDFDocumentAttribute.keywordsAttribute] as? [String] == ["scan", "Fujitsu", "ScanSnap iX500", "color", "300 dpi"])
-        // One text string in the file, as the PDF spec has Keywords, not an array.
-        #expect(String(decoding: written, as: UTF8.self).contains("/Keywords (scan, Fujitsu, ScanSnap iX500, color, 300 dpi)"))
+        // One text string in the file, as the PDF spec has Keywords, not an array (read through CoreGraphics: the
+        // file's layout differs between macOS and iOS).
+        #expect(Self.infoString(written, "Keywords") == "scan, Fujitsu, ScanSnap iX500, color, 300 dpi")
         // The serial is never written to a PDF.
         #expect(!String(decoding: written, as: UTF8.self).contains("TEST000000"))
         #expect(document.pageCount == 1)
