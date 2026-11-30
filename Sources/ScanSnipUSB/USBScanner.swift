@@ -278,6 +278,65 @@ public actor USBScanner {
         }
     }
 
+    /// The host table before and after a change to it.
+    public struct HostTableChange: Sendable, Equatable {
+        public let before: FujitsuUSB.NetworkSetup.HostTable
+        public let after: FujitsuUSB.NetworkSetup.HostTable
+    }
+
+    /// Reads the iX500's host table (the computers paired for Wi-Fi) in a setup session, changing nothing. Checked on
+    /// an iX500 only.
+    public func readHostTable() async throws -> FujitsuUSB.NetworkSetup.HostTable {
+        try await inSetupSession { try await self.hostTable() }
+    }
+
+    /// Writes `hostID` to the iX500's host table without clearing it first (`REG HOSTID DATA ` alone; ScanSnap Home
+    /// always sends `CLR HOSTID ADATA` before it), reading the table before and after, in one setup session.
+    /// The iX500 (firmware 0U00) refuses it, answering `ff 00` and leaving the table as it was (2026-11-30), so this
+    /// throws `ScannerError.unexpectedReply` there; it is kept to check other firmware and models. See
+    /// docs/PROTOCOL-iX500-WiFi.md.
+    public func addHost(_ hostID: [UInt8]) async throws -> HostTableChange {
+        precondition(hostID.count == 8, "A host ID is 8 bytes")
+        return try await inSetupSession {
+            let before = try await self.hostTable()
+            try await self.hostCommand("REG HOSTID DATA", FujitsuUSB.NetworkSetup.registerHostID(hostID))
+            return HostTableChange(before: before, after: try await self.hostTable())
+        }
+    }
+
+    /// Replaces the iX500's host table with `hostIDs`, as ScanSnap Home pairs (`CLR HOSTID ADATA`, then `REG HOSTID
+    /// DATA ` for each), reading the table before and after, in one setup session. Every computer not in `hostIDs`
+    /// is unpaired.
+    public func replaceHosts(with hostIDs: [[UInt8]]) async throws -> HostTableChange {
+        precondition(hostIDs.allSatisfy { $0.count == 8 }, "A host ID is 8 bytes")
+        return try await inSetupSession {
+            let before = try await self.hostTable()
+            try await self.hostCommand("CLR HOSTID ADATA", FujitsuUSB.NetworkSetup.clearHostIDs)
+            for hostID in hostIDs {
+                try await self.hostCommand("REG HOSTID DATA", FujitsuUSB.NetworkSetup.registerHostID(hostID))
+            }
+            return HostTableChange(before: before, after: try await self.hostTable())
+        }
+    }
+
+    /// `GET HOSTID LEN`, then `GET HOSTID DATA` of that length, inside a session.
+    private func hostTable() async throws -> FujitsuUSB.NetworkSetup.HostTable {
+        typealias Setup = FujitsuUSB.NetworkSetup
+        guard let length = Setup.hostTableLength(
+            try await diagnostic("GET HOSTID LEN", Setup.getHostIDLength, replyLength: 4)) else {
+            throw ScannerError.unexpectedReply("GET HOSTID LEN")
+        }
+        return Setup.HostTable(data: try await diagnostic("GET HOSTID DATA", Setup.getHostIDData, replyLength: length))
+    }
+
+    /// A host-table write, answered `00 00`.
+    private func hostCommand(_ name: String, _ data: [UInt8]) async throws {
+        let answer = try await diagnostic(name, data, replyLength: FujitsuUSB.NetworkSetup.hostCommandReplyLength)
+        guard answer == [0, 0] else {
+            throw ScannerError.unexpectedReply(name + " answered " + answer.map { String(format: "%02x", $0) }.joined(separator: " "))
+        }
+    }
+
     /// `SETUP NET START`, then `body`, then `SETUP NET END`, which is sent even when `body` throws.
     private func inSetupSession<T: Sendable>(_ body: () async throws -> T) async throws -> T {
         guard !scanning else { throw ScannerError.alreadyScanning }
@@ -312,11 +371,7 @@ public actor USBScanner {
             }
             networks = list
         }
-        guard let tableLength = Setup.hostTableLength(
-            try await diagnostic("GET HOSTID LEN", Setup.getHostIDLength, replyLength: 4)) else {
-            throw ScannerError.unexpectedReply("GET HOSTID LEN")
-        }
-        let table = try await diagnostic("GET HOSTID DATA", Setup.getHostIDData, replyLength: tableLength)
+        let table = try await hostTable().data
         return NetworkSetupReading(version: version, settings: settings, networkState: state, networks: networks,
                                    hostTable: table)
     }

@@ -605,4 +605,5 @@ access point answers; 802.11b/g/n. Tool timeouts: WPS 185 s, network 30 s, searc
    `D9` counters hold after a roller change.
 10. Which models send the `SAV2` and `V2ss` search packets, and which dialect the iX1300 speaks over Wi-Fi.
 11. Whether `REG HOSTID DATA` without `CLR HOSTID ADATA` adds a computer to the host table instead of
-    replacing them all.
+    replacing them all. Answered on the iX500 (2026-11-30): neither; it is refused (`ff 00`) and the table is
+    unchanged (docs/PROTOCOL-iX500-WiFi.md). Whether `CLR` and two `REG`s hold two is open.

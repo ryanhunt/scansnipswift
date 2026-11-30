@@ -93,6 +93,53 @@ extension FujitsuUSB {
             return commandName + header + payload
         }
 
+        // MARK: The host table (computers paired for Wi-Fi)
+
+        /// SEND DIAGNOSTIC data that empties the host table: every paired computer is removed (answered `00 00`).
+        public static let clearHostIDs: [UInt8] = Array("CLR HOSTID ADATA".utf8)
+        /// The RECEIVE DIAGNOSTIC length of the answer to `clearHostIDs` and `registerHostID(_:)`: `00 00`.
+        public static let hostCommandReplyLength = 2
+
+        /// SEND DIAGNOSTIC data that writes a host ID to the host table: `REG HOSTID DATA `, the 8-byte host ID
+        /// (`VENS.hostID(mac:)`), 8 zero bytes; 32 bytes, as ScanSnap Home sends it after `clearHostIDs`.
+        public static func registerHostID(_ hostID: [UInt8]) -> [UInt8] {
+            precondition(hostID.count == 8, "A host ID is 8 bytes")
+            return Array("REG HOSTID DATA ".utf8) + hostID + [UInt8](repeating: 0, count: 8)
+        }
+
+        /// The host table as `GET HOSTID DATA ` answers it: byte 0 the number of hosts, 8 bytes in all before the
+        /// first host, then 16 bytes a host (the 8-byte host ID, then 8 zero bytes), as the iX500 answered with one
+        /// host (2026-11-29). Where a second host goes is not yet checked on hardware. Host IDs come from a
+        /// computer's hardware address: never log them.
+        public struct HostTable: Sendable, Equatable {
+            /// The table as read.
+            public let data: [UInt8]
+
+            public init(data: [UInt8]) { self.data = data }
+
+            /// Byte 0, the number of hosts.
+            public var count: Int? { data.first.map(Int.init) }
+
+            /// The host IDs, when the table has the layout seen with one host (8 bytes, then `count` 16-byte
+            /// records, each 8 zero bytes after its host ID, nothing else); nil otherwise.
+            public var hostIDs: [[UInt8]]? {
+                guard let count, data.count == 8 + 16 * count, data[1..<8].allSatisfy({ $0 == 0 }) else { return nil }
+                var ids: [[UInt8]] = []
+                for index in 0..<count {
+                    let record = data[(8 + 16 * index)..<(8 + 16 * (index + 1))]
+                    guard record.suffix(8).allSatisfy({ $0 == 0 }) else { return nil }
+                    ids.append(Array(record.prefix(8)))
+                }
+                return ids
+            }
+
+            /// Whether `hostID` appears anywhere in the table, at any 8-byte boundary, whatever the layout.
+            public func contains(_ hostID: [UInt8]) -> Bool {
+                guard hostID.count == 8 else { return false }
+                return stride(from: 0, through: data.count - 8, by: 8).contains { Array(data[$0..<($0 + 8)]) == hostID }
+            }
+        }
+
         // MARK: Joining a network
 
         /// The opcode that joins a network (a write: the scanner leaves its network for the one given and rewrites

@@ -16,6 +16,15 @@ actor SimulatedSetupScanner: SCSIChannel {
     var echoWrongOpcode = false
     /// The payload of each join (`0x1006`).
     private(set) var joins: [[UInt8]] = []
+    /// The host table's host IDs, in the layout the iX500 answered with one host. `REG HOSTID DATA ` adds to it
+    /// unless `registerReplaces` (which of the two the scanner does is what the hardware check is for).
+    var hosts: [[UInt8]] = [[2, 0, 0, 0, 0, 1, 0, 0]]
+    var registerReplaces = false
+    var refuseRegister = false
+    func setHostBehaviour(registerReplaces: Bool = false, refuseRegister: Bool = false) {
+        self.registerReplaces = registerReplaces
+        self.refuseRegister = refuseRegister
+    }
 
     func setSettings(_ text: String) { settings = text }
     private var pending: [UInt8] = []
@@ -31,9 +40,21 @@ actor SimulatedSetupScanner: SCSIChannel {
             let name = String(decoding: output.prefix(16), as: UTF8.self)
             switch name {
             case "SETUP NET START ", "SETUP NET END   ": pending = [0]
-            case "GET HOSTID LEN  ": pending = [0x00, 0x18, 0x00, 0x00]
-            case "GET HOSTID DATA ": pending = [1] + [UInt8](repeating: 0, count: 7) + [2, 0, 0, 0, 0, 1, 0, 0]
-                + [UInt8](repeating: 0, count: 8)
+            case "GET HOSTID LEN  ": pending = [0x00, UInt8(8 + 16 * hosts.count), 0x00, 0x00]
+            case "GET HOSTID DATA ":
+                pending = [UInt8(hosts.count)] + [UInt8](repeating: 0, count: 7)
+                    + hosts.flatMap { $0 + [UInt8](repeating: 0, count: 8) }
+            case "CLR HOSTID ADATA":
+                hosts = []
+                pending = [0, 0]
+            case "REG HOSTID DATA ":
+                let id = Array(output[16..<24])
+                if refuseRegister {
+                    pending = [0xFF, 0x00]   // as the iX500 answered, 2026-11-30
+                } else {
+                    hosts = registerReplaces ? [id] : hosts + [id]
+                    pending = [0, 0]
+                }
             case "SETUP NET CMD   ":
                 let opcode = UInt32(output[20]) | UInt32(output[21]) << 8
                 sent.append(name + String(opcode, radix: 16))
@@ -120,6 +141,51 @@ actor SimulatedSetupScanner: SCSIChannel {
         await #expect(throws: ScannerError.self) { try await USBScanner(channel: device).reapplyNetwork() }
         #expect(await device.joins.isEmpty)
         #expect(await device.sent.last == "SETUP NET END   ")
+    }
+
+    static let original: [UInt8] = [2, 0, 0, 0, 0, 1, 0, 0]
+    static let added: [UInt8] = [2, 0, 0, 0, 0, 2, 0, 0]
+
+    @Test func addsAHostWithoutClearing() async throws {
+        let device = SimulatedSetupScanner()
+        let change = try await USBScanner(channel: device).addHost(Self.added)
+        #expect(change.before.hostIDs == [Self.original])
+        #expect(change.after.hostIDs == [Self.original, Self.added])
+        #expect(await device.sent == ["SETUP NET START ", "GET HOSTID LEN  ", "GET HOSTID DATA ", "REG HOSTID DATA ",
+                                      "GET HOSTID LEN  ", "GET HOSTID DATA ", "SETUP NET END   "])
+    }
+
+    @Test func showsAnAddThatReplaced() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setHostBehaviour(registerReplaces: true)
+        let change = try await USBScanner(channel: device).addHost(Self.added)
+        #expect(change.after.hostIDs == [Self.added] && !change.after.contains(Self.original))
+    }
+
+    @Test func replacesTheTableAsHomePairs() async throws {
+        let device = SimulatedSetupScanner()
+        _ = try await USBScanner(channel: device).addHost(Self.added)
+        let change = try await USBScanner(channel: device).replaceHosts(with: [Self.original])
+        #expect(change.before.hostIDs == [Self.original, Self.added])
+        #expect(change.after.hostIDs == [Self.original])
+        #expect(await device.sent.suffix(8) == ["SETUP NET START ", "GET HOSTID LEN  ", "GET HOSTID DATA ",
+                                                "CLR HOSTID ADATA", "REG HOSTID DATA ", "GET HOSTID LEN  ",
+                                                "GET HOSTID DATA ", "SETUP NET END   "])
+    }
+
+    @Test func endsTheSessionWhenAWriteIsRefused() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setHostBehaviour(refuseRegister: true)
+        await #expect(throws: ScannerError.self) { try await USBScanner(channel: device).addHost(Self.added) }
+        #expect(await device.sent.last == "SETUP NET END   ")
+        #expect(await device.hosts == [Self.original])
+    }
+
+    @Test func readsTheHostTableAlone() async throws {
+        let device = SimulatedSetupScanner()
+        let table = try await USBScanner(channel: device).readHostTable()
+        #expect(table.count == 1 && table.data.count == 24 && table.hostIDs == [Self.original])
+        #expect(await device.sent == ["SETUP NET START ", "GET HOSTID LEN  ", "GET HOSTID DATA ", "SETUP NET END   "])
     }
 
     @Test func refusesToReapplyInAccessPointMode() async throws {

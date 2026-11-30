@@ -76,7 +76,8 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 
 - **iX500 Wi-Fi pairing is USB-only.** The scanner's host table (the computers allowed on Wi-Fi) is written
   only over USB, with SEND DIAGNOSTIC commands (`CLR HOSTID ADATA`, then `REG HOSTID DATA `); pairing clears
-  the table, so it evicts every other computer. An unknown host ID gets −7. ScanSnap Home's host ID for a
+  the table, so it evicts every other computer; `REG` without `CLR` is refused (`ff 00`, table unchanged; checked
+  2026-11-30, firmware 0U00). An unknown host ID gets −7. ScanSnap Home's host ID for a
   Mac is its `en1` (else `en0`) MAC shifted left 16 bits (`VENS.hostID(mac:)`).
 - **A renamed iX500 hides its serial** (2026-11-30): after ScanSnap Home's setup named it `ix500`, discovery
   announced that name, so the factory password cannot be derived; pass `Configuration.password`. Keep the
