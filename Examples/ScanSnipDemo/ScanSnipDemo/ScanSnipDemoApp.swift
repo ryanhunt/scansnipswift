@@ -10,6 +10,7 @@ struct ScanSnipDemoApp: App {
             ContentView(model: model)
                 .task {
                     if model.autoScan { model.scan() }
+                    if model.autoStandby { model.standBy() }
                     switch model.autoUSB {
                     case "info": model.usbInfo()
                     case "scan": model.usbScan()
@@ -31,16 +32,21 @@ struct ContentView: View {
                         .keyboardType(.decimalPad)
                         .textContentType(.none)
                         .autocorrectionDisabled()
+                    SecureField("Password (blank for the factory one)", text: $model.password)
+                        .textContentType(.none)
                     Picker("Colour", selection: $model.colorMode) {
                         Text("Automatic").tag(VENS.IX100ScanParameters.ColorMode.automatic)
                         Text("Colour").tag(VENS.IX100ScanParameters.ColorMode.color)
                         Text("Grey").tag(VENS.IX100ScanParameters.ColorMode.gray)
                         Text("Black and white").tag(VENS.IX100ScanParameters.ColorMode.blackAndWhite)
                     }
-                    if model.busy {
+                    if model.standingBy {
+                        Button("Stop waiting for the button", role: .destructive) { model.stop() }
+                    } else if model.busy {
                         Button("Stop", role: .destructive) { model.stop() }
                     } else {
                         Button("Scan") { model.scan() }
+                        Button("Scan with the scanner's button") { model.standBy() }
                         Button("Search the network") { model.search() }
                         Button("Scanner info") { model.readInfo() }
                     }
