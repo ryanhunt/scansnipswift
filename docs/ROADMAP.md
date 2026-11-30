@@ -91,9 +91,9 @@ In rough order of what an app needs most.
    opcodes blind** (the opcode space includes resets and mode changes):
    - joining another network (the passphrase encoded with the iX500 key), with a way back over USB if the join
      fails;
-   - pairing a Mac without ScanSnap Home: on the iX500, read the host table, `REG` without `CLR`, read it again,
-     restore it. `CLR` first removes every other computer, so the API must say so; whether `REG` alone adds to
-     the table (room for 31) is open. Then registering over Wi-Fi as a paired host (`VENS.hostID`);
+   - pairing a Mac without ScanSnap Home: `USBScanner.readHostTable()` and `replaceHosts(with:)` (`CLR`, then `REG`
+     for each) exist. the iX500 holds one paired computer: `REG` without `CLR`, and a second `REG` after
+     one, are refused (`ff 00`, table unchanged; 2026-11-30). Pairing a Mac therefore unpairs the other. Then registering over Wi-Fi as a paired host (`VENS.hostID`);
    - not done yet: the iX100's setup over USB, and 0x40 on the iX500; an iPhone setting up an iX100 through its own
      network, iOS having no USB;
    - still to capture: the ScanSnap iOS app's setup and the Mac Wi-Fi tool, changing the mode (`WifiMode`, the

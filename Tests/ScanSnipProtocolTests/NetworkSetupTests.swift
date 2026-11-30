@@ -113,6 +113,40 @@ import Testing
         #expect(Setup.hostTableLength([0x00, 0x18]) == nil)
     }
 
+    @Test func hostTableWrites() {
+        // "CLR HOSTID ADATA" is 16 characters; "REG HOSTID DATA " (with its space) then 8 + 8 bytes is 32, as Home sent.
+        #expect(Setup.clearHostIDs == [0x43, 0x4C, 0x52, 0x20, 0x48, 0x4F, 0x53, 0x54, 0x49, 0x44, 0x20,
+                                       0x41, 0x44, 0x41, 0x54, 0x41])
+        let id: [UInt8] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00]
+        let register = Setup.registerHostID(id)
+        #expect(register.count == 32)
+        #expect(register.prefix(16) == [0x52, 0x45, 0x47, 0x20, 0x48, 0x4F, 0x53, 0x54, 0x49, 0x44, 0x20,
+                                        0x44, 0x41, 0x54, 0x41, 0x20])
+        #expect(Array(register[16..<24]) == id && register.suffix(8).allSatisfy { $0 == 0 })
+        #expect(Setup.hostCommandReplyLength == 2)
+    }
+
+    @Test func hostTableLayout() {
+        let a: [UInt8] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00]
+        let b: [UInt8] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x0B, 0x00, 0x00]
+        let zeros8 = [UInt8](repeating: 0, count: 8)
+        // One host, as the iX500 answered: 24 bytes, count 1, the host ID at 8.
+        let one = Setup.HostTable(data: [1] + [UInt8](repeating: 0, count: 7) + a + zeros8)
+        #expect(one.count == 1 && one.hostIDs == [a])
+        #expect(one.contains(a) && !one.contains(b))
+        // Two hosts in the same 16-byte records: 40 bytes.
+        let two = Setup.HostTable(data: [2] + [UInt8](repeating: 0, count: 7) + a + zeros8 + b + zeros8)
+        #expect(two.hostIDs == [a, b] && two.contains(b))
+        // Empty: 8 bytes.
+        #expect(Setup.HostTable(data: zeros8).hostIDs == [])
+        // Not that layout: the count disagrees with the length, or a record has more than a host ID.
+        #expect(Setup.HostTable(data: [2] + [UInt8](repeating: 0, count: 7) + a + zeros8).hostIDs == nil)
+        #expect(Setup.HostTable(data: [1] + [UInt8](repeating: 0, count: 7) + a + [1] + zeros8.dropLast()).hostIDs == nil)
+        // contains() still finds a host ID whatever the layout.
+        #expect(Setup.HostTable(data: [2] + [UInt8](repeating: 0, count: 7) + a).contains(a))
+        #expect(Setup.HostTable(data: []).count == nil && !Setup.HostTable(data: []).contains(a))
+    }
+
     @Test func decodeSecret() {
         // Key characters 'a' (97) and 'Q' (81): 'a' is 97 + 97 + 11 = 205, 'b' 81 + 98 + 11 = 190;
         // '1' is 97 + 49 + 11 = 157, '2' 81 + 50 + 11 = 142.

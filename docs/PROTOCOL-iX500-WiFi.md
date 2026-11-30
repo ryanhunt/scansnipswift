@@ -296,7 +296,8 @@ DIAGNOSTIC RESULTS (`1C`).
 - Pairing: `CLR HOSTID ADATA`, then `REG HOSTID DATA ` followed by the 8-byte host ID and 8 zero bytes.
   Success when reply byte 0 & 0x7F is 0. Both ScanSnap Home and its Wi-Fi tool clear the table first, so
   pairing removes every other computer. open-scansnap's 2026-11-22 notes had read the table on hardware
-  (`GET HOSTID LEN`, `GET HOSTID DATA`) but not yet written it.
+  (`GET HOSTID LEN`, `GET HOSTID DATA`) but not yet written it. `REG` without `CLR` is refused, and so is a second `REG` after
+  one: the table holds one computer (see "Notes from scansnipswift", 2026-11-30).
 - Wi-Fi network: a `SETUP NET START ` … `SETUP NET END   ` session of `SETUP NET CMD   ` commands (opcode
   6: networks the scanner sees (its notes also name 3 for this); 7: the network it is set up for; 0x0A: setup version; 0x1006: SSID and
   security; 0x1003: IP; 0x1002: name and password). The scanner's Wi-Fi switch must be on (else 0x81). The
@@ -632,3 +633,16 @@ had set the scanner up again:
 Not yet checked on hardware: 200, 300 and 600 dpi; a side larger than one read (whether the chunk number rises;
 only the image index is checked); more than 120 sheets (a new job); and whether ending a job with `D6` while the
 scanner has started picking the next sheet leaves that sheet ready, as halting did not over USB.
+
+### Writing the host table without clearing it (2026-11-30)
+
+On the iX500 (firmware 0U00), over USB, inside a `SETUP NET START` … `SETUP NET END` session, with one computer in
+the table (24 bytes: count 1, its host ID at 8): `REG HOSTID DATA ` with a made-up, locally administered host ID
+(`02:53:53:00:00:01` shifted left 16 bits) and 8 zero bytes, sent without `CLR HOSTID ADATA` first, was answered
+`ff 00` (refused; open-scansnap's rule is success when byte 0 & 0x7F is 0), three times. The table read straight
+after was unchanged, byte for byte. Writing the original back as ScanSnap Home pairs (`CLR`, then `REG` of the same
+host ID, both answered `00 00`) gave the same 24 bytes each time. So a computer cannot be added beside the paired
+one with `REG` alone. Nor after `CLR`: `CLR`, `REG` of the paired host (answered `00 00`), then `REG` of the made-up
+one was answered `ff 00`, and the table held the paired host alone. **The iX500 holds one paired computer**;
+"room for 31" (a type name) does not hold for this firmware. `scansnip usb hosts --try-add` and `--try-two` are the
+checks (they print counts, never host IDs).
