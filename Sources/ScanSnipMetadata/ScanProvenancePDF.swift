@@ -17,6 +17,11 @@ import PDFKit
 /// 2026-11-30). Given an array for `Keywords` it writes a PDF array, which the spec does not allow there, so this
 /// passes one string; PDFKit still reads it back as a list.
 ///
+/// On macOS 26 PDFKit's writer keeps every key but three: `dataRepresentation()` writes its own `Producer` ("macOS
+/// Version 26.7.2 ... Quartz PDFContext") and the time of writing as `CreationDate` and `ModDate` (macOS 26.7.2,
+/// 2026-11-30). macOS 27.2 writes them as given. The document's `documentAttributes` hold them either way. Not
+/// yet checked on iOS.
+///
 /// This only stamps a document the app has made: building PDFs from pages is the app's job (docs/ROADMAP.md). The
 /// serial number is never written to a PDF, since documents are shared more than images are.
 extension ScanProvenance {

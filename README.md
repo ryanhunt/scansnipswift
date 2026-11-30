@@ -243,7 +243,8 @@ name, so a renamed scanner has none; the scanners give none over USB. `scansnip 
 
 Limits of Apple's writers (macOS 27.2): TIFF files get no EXIF `OffsetTime*` or `UserComment` (the offset is still in
 `xmp:CreateDate`, the summary in `ImageDescription`); PNG files get `xmp:CreateDate` without the offset; and PDFKit
-writes the PDF's Info dictionary but no XMP. `DateTimeOriginal` is the scan time, since for a document the scan is
+writes the PDF's Info dictionary but no XMP, and on macOS 26 replaces `Producer`, `CreationDate` and `ModDate` with its
+own when it saves (macOS 27 keeps them). `DateTimeOriginal` is the scan time, since for a document the scan is
 the original; set `marksScanAsOriginal = false` for photo prints.
 
 ## Development

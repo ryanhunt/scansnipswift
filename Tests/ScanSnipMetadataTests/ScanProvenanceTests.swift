@@ -325,9 +325,15 @@ enum CompressedData {
         #expect(attributes[PDFDocumentAttribute.authorAttribute] as? String == "A. Tester")
         #expect(attributes[PDFDocumentAttribute.subjectAttribute] as? String == summary)
         #expect(attributes[PDFDocumentAttribute.creatorAttribute] as? String == "Fujitsu ScanSnap iX500 (firmware 0U00)")
-        #expect(attributes[PDFDocumentAttribute.producerAttribute] as? String == "scansnip 1.0")
-        #expect(attributes[PDFDocumentAttribute.creationDateAttribute] as? Date == ScanProvenanceTests.when)
-        #expect(attributes[PDFDocumentAttribute.modificationDateAttribute] as? Date == ScanProvenanceTests.when)
+        // macOS 27.2 writes Producer and the dates as given. macOS 26.7.2 (CI, 2026-11-30) writes its own: Producer
+        // "macOS Version 26.7.2 (...) Quartz PDFContext" and the time of writing.
+        if #available(macOS 27, iOS 27, *) {
+            #expect(attributes[PDFDocumentAttribute.producerAttribute] as? String == "scansnip 1.0")
+            #expect(attributes[PDFDocumentAttribute.creationDateAttribute] as? Date == ScanProvenanceTests.when)
+            #expect(attributes[PDFDocumentAttribute.modificationDateAttribute] as? Date == ScanProvenanceTests.when)
+        } else {
+            #expect(attributes[PDFDocumentAttribute.producerAttribute] as? String != "scansnip 1.0")
+        }
         #expect(attributes[PDFDocumentAttribute.keywordsAttribute] as? [String] == ["scan", "Fujitsu", "ScanSnap iX500", "color", "300 dpi"])
         // One text string in the file, as the PDF spec has Keywords, not an array.
         #expect(String(decoding: written, as: UTF8.self).contains("/Keywords (scan, Fujitsu, ScanSnap iX500, color, 300 dpi)"))
