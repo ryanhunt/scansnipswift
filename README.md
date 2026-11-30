@@ -11,7 +11,10 @@ top.
 > **Status: early.** On hardware so far: the iX100 over Wi-Fi, scanning through `ScanSnipScanner` from a Mac
 > (automatic, colour, grey and black-and-white pages, and pages larger than one read) and from an iPhone
 > and an iPad (the demo app), including in the background; and the iX100 over USB from a Mac (`ScanSnipUSB`,
-> colour, grey, black and white) and from an M1 iPad Pro through the driver extension (colour, grey, black and white). The clients do not drive the iX500 yet. The maintainer tests with a
+> colour, grey, black and white) and from an M1 iPad Pro through the driver extension (colour, grey, black and white); and
+> the iX500 over USB from a Mac (both sides, colour JPEG at 150, 300 and 600 dpi, grey, black and white; 200 dpi
+> not yet checked). The Wi-Fi client does not drive
+> the iX500 yet, nor does the iPad driver. The maintainer tests with a
 > **ScanSnap iX500** and a **ScanSnap iX100**, so those are the only models this package aims to support.
 > Other models may be added by people who own them. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -19,7 +22,7 @@ top.
 
 | Model | USB | Wi-Fi | Notes |
 |---|---|---|---|
-| iX500 (the iX500 EE is not yet checked on hardware) | identified (`USBScanner.readInfo()`, checked on macOS); scanning planned | protocol ported (`VENS`); the client does not support it yet | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
+| iX500 (the iX500 EE is not yet checked on hardware) | scans both sides with `USBScanner` (macOS; colour pages are the scanner's JPEGs); not yet through the iPad driver | protocol ported (`VENS`); the client does not support it yet | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
 | iX100 | scans with `USBScanner` (macOS; iPadOS on M-series iPads through `Drivers/ScanSnipUSBDriver`; ends ScanSnap Cloud's wait first) | scans with `WiFiScanner` (checked from a Mac, an iPhone and an iPad) | One sheet at a time, single-sided, battery. [Notes](docs/PROTOCOL-iX100-WiFi.md). |
 
 ## Packages
@@ -28,7 +31,7 @@ top.
 |---|---|
 | `ScanSnipProtocol` | Wire formats only, no I/O: the Wi-Fi protocol of the iX500 and iX100 (`VENS`: discovery, notices, registration, the SCSI tunnel, scan parameters for each model), SCSI sense data, and the model table (`ScanSnapModel`). |
 | `ScanSnipScanner` | Talks to a scanner over Wi-Fi: `ScannerDiscovery.locate` finds it (remembered address, then a broadcast search), `WiFiScanner` scans pages. iX100 only for now. |
-| `ScanSnipUSB` | Talks to a scanner over USB: `IOUSBHostChannel` opens it with Apple's IOUSBHost (macOS, no driver, no libusb), `DriverKitChannel` through the ScanSnip driver extension (iPadOS, M-series iPads), `USBScanner` scans pages in colour, grey (the scanner's own) or black and white (made from grey on the device), and reads the scanner's limits (`readInfo().limits`: resolutions, largest page, colour modes). iX100 only for now. |
+| `ScanSnipUSB` | Talks to a scanner over USB: `IOUSBHostChannel` opens it with Apple's IOUSBHost (macOS, no driver, no libusb), `DriverKitChannel` through the ScanSnip driver extension (iPadOS, M-series iPads), `USBScanner` scans pages in colour, grey (the scanner's own) or black and white (made from grey on the device), and reads the scanner's limits (`readInfo().limits`: resolutions, largest page, colour modes). On the iX500 it scans both sides of each sheet as ScanSnap Home does, colour pages as the scanner's own JPEGs. |
 | `ScanSnipCapture` | Tooling, not needed by apps: reads USB captures (pcap/pcapng from USBPcap or Linux usbmon) and rebuilds the scanner commands in them (`scansnip decode-usb`; see [docs/CAPTURING-USB.md](docs/CAPTURING-USB.md)). |
 
 Requires iOS 16 / macOS 13 or later and Swift 6.
@@ -100,6 +103,12 @@ for try await page in await scanner.scan() {
 await channel.close()
 ```
 
+On the iX500 each sheet gives two pages, front then back (`page.side`, `page.sheet`; `includeBacks = false` drops
+the backs). Colour pages are JPEG files (`page.format == .jpeg`), compressed by the scanner as for ScanSnap Home;
+grey and black and white are made on the device from them. Pages come out upright over USB. Stopping before the
+feeder is empty (`maximumSheets`, `stopAfterCurrentSheet()`) ejects the next sheet unscanned, since the scanner
+has already started to pick it (checked 2026-11-30).
+
 An iX100 in ScanSnap Cloud mode (its Scan button purple) refuses to feed over USB until a computer ends its wait
 for the cloud. `scan` does that first, as ScanSnap Home does (checked on an iX100, 2026-11-29), and puts the
 scanner back to waiting when it ends (`Configuration.resumesCloudWaiting`), as Home does when it quits, so the
@@ -164,7 +173,8 @@ Things worth knowing (details in [docs/PROTOCOL-iX500-WiFi.md](docs/PROTOCOL-iX5
 - **Sessions expire.** Send a heartbeat probe (`VENS.heartbeatFlag`) at least every 10 seconds, or the
   scanner drops the session about 40 seconds after registering. `VENS.ControlCommand.release` ends it.
 - **The iX500 always scans colour, both sides.** Grey, single-sided output, cropping and blank-page removal
-  are done on the host. Pages arrive as JPEGs rotated by 180°. The iX100 does more itself: it crops the page,
+  are done on the host. Over Wi-Fi, pages arrive as JPEGs rotated by 180° (per Scan's notes; over USB they come
+  upright). The iX100 does more itself: it crops the page,
   picks the resolution and colour on automatic settings (`VENS.IX100ScanParameters`), and sends black and
   white as a Group 4 TIFF.
 - **One client at a time.** While ScanSnap Home or another computer holds the scanner, registration

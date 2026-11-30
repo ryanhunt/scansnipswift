@@ -158,8 +158,8 @@ import ScanSnipScanner
         await #expect(throws: ScannerError.noSheet) {
             _ = try await pages(USBScanner(channel: device, configuration: configuration()))
         }
-        // Nothing was set up, so nothing is halted.
-        #expect(await device.opcodes.allSatisfy { $0 == 0x00 || $0 == 0xC2 })
+        // Nothing was set up, so nothing is halted: TEST UNIT READY, INQUIRY (for the model), hardware status.
+        #expect(await device.opcodes.allSatisfy { $0 == 0x00 || $0 == 0x12 || $0 == 0xC2 })
     }
 
     @Test func aMissedFirstTransferIsRetried() async throws {

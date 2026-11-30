@@ -56,6 +56,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipProtocol/ScanSnapModel.swift` | The models this package knows: USB IDs, duplex, Wi-Fi protocol |
 | `Sources/ScanSnipProtocol/VENSiX100.swift` | iX100 scan settings, the sheet-loaded bit, joining multi-read pages |
 | `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs, window data (colour or grey) and the limits page (`VitalProductData`) |
+| `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
 | `Sources/ScanSnipProtocol/NetworkSetup.swift` | The iX500's Wi-Fi setup session over USB (`SETUP NET CMD`), reads only: requests, the reply header, the network list, the settings INI |
 | `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
 | `Sources/CScanSnipDriverKit/` | C client for the iPadOS driver (IOKit has no Swift module on iOS) and the selector contract the driver includes |
@@ -132,7 +133,14 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   attached, USB 3 on the Mac. INQUIRY, the limits page and hardware status answer as on the iX100. The feeder
   sensor is hardware status byte 3 bit 7 (set while empty, as over Wi-Fi); the iX100's byte 2 "loaded" bit
   stays clear. USB captures of ScanSnap Home for Windows (`docs/CAPTURING-USB.md`) gave its find, scan and
-  Wi-Fi setup sequences.
+  Wi-Fi setup sequences. Home scans the iX500 in colour JPEG, both sides, even for grey or one side, and so
+  does `USBScanner`: two windows, `READ` with the side in byte 5, no feeder select or lamp. Each JPEG's frame
+  header gives the window's length; the 16-byte page size read after the sheet gives the real one
+  (`FujitsuUSB.settingJPEGHeight`). Over USB pages come upright, not rotated as over Wi-Fi.
+- **iX500: never leave a job open with paper in the feeder** (2026-11-30). The scanner starts picking the next
+  sheet while it reads one; a scan that stopped without ending the job was followed by a jam on the next scan (Scan
+  button flashing orange; open the ADF, remove it, power-cycle). Halt and cancel instead, which ejects the sheet
+  unscanned. A slip put back by hand once answered 3/80/03 (no paper): press it in firmly.
 - **ScanSnap Home's helper `SshResident` holds the USB interface** from login; quit ScanSnap Home rather than
   killing it (killing it while it held the scanner left the iX100 answering nothing until power-cycled, as
   did a run aborted mid-command). An iX100 asleep drops off USB entirely; the first command after waking can

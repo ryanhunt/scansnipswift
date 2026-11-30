@@ -1,0 +1,137 @@
+import Foundation
+import Testing
+import ScanSnipProtocol
+import ScanSnipScanner
+@testable import ScanSnipUSB
+
+@Suite struct IX500USBScannerTests {
+    private func configuration(_ resolution: Int = 150) -> USBScanner.Configuration {
+        var configuration = USBScanner.Configuration(resolution: resolution)
+        configuration.firstSheetTimeout = .milliseconds(300)
+        configuration.nextSheetTimeout = .milliseconds(30)
+        configuration.pollInterval = .milliseconds(1)
+        return configuration
+    }
+
+    private func pages(_ scanner: USBScanner) async throws -> [USBScanner.Page] {
+        var pages: [USBScanner.Page] = []
+        for try await page in await scanner.scan() { pages.append(page) }
+        return pages
+    }
+
+    @Test func eachSideOfEachSheetIsAJPEGPageWithTheSheetsHeight() async throws {
+        let device = SimulatedIX500(sheets: [300, 120], noisy: true)
+        let pages = try await pages(USBScanner(channel: device, configuration: configuration()))
+        #expect(pages.map(\.index) == [0, 1, 2, 3])
+        #expect(pages.map(\.sheet) == [0, 0, 1, 1])
+        #expect(pages.map(\.side) == [.front, .back, .front, .back])
+        #expect(pages.allSatisfy { $0.format == .jpeg && $0.width == 1304 && $0.resolution == 150 })
+        #expect(pages.map(\.height) == [300, 300, 120, 120])
+        // The scanner sent each JPEG with the window's length (2227 lines); the pages have the sheet's again, and
+        // are otherwise byte for byte what it sent.
+        let expected = await device.expectedJPEGs
+        #expect(pages.map { [UInt8]($0.data) } == expected.flatMap { [$0[.front]!, $0[.back]!] })
+        // A noisy 300-line side is several 64 KiB reads.
+        #expect(expected[0][.front]!.count > 3 * 0x10000)
+    }
+
+    /// The order of Home's commands; their bytes are checked in `FujitsuUSBiX500Tests`. One difference: Home sends
+    /// a gamma curve, this package a straight line.
+    @Test func theSequenceFollowsHomes() async throws {
+        let device = SimulatedIX500(sheets: [10, 10])
+        _ = try await pages(USBScanner(channel: device, configuration: configuration()))
+        let window = FujitsuUSB.DuplexJPEGWindow(resolution: 150)
+        // Pre-read, six MODE SELECT pages, SET WINDOW, gamma and JPEG tables once; SET WINDOW again for the second
+        // sheet; nothing after the end (no buffering page, unlike the iX100).
+        let setup = [window.preReadData] + FujitsuUSB.DuplexJPEGWindow.modePages
+            + [window.windowData, FujitsuUSB.Window.linearGamma, window.jpegTablesData, window.windowData]
+        #expect(await device.dataOut == setup)
+        let opcodes = await device.opcodes
+        let firstFeed = try #require(opcodes.firstIndex(of: 0x31))
+        #expect(Array(opcodes[(firstFeed - 11)...(firstFeed + 1)])
+            == [0x1D, 0x00, 0x15, 0x15, 0x15, 0x15, 0x15, 0x15, 0x24, 0x2A, 0x2A, 0x31, 0x1B])
+        // No feeder select or lamp (F1 00, F1 05), which Home does not send the iX500.
+        #expect(!opcodes.contains(0xF1))
+        let cdbs = await device.cdbs
+        #expect(cdbs.contains(FujitsuUSB.Command.scanBothSides))
+        #expect(cdbs.contains(FujitsuUSB.Command.readImage(side: .back, length: 0x10000)))
+        // The end: a feed with the feeder empty (3/80/03) and its sense.
+        #expect(Array(opcodes.suffix(2)) == [0x31, 0x03])
+        #expect(cdbs.filter { $0 == FujitsuUSB.Command.feed }.count == 3)
+    }
+
+    @Test func backsCanBeDropped() async throws {
+        let device = SimulatedIX500(sheets: [10, 10])
+        var configuration = configuration()
+        configuration.includeBacks = false
+        let pages = try await pages(USBScanner(channel: device, configuration: configuration))
+        #expect(pages.map(\.side) == [.front, .front] && pages.map(\.index) == [0, 1] && pages.map(\.sheet) == [0, 1])
+    }
+
+    @Test func grayAndBlackAndWhiteAreMadeFromTheJPEG() async throws {
+        var gray = configuration()
+        gray.colorMode = .gray
+        let grayPages = try await pages(USBScanner(channel: SimulatedIX500(sheets: [8], frontGray: 200, backGray: 60),
+                                                   configuration: gray))
+        #expect(grayPages.map(\.format) == [.gray8, .gray8] && grayPages.allSatisfy { $0.data.count == 1304 * 8 })
+        // JPEG keeps a uniform grey within a step or two.
+        #expect(grayPages[0].data.allSatisfy { abs(Int($0) - 200) <= 2 }
+            && grayPages[1].data.allSatisfy { abs(Int($0) - 60) <= 2 })
+
+        var blackAndWhite = configuration()
+        blackAndWhite.colorMode = .blackAndWhite(threshold: 128)
+        let bits = try await pages(USBScanner(channel: SimulatedIX500(sheets: [8]), configuration: blackAndWhite))
+        // 1304 pixels are 163 bytes a line: the light front all white (0), the dark back all black.
+        #expect(bits.map(\.format) == [.blackAndWhite1, .blackAndWhite1] && bits.allSatisfy { $0.data.count == 163 * 8 })
+        #expect(bits[0].data.allSatisfy { $0 == 0 } && bits[1].data.allSatisfy { $0 == 0xFF })
+    }
+
+    @Test func stoppingWithPaperLeftHaltsInsteadOfFeeding() async throws {
+        let device = SimulatedIX500(sheets: [10, 10, 10])
+        var configuration = configuration()
+        configuration.maximumSheets = 1
+        let pages = try await pages(USBScanner(channel: device, configuration: configuration))
+        #expect(pages.count == 2)
+        // One feed for the sheet, none to end the job (it would pull the next sheet in): halt, then cancel. On
+        // hardware the halt threw out the sheet the scanner had started to pick, unscanned.
+        let cdbs = await device.cdbs
+        #expect(cdbs.filter { $0 == FujitsuUSB.Command.feed }.count == 1)
+        #expect(Array(cdbs.suffix(2)) == [FujitsuUSB.Command.halt, FujitsuUSB.Command.cancel])
+        #expect(await device.ejected == 1)
+    }
+
+    @Test func theModelCanBeGivenInsteadOfAsked() async throws {
+        let device = SimulatedIX500(sheets: [10])
+        var configuration = configuration()
+        configuration.model = .iX500
+        let pages = try await pages(USBScanner(channel: device, configuration: configuration))
+        #expect(pages.count == 2)
+        #expect(await !device.opcodes.contains(0x12))
+    }
+
+    @Test func aShortPageSizeIsAnError() async throws {
+        let device = SimulatedIX500(sheets: [10])
+        await device.setFaults(shortPageSize: true)
+        await #expect(throws: ScannerError.commandFailed("READ page size", nil)) {
+            _ = try await pages(USBScanner(channel: device, configuration: configuration()))
+        }
+        // Ended as after any error: halt, then cancel.
+        #expect(Array(await device.cdbs.suffix(2)) == [FujitsuUSB.Command.halt, FujitsuUSB.Command.cancel])
+    }
+
+    @Test func readsThatNeverBringDataTimeOut() async throws {
+        let device = SimulatedIX500(sheets: [10])
+        await device.setFaults(emptyReads: true)
+        var configuration = configuration()
+        configuration.readTimeout = .milliseconds(200)
+        await #expect(throws: ScannerError.timedOut("READ")) {
+            _ = try await pages(USBScanner(channel: device, configuration: configuration))
+        }
+    }
+
+    @Test func noSheetEndsWithAnError() async throws {
+        await #expect(throws: ScannerError.noSheet) {
+            _ = try await pages(USBScanner(channel: SimulatedIX500(sheets: []), configuration: configuration()))
+        }
+    }
+}
