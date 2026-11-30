@@ -320,7 +320,7 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         #expect(await scanner.heartbeats >= 2)
     }
 
-    @Test func theIX500IsNotSupportedYet() async throws {
+    @Test func theIX100ScanIsRefusedOnAnIX500() async throws {
         let scanner = SimulatedScanner()
         await scanner.setModel("ScanSnap iX500")
         await #expect(throws: ScannerError.unsupportedModel("ScanSnap iX500")) {

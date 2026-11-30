@@ -370,11 +370,16 @@ do {
         if scanner.model == .iX500 {
             // The iX500 scans colour, both sides; --resolution is a number here, and --front-only drops backs.
             let dpi = Int(option("--resolution", in: arguments) ?? "300") ?? 0
-            let duplex = VENS.ScanParameters(resolution: dpi)
+            var duplex = VENS.ScanParameters(resolution: dpi)
             guard duplex.isValid else { fail("--resolution is 150, 200, 300 or 600 on the iX500") }
+            if let color = option("--color", in: arguments), color != "color" {
+                fail("the iX500 scans colour only over Wi-Fi; make grey or black and white from the pages")
+            }
+            if option("--paper", in: arguments) == "a4" { duplex.pageSize = .a4 }
             pages = await client.scan(duplex, includeBacks: !arguments.contains("--front-only"))
         } else {
             if option("--resolution", in: arguments) == "600" { fail("600 dpi is for the iX500 only") }
+            if arguments.contains("--front-only") { fail("--front-only is for the iX500 only") }
             pages = await client.scan(parameters)
         }
         // The scan runs as a task, so Ctrl-C or a failed write can cancel it; the tool then waits for the
@@ -382,7 +387,8 @@ do {
         let scanTask = Task { () throws -> Int in
             var count = 0
             for try await page in pages {
-                let name = String(format: "scan-%d-%03d%@.%@", stamp, page.index + 1, page.side == .back ? "-back" : "",
+                // A sheet's front and back share its number.
+                let name = String(format: "scan-%d-%03d%@.%@", stamp, page.sheet + 1, page.side == .back ? "-back" : "",
                                   page.format == .tiff ? "tif" : "jpg")
                 try page.data.write(to: directory.appendingPathComponent(name))
                 count += 1

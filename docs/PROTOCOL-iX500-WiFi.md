@@ -614,5 +614,9 @@ had set the scanner up again:
   password, and so the scan sequence, is not yet checked.
 
 `WiFiScanner.scan(_:includeBacks:)` runs the scan sequence above (start, window, parameters, then per sheet a feed,
-the front and back reads and the image information, `D6` on a new connection), checked only against the
-simulator in the tests so far.
+the front and back reads and the image information, `D6` on a new connection), without the REQUEST SENSE Home
+sends after `D4`, and with the hardware status coming from its wait for paper. It is checked only against the
+simulator in the tests so far. Also not yet checked on hardware: whether reads larger than one come with a rising
+chunk number (only the image index is checked), the image information's layout (read and ignored), and whether
+ending a job with `D6` while the scanner has started picking the next sheet leaves that sheet ready, as halting
+did not over USB.
