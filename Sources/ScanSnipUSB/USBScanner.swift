@@ -237,38 +237,87 @@ public actor USBScanner {
     /// `listNetworks`: the scanner looks for networks, a few seconds), the host table, then `SETUP NET END`, which
     /// is sent even when a read fails. Not during a scan. Checked on an iX500 only.
     public func readNetworkSetup(listNetworks: Bool = false) async throws -> NetworkSetupReading {
+        try await inSetupSession { try await self.readSetup(listNetworks: listNetworks) }
+    }
+
+    /// What `reapplyNetwork()` read before and after the join.
+    public struct NetworkReapplying: Sendable, Equatable {
+        public let before: NetworkSetupReading
+        public let after: NetworkSetupReading
+
+        /// The settings file came back as it was, the expected result of re-applying.
+        public var settingsUnchanged: Bool { before.settings == after.settings }
+    }
+
+    /// Joins the network the iX500 is already set up for again: the one write ScanSnap Home makes when the same
+    /// network is applied again, with the join built from the settings file (`Settings.rejoinPayload`, byte for byte
+    /// what Home sent) and nothing else changed. In one setup session: the reads of `readNetworkSetup(listNetworks:
+    /// true)`, the join (`0x1006`, answered busy while the scanner rejoins, a few seconds), the reads again, then
+    /// `SETUP NET END`, sent even when a step fails. The scanner leaves Wi-Fi while it rejoins. Only a WPA2/AES
+    /// network in station mode (`WifiMode` 0), the case seen in Home's captures, is re-applied; otherwise it throws
+    /// `ScannerError.setupRefused` before writing. Does not touch the host table. Checked on an iX500 only.
+    public func reapplyNetwork() async throws -> NetworkReapplying {
+        try await inSetupSession {
+            typealias Setup = FujitsuUSB.NetworkSetup
+            let before = try await self.readSetup(listNetworks: true)
+            let settings = before.settings
+            guard settings.value("WifiMode", in: "system") == "0" else {
+                throw ScannerError.setupRefused("the scanner is not set to join a network (WifiMode is not 0)")
+            }
+            guard settings.value("ApAuth", in: "wlan") == "WPA2", settings.value("ApCiphers", in: "wlan") == "AES" else {
+                throw ScannerError.setupRefused("only a WPA2/AES network is re-applied")
+            }
+            guard let payload = settings.rejoinPayload, settings.secret("SecKey", in: "wlan") != nil else {
+                throw ScannerError.setupRefused("the settings file has no network to re-apply")
+            }
+            try await self.setupCommand("SETUP NET CMD 1006", Setup.joinRequest(payload), opcode: Setup.joinOpcode,
+                                        replyLength: Setup.joinReplyLength)
+            let after = try await self.readSetup(listNetworks: false)
+            return NetworkReapplying(before: before, after: after)
+        }
+    }
+
+    /// `SETUP NET START`, then `body`, then `SETUP NET END`, which is sent even when `body` throws.
+    private func inSetupSession<T: Sendable>(_ body: () async throws -> T) async throws -> T {
         guard !scanning else { throw ScannerError.alreadyScanning }
-        typealias Setup = FujitsuUSB.NetworkSetup
         try await wake()
-        let started = try await diagnostic("SETUP NET START", Setup.start, replyLength: 1)
+        let started = try await diagnostic("SETUP NET START", FujitsuUSB.NetworkSetup.start, replyLength: 1)
         guard started == [0] else { throw ScannerError.unexpectedReply("SETUP NET START") }
         do {
-            let version = try await setupRead(.version, dataLength: 16).text
-            guard let length = try await setupRead(.settingsLength, dataLength: 0).settingsLength,
-                  length <= Setup.Opcode.settings.replyLength - Setup.headerLength else {
-                throw ScannerError.unexpectedReply("settings length")
-            }
-            let settings = Setup.Settings(data: try await setupRead(.settings, dataLength: length).data)
-            let state = try await setupRead(.networkState, dataLength: 560).data
-            var networks: [Setup.Network]?
-            if listNetworks {
-                guard let list = Setup.Network.list(from: try await setupRead(.networks, dataLength: 1928).data) else {
-                    throw ScannerError.unexpectedReply("networks")
-                }
-                networks = list
-            }
-            guard let tableLength = Setup.hostTableLength(
-                try await diagnostic("GET HOSTID LEN", Setup.getHostIDLength, replyLength: 4)) else {
-                throw ScannerError.unexpectedReply("GET HOSTID LEN")
-            }
-            let table = try await diagnostic("GET HOSTID DATA", Setup.getHostIDData, replyLength: tableLength)
+            let result = try await body()
             try await endNetworkSetup()
-            return NetworkSetupReading(version: version, settings: settings, networkState: state, networks: networks,
-                                       hostTable: table)
+            return result
         } catch {
             try? await endNetworkSetup()
             throw error
         }
+    }
+
+    /// The reads, inside a session: the setup version, the settings file, the network state, the networks seen
+    /// (with `listNetworks`) and the host table.
+    private func readSetup(listNetworks: Bool) async throws -> NetworkSetupReading {
+        typealias Setup = FujitsuUSB.NetworkSetup
+        let version = try await setupRead(.version, dataLength: 16).text
+        guard let length = try await setupRead(.settingsLength, dataLength: 0).settingsLength,
+              length <= Setup.Opcode.settings.replyLength - Setup.headerLength else {
+            throw ScannerError.unexpectedReply("settings length")
+        }
+        let settings = Setup.Settings(data: try await setupRead(.settings, dataLength: length).data)
+        let state = try await setupRead(.networkState, dataLength: 560).data
+        var networks: [Setup.Network]?
+        if listNetworks {
+            guard let list = Setup.Network.list(from: try await setupRead(.networks, dataLength: 1928).data) else {
+                throw ScannerError.unexpectedReply("networks")
+            }
+            networks = list
+        }
+        guard let tableLength = Setup.hostTableLength(
+            try await diagnostic("GET HOSTID LEN", Setup.getHostIDLength, replyLength: 4)) else {
+            throw ScannerError.unexpectedReply("GET HOSTID LEN")
+        }
+        let table = try await diagnostic("GET HOSTID DATA", Setup.getHostIDData, replyLength: tableLength)
+        return NetworkSetupReading(version: version, settings: settings, networkState: state, networks: networks,
+                                   hostTable: table)
     }
 
     private func endNetworkSetup() async throws {
@@ -287,15 +336,23 @@ public actor USBScanner {
     /// answers busy (as ScanSnap Home does), for up to 30 s.
     private func setupRead(_ opcode: FujitsuUSB.NetworkSetup.Opcode, dataLength: Int) async throws
         -> FujitsuUSB.NetworkSetup.Reply {
-        let name = "SETUP NET CMD \(String(opcode.rawValue, radix: 16))"
-        let request = FujitsuUSB.NetworkSetup.request(opcode, dataLength: dataLength)
+        try await setupCommand("SETUP NET CMD \(String(opcode.rawValue, radix: 16))",
+                               FujitsuUSB.NetworkSetup.request(opcode, dataLength: dataLength),
+                               opcode: opcode.rawValue, replyLength: opcode.replyLength)
+    }
+
+    /// Sends `request` (a whole `SETUP NET CMD`), then asks its reply every half second while the scanner answers
+    /// busy (as ScanSnap Home does), for up to 30 s; the done reply must echo `opcode`.
+    @discardableResult
+    private func setupCommand(_ name: String, _ request: [UInt8], opcode: UInt32, replyLength: Int) async throws
+        -> FujitsuUSB.NetworkSetup.Reply {
         try await command(name, FujitsuUSB.Command.sendDiagnostic(length: request.count), output: request)
         for _ in 0..<60 {
-            let bytes = try await command(name, FujitsuUSB.Command.receiveDiagnostic(length: opcode.replyLength),
-                                          inputLength: opcode.replyLength)
+            let bytes = try await command(name, FujitsuUSB.Command.receiveDiagnostic(length: replyLength),
+                                          inputLength: replyLength)
             guard let reply = FujitsuUSB.NetworkSetup.Reply(bytes) else { throw ScannerError.unexpectedReply(name) }
             if !reply.isBusy {
-                guard reply.opcode == opcode.rawValue else { throw ScannerError.unexpectedReply(name) }
+                guard reply.opcode == opcode else { throw ScannerError.unexpectedReply(name) }
                 return reply
             }
             try await Task.sleep(for: .milliseconds(500))

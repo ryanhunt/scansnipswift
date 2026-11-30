@@ -134,4 +134,43 @@ import Testing
         #expect(settings.secret("PwdMode", in: "conn") == nil)
         #expect(settings.secret("PwdCode", in: "ap") == nil)
     }
+
+    @Test func joinPayloadAndRequest() throws {
+        let payload = try #require(Setup.joinPayload(ssid: "Net-A", authentication: "WPA2", cipher: "AES",
+                                                     encodedKey: "205190"))
+        #expect(payload.count == 248)
+        #expect(Array(payload[0..<6]) == Array("Net-A".utf8) + [0])
+        #expect(Array(payload[36..<41]) == Array("WPA2".utf8) + [0])
+        #expect(Array(payload[44..<48]) == Array("AES".utf8) + [0])
+        #expect(Array(payload[52..<59]) == Array("205190".utf8) + [0])
+        #expect(payload.enumerated().allSatisfy { index, byte in
+            [0..<5, 36..<40, 44..<47, 52..<58].contains { $0.contains(index) } || byte == 0
+        })
+        // 16 + 248 = 264 = 0x0108, big-endian; opcode 06 10 00 00; 248 = 0xF8 at 16.
+        let request = Setup.joinRequest(payload)
+        #expect(request.count == 284)
+        #expect(Array(request[0..<16]) == Array("SETUP NET CMD   ".utf8))
+        #expect(Array(request[16..<36]) == [0x01, 0x08, 0, 0, 0x06, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xF8, 0, 0, 0])
+        #expect(Array(request[36...]) == payload)
+    }
+
+    @Test func joinPayloadRejectsWhatDoesNotFit() {
+        let longest = String(repeating: "s", count: 35)
+        #expect(Setup.joinPayload(ssid: longest, authentication: "WPA2", cipher: "AES", encodedKey: "205") != nil)
+        #expect(Setup.joinPayload(ssid: longest + "s", authentication: "WPA2", cipher: "AES", encodedKey: "205") == nil)
+        #expect(Setup.joinPayload(ssid: "", authentication: "WPA2", cipher: "AES", encodedKey: "205") == nil)
+        #expect(Setup.joinPayload(ssid: "Net-A", authentication: "WPA2-PSK", cipher: "AES", encodedKey: "205") == nil)
+        #expect(Setup.joinPayload(ssid: "Net-A", authentication: "WPA2", cipher: "AES", encodedKey: "2051") == nil)
+        #expect(Setup.joinPayload(ssid: "Net-A", authentication: "WPA2", cipher: "AES", encodedKey: "20a") == nil)
+        #expect(Setup.joinPayload(ssid: "Net-A", authentication: "WPA2", cipher: "AES",
+                                  encodedKey: String(repeating: "205", count: 64)) == nil)
+    }
+
+    @Test func rejoinPayloadComesFromWlan() {
+        let text = "[wlan]\nEssid=Net-A\nApAuth=WPA2\nApCiphers=AES\nSecKey=205190\n[ap]\nEssid=Other\nSecKey=157142\n"
+        #expect(Setup.Settings(text: text).rejoinPayload
+            == Setup.joinPayload(ssid: "Net-A", authentication: "WPA2", cipher: "AES", encodedKey: "205190"))
+        #expect(Setup.Settings(text: "[wlan]\nEssid=Net-A\nApAuth=WPA2\nApCiphers=AES\n").rejoinPayload == nil)
+    }
 }
+

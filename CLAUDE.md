@@ -37,6 +37,7 @@ swift build --package-path Tools/scansnip       # the hardware-check tool
 Tools/scansnip/.build/debug/scansnip scan <scanner IP> --trace [--dump <dir>]
 Tools/scansnip/.build/debug/scansnip usb scan --out <dir>   # iX100 on USB, plugged straight into the Mac
 Tools/scansnip/.build/debug/scansnip usb wifi [--networks]   # iX500's Wi-Fi setup over USB, read only, no secrets
+Tools/scansnip/.build/debug/scansnip usb wifi --reapply      # rejoin its current network (a write; ask first)
 Tools/scansnip/.build/debug/scansnip decode-usb captures/<file>.pcapng   # commands in a USB capture
 cd Examples/ScanSnipDemo && xcodegen generate && xcodebuild -project ScanSnipDemo.xcodeproj -target ScanSnipUSBDriver -sdk driverkit build CODE_SIGNING_ALLOWED=NO   # the iPad driver, unsigned
 ```
@@ -58,7 +59,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipProtocol/VENSiX100.swift` | iX100 scan settings, the sheet-loaded bit, joining multi-read pages |
 | `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs, window data (colour or grey) and the limits page (`VitalProductData`) |
 | `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
-| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The iX500's Wi-Fi setup session over USB (`SETUP NET CMD`), reads only: requests, the reply header, the network list, the settings INI, decoding its secrets; `USBScanner.readNetworkSetup` sends it |
+| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The iX500's Wi-Fi setup session over USB (`SETUP NET CMD`): read requests, the reply header, the network list, the settings INI, decoding its secrets, and the join (`0x1006`); `USBScanner.readNetworkSetup` and `reapplyNetwork` send it |
 | `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
 | `Sources/CScanSnipDriverKit/` | C client for the iPadOS driver (IOKit has no Swift module on iOS) and the selector contract the driver includes |
 | `Drivers/ScanSnipUSBDriver/` | The DriverKit driver extension for M-series iPads (C++ `.iig`/`.cpp`, personality, entitlements, Settings bundle); built and embedded by the demo's `ScanSnipDemoUSB` target |

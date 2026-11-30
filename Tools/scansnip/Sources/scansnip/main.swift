@@ -19,6 +19,8 @@ let usage = """
                                                     read an iX500's Wi-Fi setup over USB, changing nothing
                                                     (--networks also lists the networks it sees; --reveal prints
                                                     the scanner's password and access-point key)
+           scansnip usb wifi --reapply              join the network the iX500 is already set up for again (a
+                                                    write; the scanner leaves Wi-Fi for a few seconds)
            scansnip decode-usb <capture> [--bytes n]  the scanner commands in a USB capture (pcap or pcapng from
                                                     USBPcap on Windows or usbmon on Linux)
 
@@ -180,6 +182,24 @@ do {
         print("ScanSnaps on USB: " + IOUSBHostChannel.connectedProductIDs().map { String(format: "04C5:%04X", $0) }
             .joined(separator: ", "))
         let channel = try IOUSBHostChannel.open()
+        if givenHost == "wifi", arguments.contains("--reapply") {
+            let clock = ContinuousClock()
+            let started = clock.now
+            let result: USBScanner.NetworkReapplying
+            do {
+                result = try await USBScanner(channel: channel).reapplyNetwork()
+            } catch {
+                await channel.close()
+                throw error
+            }
+            await channel.close()
+            print("re-applied the network in \(started.duration(to: clock.now).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1))))")
+            print("on its network before: \(result.before.isJoined ? "yes" : "no"), after: \(result.after.isJoined ? "yes" : "no")")
+            print("settings file unchanged: \(result.settingsUnchanged ? "yes" : "no")")
+            print("computers paired for Wi-Fi before: \(result.before.hostCount.map(String.init) ?? "unknown"), after: "
+                  + (result.after.hostCount.map(String.init) ?? "unknown"))
+            break
+        }
         if givenHost == "wifi" {
             let reading: USBScanner.NetworkSetupReading
             do {

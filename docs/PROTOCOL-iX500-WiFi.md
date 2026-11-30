@@ -571,7 +571,7 @@ and `0x09` are new here; their 3, `0x1002` and `0x1003` were not sent. The pairs
 guess, and `0x1004` and `0x1007` (WPS start and cancel, no payload) do not fit it: `0x07` reads the network
 state. Their notes do not name either. Of the writes, Home sent only `0x1006`, `0x1004` and `0x1007`.
 
-### Over USB: the Wi-Fi setup read by this package
+### Over USB: the Wi-Fi setup read and re-applied by this package
 
 Read on an iX500 (firmware 0U00, 2026-11-30) from a Mac, with `USBScanner.readNetworkSetup(listNetworks:)`
 (`scansnip usb wifi`), three times in a row: TEST UNIT READY, then `SETUP NET START` straight away (none of
@@ -588,3 +588,11 @@ access point. `PwdCode` (`[conn]`, the scanner's password) decodes to printable 
 not the factory password (the serial's last four; `[ap]`'s `Essid` is the model and serial, like the scanner's
 Wi-Fi name); whether it is the password a Wi-Fi registration takes is not yet checked. `ScannerName` held a
 name chosen by the user, not the serial.
+
+**Re-applying the network** (the first write, 2026-11-30, same iX500, `USBScanner.reapplyNetwork()`, `scansnip
+usb wifi --reapply`): one session of the reads (with `0x06`), the join built from the settings file (`[wlan]`'s
+`Essid`, `ApAuth`, `ApCiphers` and `SecKey`; byte for byte the joins in both of Home's captures, checked
+against them first), the reads again, then `SETUP NET END`. The session took 10.4 s. The scanner was on its
+network before and after, the settings file came back unchanged, the host table still held its one computer,
+and the scanner answered Wi-Fi discovery at the same address afterwards. Only a WPA2/AES network with `WifiMode`
+0 is re-applied, the only case seen.
