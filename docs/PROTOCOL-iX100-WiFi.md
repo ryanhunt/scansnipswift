@@ -664,8 +664,13 @@ pages and large pages"). `IX100ScanParameters.removesBlankPages` (default true, 
 **Checked from a Mac** the same day (battery 42%): `scansnip scan --keep-blank --resolution 200` with one
 completely blank sheet gave a page, a grey JPEG of 1136 × 792 (all near white), where removal on gives none.
 
-Not yet checked: which of bits `0x40` and `0x20` is the switch (the app sets or clears both; the other may
-be a sensitivity); whether the iX500 over Wi-Fi honours byte 8 too (its blocks have `80`; ScanSnap Home removes
+**Both bits are needed** (same evening, battery 42–56%, a local build that set byte 8 by hand, 200 dpi, one
+completely blank sheet each): with `C0` the sheet came back as a page (1151 × 801), with `A0` too (1147 × 802),
+and with `E0` the same kind of sheet came back empty (residual `0x3FFD5`). So neither `0x40` nor `0x20` alone
+turns removal on; the two may be one two-bit field (perhaps a sensitivity), but only `00` and `11` have been
+seen from the app.
+
+Not yet checked: whether the iX500 over Wi-Fi honours byte 8 too (its blocks have `80`; ScanSnap Home removes
 the iX500's blank pages on the computer over USB: docs/PROTOCOL-iX500-WiFi.md); and blank pages from the iX100
 over USB, whose commands are Fujitsu's SCSI set, not `D4`.
 
@@ -747,7 +752,7 @@ access point answers; 802.11b/g/n. Tool timeouts: WPS 185 s, network 30 s, searc
    wait over Wi-Fi as hardware status byte 16 does over USB.
 1. `D4` combinations not captured: fixed colour with a fixed resolution, black and white at a fixed
    resolution, page sizes other than A4, and the meaning of the constant bytes. Answered (2026-11-30): byte 8
-   turns blank-page removal on (`E0`) or off (`80`); which of its bits does it is not yet known.
+   turns blank-page removal on (`E0`) or off (`80`), and needs both of bits `0x40` and `0x20`.
 2. The two bytes in front of a continuation read's copied segments (`13 8f`, `8e b8`).
 3. Answered: the iX500 accepts a mobile registration too (docs/PROTOCOL-iX500-WiFi.md, "Over Wi-Fi",
    2026-11-30).

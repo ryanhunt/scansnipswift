@@ -57,7 +57,8 @@ extension VENS {
         /// Whether the scanner drops blank sheets, as the app's "Remove blank pages" does (on by default there
         /// too). The iX100 does this itself: a sheet it judges blank comes back as a read with no image, which
         /// `WiFiScanner` counts in `blankPagesSkipped`. Off, a blank sheet comes back as a page. Parameter byte 8:
-        /// 0xE0 on, 0x80 off (captured from the app, firmware 0V00, 2026-11-30).
+        /// 0xE0 on, 0x80 off (captured from the app, firmware 0V00, 2026-11-30). Both bits 0x40 and 0x20 are
+        /// needed: with 0xC0 or 0xA0 a blank sheet came back as a page.
         public var removesBlankPages: Bool
 
         public init(colorMode: ColorMode = .automatic, resolution: Resolution = .automatic,

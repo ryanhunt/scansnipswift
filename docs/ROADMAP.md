@@ -133,8 +133,7 @@ In rough order of what an app needs most.
      line art;
    - why the iX100 drops off the iPad's USB by itself (a powered hub? a USB log with `log collect --device`), and
      resuming a scan across a drop-off;
-   - blank-page removal: find which bit of the iX100's `D4` byte 8 is the switch, and try its `E0` on the iX500
-     over Wi-Fi [HW];
+   - blank-page removal: try the iX100's `D4` byte 8 `E0` on the iX500 over Wi-Fi [HW];
    - a `status` command in `scansnip`.
 
 ## Later
