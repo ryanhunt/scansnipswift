@@ -38,6 +38,9 @@ let usage = """
       --trace                          print every command and the shape of each reply
       --dump <directory>               with --trace, also save each image read's raw data there
 
+    usb commands take --model ix100|ix500 or --location <location> (the port, as usb lists it) to pick a
+    scanner; one of them is required when more than one ScanSnap could match. The scanners give no USB serial number.
+
     Put a sheet in when asked. Supports the ScanSnap iX100. Never prints the serial number or password, except
     usb wifi --reveal, which prints the passwords.
     """
@@ -179,9 +182,33 @@ func printNetworkSetup(_ reading: USBScanner.NetworkSetupReading, reveal: Bool) 
 do {
     switch verb {
     case "usb":
-        print("ScanSnaps on USB: " + IOUSBHostChannel.connectedProductIDs().map { String(format: "04C5:%04X", $0) }
-            .joined(separator: ", "))
-        let channel = try IOUSBHostChannel.open()
+        let connected = IOUSBHostChannel.connected()
+        print("ScanSnaps on USB: " + connected.map {
+            String(format: "04C5:%04X", $0.productID) + ($0.model.map { " \($0.name)" } ?? "")
+                + String(format: " at location %08X", $0.locationID)
+        }.joined(separator: ", "))
+        // With several connected, opening "the first" could reach a scanner another job is using: make the caller pick.
+        var productIDs = ScanSnapModel.all.flatMap(\.usbProductIDs)
+        if let name = option("--model", in: arguments) {
+            guard let model = ScanSnapModel.matching(name: name) else {
+                fail("unknown model \(name); use " + ScanSnapModel.all.map { $0.name.lowercased() }.joined(separator: " or "))
+            }
+            productIDs = model.usbProductIDs
+        }
+        let locationID = option("--location", in: arguments).map { text in
+            guard let value = UInt32(text.hasPrefix("0x") ? String(text.dropFirst(2)) : text, radix: 16) else {
+                fail("--location takes the hexadecimal location shown above")
+            }
+            return value
+        }
+        let candidates = connected.filter {
+            productIDs.contains($0.productID) && (locationID == nil || $0.locationID == locationID)
+        }
+        if candidates.count > 1 {
+            fail("\(candidates.count) ScanSnaps match; pick one with --model "
+                 + ScanSnapModel.all.map { $0.name.lowercased() }.joined(separator: "|") + " or --location <location>")
+        }
+        let channel = try IOUSBHostChannel.open(productIDs: productIDs, locationID: locationID)
         if givenHost == "wifi", arguments.contains("--reapply") {
             let clock = ContinuousClock()
             let started = clock.now
