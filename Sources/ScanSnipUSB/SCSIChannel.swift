@@ -19,4 +19,11 @@ public protocol SCSIChannel: Sendable {
     /// One command. `inputLength` is the most data to read back (0 for none).
     func run(_ cdb: [UInt8], output: [UInt8], inputLength: Int, timeout: Duration) async throws -> SCSIResult
     func close() async
+    /// Clears what an earlier session left on the pipes (a halt, data still queued from a command cut short) and
+    /// returns the bytes dropped. `USBScanner.recover()` calls it. The default does nothing.
+    func flush() async -> Int
+}
+
+extension SCSIChannel {
+    public func flush() async -> Int { 0 }
 }

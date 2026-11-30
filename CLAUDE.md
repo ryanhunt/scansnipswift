@@ -39,6 +39,8 @@ Tools/scansnip/.build/debug/scansnip listen <scanner IP> [--scan]   # hold the s
 Tools/scansnip/.build/debug/scansnip usb scan --model ix100 --out <dir>   # on USB, plugged straight into the Mac; --model or --location is required with both scanners plugged in
 Tools/scansnip/.build/debug/scansnip usb wifi [--networks]   # iX500's Wi-Fi setup over USB, read only, no secrets
 Tools/scansnip/.build/debug/scansnip usb wifi --reapply      # rejoin its current network (a write; ask first)
+Tools/scansnip/.build/debug/scansnip usb wifi --join <SSID>  # join another network; the user types the passphrase (a write; ask first)
+Tools/scansnip/.build/debug/scansnip usb recover             # drop what a killed session left queued, then identify (no writes)
 Tools/scansnip/.build/debug/scansnip decode-usb captures/<file>.pcapng   # commands in a USB capture
 cd Examples/ScanSnipDemo && xcodegen generate && xcodebuild -project ScanSnipDemo.xcodeproj -target ScanSnipUSBDriver -sdk driverkit build CODE_SIGNING_ALLOWED=NO   # the iPad driver, unsigned
 ```
@@ -61,7 +63,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs, window data (colour or grey) and the limits page (`VitalProductData`) |
 | `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
 | `Sources/ScanSnipProtocol/VENSWiFiTool.swift` | Control command `0x40`: the same setup reads over Wi-Fi (iX100), request and reply framing |
-| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The iX500's Wi-Fi setup session over USB (`SETUP NET CMD`): read requests, the reply header, the network list, the settings INI, decoding its secrets, and the join (`0x1006`); `USBScanner.readNetworkSetup` and `reapplyNetwork` send it |
+| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The iX500's Wi-Fi setup session over USB (`SETUP NET CMD`): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, and the join (`0x1006`, its result code); `USBScanner.readNetworkSetup`, `reapplyNetwork` and `joinNetwork` send it |
 | `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
 | `Sources/CScanSnipDriverKit/` | C client for the iPadOS driver (IOKit has no Swift module on iOS) and the selector contract the driver includes |
 | `Drivers/ScanSnipUSBDriver/` | The DriverKit driver extension for M-series iPads (C++ `.iig`/`.cpp`, personality, entitlements, Settings bundle); built and embedded by the demo's `ScanSnipDemoUSB` target |
@@ -181,6 +183,16 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   with the iX500 key (each `SecKeyHex` is the PBKDF2 pre-shared key of its `SecKey`), so the result is secret:
   print shapes, never values (`scansnip usb wifi` does; only `--reveal` prints passwords, for the user to run).
   `PwdCode` is the password Wi-Fi registration takes (checked on the iX500, 2026-11-30).
+- **Resetting the iX500's Wi-Fi** (Home's Wi-Fi tool, Maintenance > Initialize, USB only; captured 2026-11-30):
+  `SETUP NET CMD` `0x1008`, after `0xF003` runs `erase_token` on the scanner (never send `0xF003` another path).
+  Name and password go back to `iX500-<serial>` and the serial's last four, the network and host table are
+  emptied, but `WifiMode` stays 0, so the scanner shows an orange light and starts no network of its own. Its own
+  access point's passphrase (`[ap] SecKey`) is the whole serial.
+- **iX100 Direct Connect needs only the serial** (2026-11-30): hold Scan and open the feed guide (Wi-Fi switch
+  on) and the scanner runs its own network `iX100-<serial>` until turned off; its passphrase is the whole serial
+  (`[ap] SecKey`, the same on the iX500), and `scansnip discover` and `info` worked there with the factory
+  password. Home's Direct Connect choice over USB (`SETUP NET CMD` `0x1013`) left it on the home network. No
+  such mode is documented for the iX500.
 - **The iX100 hands out the same setup over Wi-Fi** (checked 2026-11-30, firmware 0V00): control command `0x40`
   carries the `SETUP NET CMD` reads (`VENS.WiFiTool`, `WiFiScanner.readNetworkSetup`, `scansnip wifi-setup`), with no
   START or END, to any client registered with the scanner's password (the factory one by default). The settings

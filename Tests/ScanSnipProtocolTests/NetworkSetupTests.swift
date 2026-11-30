@@ -161,6 +161,38 @@ import Testing
         #expect(Setup.decodeSecret(String(repeating: "180", count: 65)) == nil)
     }
 
+    @Test func encodeSecret() {
+        // The inverse of decodeSecret: '1' is 97 + 49 + 11 = 157, '2' 81 + 50 + 11 = 142; 'A' is 97 + 65 + 11 = 173,
+        // 'a' 81 + 97 + 11 = 189.
+        #expect(Setup.encodeSecret("12") == "157142")
+        #expect(Setup.encodeSecret("Aa") == "173189")
+        #expect(Setup.encodeSecret("") == "")
+        #expect(Setup.encodeSecret("é") == nil)                                    // not ASCII
+        #expect(Setup.encodeSecret("a\tb") == nil)                                 // not printable
+        #expect(Setup.encodeSecret(String(repeating: "x", count: 65)) == nil)      // longer than the key
+        let phrase = "correct horse ~ battery {staple} 0123456789 !@#$%^&*()_+-=[]|;':,./<>?ZZZZZ"
+        let fits = String(phrase.prefix(64))
+        #expect(Setup.encodeSecret(fits).flatMap(Setup.decodeSecret) == fits)
+    }
+
+    @Test func passphraseRule() {
+        #expect(!Setup.isValidPassphrase("1234567"))
+        #expect(Setup.isValidPassphrase("12345678"))
+        #expect(Setup.isValidPassphrase(String(repeating: "a", count: 63)))
+        #expect(!Setup.isValidPassphrase(String(repeating: "a", count: 64)))
+        #expect(!Setup.isValidPassphrase("pässwort1"))
+    }
+
+    @Test func joinFailureResult() throws {
+        // A done join reply as the iX500 answered a wrong passphrase: opcode 0x1006 echoed at 4, 00 10 00 00 at 8.
+        let bytes: [UInt8] = [0, 0, 0, 0, 0x06, 0x10, 0, 0, 0x00, 0x10, 0, 0] + [UInt8](repeating: 0, count: 8)
+        let reply = try #require(Setup.Reply(bytes))
+        #expect(!reply.isBusy && reply.opcode == 0x1006 && reply.result == Setup.joinFailedResult)
+        #expect(Setup.joinFailedResult == 4096)
+        let joined = try #require(Setup.Reply([0, 0, 0, 0, 0x06, 0x10] + [UInt8](repeating: 0, count: 14)))
+        #expect(joined.result == 0)
+    }
+
     @Test func settingsSecrets() {
         let settings = Setup.Settings(text: "[conn]\nPwdMode=1\nPwdCode=157142\n[ap]\nSecKey=\n")
         #expect(settings.secret("PwdCode", in: "conn") == "12")

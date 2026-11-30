@@ -135,6 +135,12 @@ struct TracingSCSIChannel: SCSIChannel {
 
     func close() async { await base.close() }
 
+    func flush() async -> Int {
+        let dropped = await base.flush()
+        trace("flush -> \(dropped) bytes dropped")
+        return dropped
+    }
+
     private func hex(_ bytes: some Sequence<UInt8>) -> String {
         bytes.map { String(format: "%02x", $0) }.joined(separator: " ")
     }

@@ -91,6 +91,15 @@ public final class DriverKitChannel: SCSIChannel, BulkPipes, @unchecked Sendable
         try? await onQueue { [self] in closeNow() }
     }
 
+    /// Reads and drops whatever the scanner still holds, as the first command does (`bytesDroppedAtStart`).
+    public func flush() async -> Int {
+        (try? await onQueue { [self] in
+            guard !closed.value else { return 0 }
+            drained.value = true
+            return BulkCommand.drain(on: self, transferSize: Int(SSUSB_MAX_TRANSFER))
+        }) ?? 0
+    }
+
     /// Resets the scanner's USB port, like unplugging it. The driver restarts, so this channel closes: open a new
     /// one after a few seconds. A last resort for a scanner that has stopped answering.
     public func resetDevice() async throws {

@@ -65,5 +65,10 @@ number and the computer's host ID. When working out a layout, print each field's
   Wi-Fi settings viewed and then applied (which also pairs the Windows computer). USBPcap's default snapshot
   length keeps 65,508 bytes of each 64 KiB read, enough for the commands but not for whole images.
 - Done (2026-11-30): the iX500's network applied again, and WPS started then cancelled.
-- **iX500, access-point mode:** switching `WifiMode` to the scanner's own access point in Home, then back.
+- Done (2026-11-30): the iX500's Wi-Fi settings initialized (Maintenance menu), and "Recover USB"; then the
+  name and password set, a network joined, a wrong passphrase, and a second network. Home offered no switch to
+  the iX500's own access point.
+- Done (2026-11-30): the iX100 set to Direct Connect in Home (`0x1013`; it stayed on the home network). Home
+  showed no such switch for the iX500. Still to capture: Home's Wireless mode set to Direct Connect *fixed*,
+  which should change `WifiMode`.
   Leave each capture running until Home closes the session (`SETUP NET END`), 7 s or more after its last reads.

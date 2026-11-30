@@ -74,6 +74,25 @@ extension FujitsuUSB {
             return String(decoding: characters, as: UTF8.self)
         }
 
+        /// Encodes a secret as the settings file and the join hold it, the inverse of `decodeSecret`: each character
+        /// as three decimal digits, `key[i] + character + 11`. Nil unless every character is printable ASCII and
+        /// there are no more than the key's 64. The input is a password: never log it or the result.
+        public static func encodeSecret(_ text: String) -> String? {
+            let bytes = Array(text.utf8)
+            guard bytes.count <= secretKey.count, bytes.allSatisfy({ (0x20...0x7E).contains($0) }) else { return nil }
+            // Key letters (65...122) plus printable ASCII plus 11 lie in 108...259: always three digits.
+            return bytes.enumerated().map { index, character in
+                String(Int(secretKey[index]) + Int(character) + 11)
+            }.joined()
+        }
+
+        /// A WPA2 passphrase the join can carry: 8 to 63 printable ASCII characters (the 802.11 rule; the join's
+        /// key field holds 63 encoded characters and a NUL). A shorter one cannot be right, so it is refused before
+        /// anything is written.
+        public static func isValidPassphrase(_ passphrase: String) -> Bool {
+            (8...63).contains(passphrase.utf8.count) && passphrase.utf8.allSatisfy { (0x20...0x7E).contains($0) }
+        }
+
         /// The SEND DIAGNOSTIC data of a read: `commandName`, then the header with no payload: big-endian 16 at 0
         /// (16 plus the payload's length), the opcode at 4 and the length of data wanted at 16, little-endian.
         public static func request(_ opcode: Opcode, dataLength: Int) -> [UInt8] {
@@ -149,6 +168,10 @@ extension FujitsuUSB {
         public static let joinReplyLength = 20
         /// The join's payload length.
         public static let joinPayloadLength = 248
+        /// The join's result (`Reply.result`) when the scanner could not join: seen with a wrong passphrase, after
+        /// about 13 s busy (ScanSnap Home capture, iX500, 2026-11-30). The scanner has saved the key it was given
+        /// even so, replacing the one that worked.
+        public static let joinFailedResult: UInt32 = 0x1000
 
         /// The join's payload: SSID (36 bytes at 0), authentication (8 at 36) and cipher (8 at 44) as text, the
         /// key already encoded (192 at 52: three digits a character, as `SecKey` holds it), each NUL-padded, then a
@@ -185,6 +208,8 @@ extension FujitsuUSB {
             public let isBusy: Bool
             /// The opcode, echoed at 4 (0 while busy).
             public let opcode: UInt32
+            /// The result at 8: 0 in every reply seen but one, a join with a wrong passphrase (`joinFailedResult`).
+            public let result: UInt32
             /// The data: the length at 16 says how many bytes after the 20-byte header count.
             public let data: [UInt8]
 
@@ -195,6 +220,7 @@ extension FujitsuUSB {
                 guard length <= bytes.count - headerLength else { return nil }
                 isBusy = bytes[0] == 1
                 opcode = readLittleEndian(bytes, at: 4)
+                result = readLittleEndian(bytes, at: 8)
                 data = Array(bytes[headerLength..<headerLength + length])
             }
 

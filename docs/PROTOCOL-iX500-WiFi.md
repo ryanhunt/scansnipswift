@@ -450,6 +450,11 @@ joins, about 3.5 s) and twelve before `0x1007`. The finished reply:
 | `0x1006` | 248 bytes: the network to join (below) | none (data length 0) |
 | `0x1004` | none; data length 0 | Start WPS (below); still busy when Home cancelled it |
 | `0x1007` | none; data length 0 | Cancel WPS (below); none |
+| `0xF001` | u32 1 or 0; data length 4 | Sent around `0xF003` (1 before, 0 after); perhaps a maintenance mode. No reply data |
+| `0xF003` | A NUL-terminated path in a 4080-byte buffer; data length 41 (the path's length) | Runs a program on the scanner (Initialize, below); 4 bytes, `00 00 00 00` (its exit status, probably) |
+| `0x1008` | none; data length 0 | Initialize: reset the Wi-Fi settings (below); none |
+| `0x1002` | 136 bytes: the scanner's name and password (below) | none |
+| `0x100A` | 516 bytes: the notification port at 0, u16 little-endian, the rest zero (below) | none |
 
 `0x05` reads a file by path from the scanner's own file system; only the path above has been seen, so do not
 try others.
@@ -473,6 +478,53 @@ opcode `0x1007` echoed and no data. `0x1004`'s own result was never read. So the
 while one is busy, at least to cancel WPS. With no payload, `0x1004` is probably WPS push-button; whether Home
 offered a PIN mode, and its opcode, is not known. Nothing was read after the cancel, and the capture stopped
 about 25 s later during hardware-status polling, before any `SETUP NET END`.
+
+**Initialize** (the Wi-Fi tool's Maintenance menu, captured 2026-11-30, firmware 0U00). After the usual reads,
+`GET HOSTID …` and `0x05` again, Home sent `0xF001` with 1, then `0xF003` with the path
+`/usr/local/scanner/bin/cldcmu/erase_token` (answered after one busy reply, 4 zero bytes), then `0xF001` with 0,
+INQUIRY VPD page `F0`, then `0x1008` with no payload (six busy replies, about 3 s), then `CLR HOSTID ADATA`
+(answered `00 00`), then `0x01`, `0x02`, `0x07` and `GET HOSTID …` again. The capture stopped in hardware-status
+polling with no `SETUP NET END`. The name suggests `erase_token` clears ScanSnap Cloud's sign-in; `0xF003` runs a
+program on the scanner by path, so **never send it with any other path**.
+
+What changed in the settings file (compared by key, values not read except where shown):
+
+- `[system] ScannerName` went back to `iX500-<serial>`, the same as `[ap] Essid`, so discovery shows the serial again.
+- `[conn] PwdCode` went back to the factory password, the serial's last four (checked by comparing, not printing).
+- `[wlan]`'s `Essid`, `ApAuth`, `ApCiphers`, `SecKey` and `SecKeyHex` were emptied; `[wlan2]` to `[wlan5]`, empty
+  sections before, gained every key with defaults (`DhcpMode` 1, `HttpProxyMode` -1, `HttpProxyPort` 8080,
+  `CaCertAuth` 1, `CloudAccessMode` 0, the rest empty).
+- **`[system] WifiMode` stayed 0**, and `[ap]` was unchanged. Its `SecKey` decodes to the **whole serial**, so the
+  scanner's own access point is `iX500-<serial>` with the serial as its passphrase, at least on this scanner.
+- The host table was emptied (`GET HOSTID LEN` answered 8, then 8 zero bytes).
+
+After unplugging USB and power-cycling, the Wi-Fi light was **orange** and no `iX500-…` network appeared, so
+with `WifiMode` 0 and no network set the scanner does not fall back to its own access point. Which `WifiMode`
+starts the access point is not known (the iX100's was 2, which PFU's help describes as joining a network and
+falling back to its own); capture Home switching it before trying anything.
+
+**After the reset** (four more captures the same evening, each starting part-way through Home's session, so
+what came before each write is not seen; values compared, not read):
+
+- **Name and password, `0x1002`** (Home's "set local password"): a 136-byte payload, the name as text at 0 (16
+  characters here, NUL-padded), `01` at 76, the password at 80 in the settings file's digit encoding (12 digits
+  for four characters), `01` at 132. The name and password sent were exactly the settings file's `ScannerName`
+  and `PwdCode`, which stayed the factory ones; 76 and 132 are probably `PwdMode` and `PwdDisp` (both 1). Then
+  `0x100A` with 516 bytes, only the first two set: `e4 cf`, 53220 little-endian, the file's
+  `ReadyNotificationPort`; the other fields are not known. The settings file was the same before and after.
+- **Joining after the reset, `0x1006`**: the join was answered done with result 0 and the network was back in
+  `[wlan]`, the scanner joined (network state offset 116 = 1, 2.412 GHz). The host table stayed empty.
+- **A wrong passphrase**: the join stayed busy about 13 s, then answered done with **`00 10 00 00` at reply
+  offset 8** (u32 0x1000), the first non-zero value seen there, so offset 8 is a result code. The scanner was
+  not joined (offset 116 = 0, no frequency), **but it kept the wrong key in `[wlan] SecKey` anyway**.
+- **A second network** (named as the 5 GHz one): result 0 and joined, but on **2.412 GHz**, so the scanner used
+  that network's 2.4 GHz band; whether the iX500 can use 5 GHz at all is not shown.
+- `WifiMode` stayed 0 in every capture, and Home showed no way to start the scanner's own access point.
+
+**"Recover USB"** (a button in the same tool, captured the same evening) sent no Wi-Fi setup at all: Home's find
+sequence (INQUIRY, the VPD page, `DEBUG,E2T,RED`, `GET POWOFF TIME`, MODE SELECT page `2C` with `07`, `00`, `01`,
+`06` and `3A`) plus SEND DIAGNOSTIC `FIRST READ DATE ` with 11 bytes, the first seven of which are the date and
+time (`00 1a 0b 1e 16 24 08`: 2026-11-30 22:36:08), then `ff ff 65 50`.
 
 **`0x06`, networks seen.** u32 count at 0, the same count again at 4 (seen 7 and 7; which is which is not
 known), then 60-byte entries from offset 8, room for 32 (8 + 32 × 60 = 1928):

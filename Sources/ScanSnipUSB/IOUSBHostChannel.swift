@@ -111,6 +111,21 @@ public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable
         }
     }
 
+    /// Clears a halt on both pipes, then reads and drops whatever the scanner still holds (`BulkCommand.drain`).
+    public func flush() async -> Int {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                guard !closed.value else { return continuation.resume(returning: 0) }
+                try? bulkOut.clearStall()
+                try? bulkIn.clearStall()
+                continuation.resume(returning: BulkCommand.drain(on: self, transferSize: Self.drainTransferSize))
+            }
+        }
+    }
+
+    /// The read size for draining: a multiple of any bulk packet size, so no read overruns.
+    static let drainTransferSize = 1 << 20
+
     // MARK: Blocking transfers (on `queue`)
 
     private func runBlocking(_ cdb: [UInt8], output: [UInt8], inputLength: Int, timeout: TimeInterval) throws -> SCSIResult {

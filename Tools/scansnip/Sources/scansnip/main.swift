@@ -27,6 +27,11 @@ let usage = """
                                                     the scanner's password and access-point key)
            scansnip usb wifi --reapply              join the network the iX500 is already set up for again (a
                                                     write; the scanner leaves Wi-Fi for a few seconds)
+           scansnip usb wifi --join <network>       join the iX500 to a WPA2/AES network it sees, asking for the
+                                                    passphrase without echo (a write); after a wrong passphrase it
+                                                    rejoins the network it had before
+           scansnip usb recover                     get a scanner left mid-command answering again: drop what is
+                                                    still queued, read pending sense, then identify it (no writes)
            scansnip usb hosts                       read the iX500's host table (computers paired for Wi-Fi);
                                                     counts only, never the host IDs
            scansnip usb hosts --try-add [--backup <file>]
@@ -369,6 +374,57 @@ do {
             print("settings file unchanged: \(result.settingsUnchanged ? "yes" : "no")")
             print("computers paired for Wi-Fi before: \(result.before.hostCount.map(String.init) ?? "unknown"), after: "
                   + (result.after.hostCount.map(String.init) ?? "unknown"))
+            break
+        }
+        if givenHost == "recover" {
+            let recovery: USBScanner.Recovery
+            do {
+                recovery = try await USBScanner(channel: channel).recover()
+            } catch {
+                await channel.close()
+                throw error
+            }
+            await channel.close()
+            print("dropped \(recovery.bytesDropped) bytes left queued by an earlier session")
+            if let sense = recovery.pendingSense, sense.key != 0 {
+                print("pending sense: \(sense)")
+            } else {
+                print("no sense pending")
+            }
+            if let identity = recovery.info.inquiry {
+                print("answering: \(identity.vendor) \(identity.product), firmware \(identity.revision)")
+            }
+            print("hardware status: " + recovery.info.hardwareStatus.map { String(format: "%02x", $0) }.joined(separator: " "))
+            break
+        }
+        if givenHost == "wifi", let ssid = option("--join", in: arguments) {
+            // The passphrase is typed at the terminal without echo, never taken from the command line or printed.
+            var buffer = [CChar](repeating: 0, count: 128)
+            guard readpassphrase("Passphrase for \(ssid): ", &buffer, buffer.count, RPP_REQUIRE_TTY) != nil else {
+                await channel.close()
+                fail("--join needs a terminal to type the passphrase into")
+            }
+            let passphrase = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            buffer.withUnsafeMutableBufferPointer { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
+            let clock = ContinuousClock()
+            let started = clock.now
+            let result: USBScanner.NetworkJoining
+            do {
+                result = try await USBScanner(channel: channel).joinNetwork(ssid: ssid, passphrase: passphrase)
+            } catch ScannerError.networkJoinFailed(let code, let restored) {
+                await channel.close()
+                let reason = code == FujitsuUSB.NetworkSetup.joinFailedResult
+                    ? "the scanner could not join (result 0x1000, as for a wrong passphrase)"
+                    : String(format: "the scanner could not join (result 0x%x)", code)
+                fail(reason + "; it saved that key anyway. "
+                     + (restored ? "Rejoined the network it had before." : "It has no working network now: join again with the right passphrase."))
+            } catch {
+                await channel.close()
+                throw error
+            }
+            await channel.close()
+            print("joined in \(started.duration(to: clock.now).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1))))")
+            print("on a network before: \(result.before.isJoined ? "yes" : "no"), after: \(result.after.isJoined ? "yes" : "no")")
             break
         }
         if givenHost == "wifi" {

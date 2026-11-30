@@ -93,8 +93,12 @@ In rough order of what an app needs most.
    - CI building the demo app.
 4. **Wi-Fi setup, the rest [HW].** A wrong network or key cuts the scanner off, so go in stages and **never try
    opcodes blind** (the opcode space includes resets and mode changes):
-   - joining another network (the passphrase encoded with the iX500 key), with a way back over USB if the join
-     fails;
+   - joining another network: `USBScanner.joinNetwork(ssid:passphrase:)` and `scansnip usb wifi --join` exist
+     (2026-11-30), built from ScanSnap Home's joins; after a wrong passphrase (result `0x1000`, the wrong key saved
+     anyway) it rejoins the network it had before. Still to run on hardware: a join to a second network, a wrong
+     passphrase on purpose, and the rejoin after it;
+   - `USBScanner.recover()` and `scansnip usb recover` (drop what an earlier session left queued, then identify
+     the scanner; what "Recover USB" in Home amounts to): to run on a scanner left mid-read;
    - pairing a Mac without ScanSnap Home: `USBScanner.readHostTable()` and `replaceHosts(with:)` (`CLR`, then `REG`
      for each) exist. the iX500 holds one paired computer: `REG` without `CLR`, and a second `REG` after
      one, are refused (`ff 00`, table unchanged; 2026-11-30). Pairing a Mac therefore unpairs the other. Then registering over Wi-Fi as a paired host (`VENS.hostID`);
