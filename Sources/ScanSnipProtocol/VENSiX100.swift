@@ -54,12 +54,18 @@ extension VENS {
         public var colorMode: ColorMode
         public var resolution: Resolution
         public var pageSize: PageSize
+        /// Whether the scanner drops blank sheets, as the app's "Remove blank pages" does (on by default there
+        /// too). The iX100 does this itself: a sheet it judges blank comes back as a read with no image, which
+        /// `WiFiScanner` counts in `blankPagesSkipped`. Off, a blank sheet comes back as a page. Parameter byte 8:
+        /// 0xE0 on, 0x80 off (captured from the app, firmware 0V00, 2026-11-30).
+        public var removesBlankPages: Bool
 
         public init(colorMode: ColorMode = .automatic, resolution: Resolution = .automatic,
-                    pageSize: PageSize = .automatic) {
+                    pageSize: PageSize = .automatic, removesBlankPages: Bool = true) {
             self.colorMode = colorMode
             self.resolution = resolution
             self.pageSize = pageSize
+            self.removesBlankPages = removesBlankPages
         }
 
         /// Whether pages come back as TIFF (black and white) rather than JPEG.
@@ -76,7 +82,8 @@ extension VENS {
     /// | 2, 3, 5 | 1 for automatic page size, else 0 |
     /// | 4, 6 | 0x80, 0xC1 |
     /// | 7 | 0xC1 for automatic colour, else 0x80 |
-    /// | 8, 9 | 0xE0, 0xC8 |
+    /// | 8 | 0xE0 to remove blank pages, else 0x80 |
+    /// | 9 | 0xC8 |
     /// | 10 | 0xA0 for automatic resolution, else 0x80 |
     /// | 11, 12 | 0x80 |
     /// | 15 | 0x81 for automatic page size, else 0 |
@@ -95,7 +102,7 @@ extension VENS {
         block[5] = automaticSize
         block[6] = 0xC1
         block[7] = parameters.colorMode == .automatic ? 0xC1 : 0x80
-        block[8] = 0xE0
+        block[8] = parameters.removesBlankPages ? 0xE0 : 0x80
         block[9] = 0xC8
         block[10] = parameters.resolution == .automatic ? 0xA0 : 0x80
         block[11] = 0x80

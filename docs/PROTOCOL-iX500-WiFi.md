@@ -218,7 +218,8 @@ captures; the rest follows ScanSnap Home's iX500 code.
 | B6 | 0x179f | 0x2196 |
 
 Color mode is not a scanner parameter: the iX500 returns color JPEGs and ScanSnap Home converts to gray
-or black and white on the host, as it also crops, deskews and drops blank pages.
+or black and white on the host, as it also crops, deskews and drops blank pages. (scansnipswift confirmed the
+blank pages over USB on 2026-11-30: see "Blank pages are removed on the computer".)
 
 ## Device info (read-only)
 
@@ -759,3 +760,18 @@ limit; ScanSnap Home's own long-page bytes have not been captured. The iX500 acc
 page came back whole at 150 dpi, 1304 × 2952 (500 mm) on both sides, 5.8 s after the notice, in one read per side;
 the automatic window (373 mm) would not have held it. Not yet checked: what the iX500 does with a page longer than
 the automatic window when the button is only pressed, and pages near 863 mm.
+
+### Blank pages are removed on the computer (2026-11-30)
+
+Two USB captures of ScanSnap Home for Windows and the iX500 (firmware 0U00), each scanning one completely blank
+sheet, both sides, with the same profile: the first with "Remove blank pages" on, the second with it off. Leaving
+out hardware-status polls, the `F1 10` waits and the reads, Home sent the same 22 commands with the same data in
+both, byte for byte: the MODE SELECT pages (`2C`, `3A`, `3C`, `38`, `39`, `34`, `35`), `SET PRE READMODE`, SET
+WINDOW, the gamma and JPEG tables, OBJECT POSITION, SCAN and the next sheet's SET WINDOW and feed. Both times the
+scanner sent both sides in full (reads of the front and the back, about 1 MB in all). So the iX500 has no
+blank-page setting that Home uses over USB, and Home drops the blank sides on the computer, as ScanSnack's notes
+say. An app that wants a receipt's blank back dropped must judge it itself, or use `includeBacks: false` when
+every back is blank.
+
+Not yet checked: whether the iX500 over Wi-Fi honours the iX100's blank-page byte (`D4` byte 8, `E0`; the iX500's
+blocks send `80`). ScanSnap Home's Wi-Fi scans of the iX500 have not been captured with the setting changed.
