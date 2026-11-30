@@ -1,0 +1,176 @@
+import Foundation
+import Testing
+import ScanSnipProtocol
+@testable import ScanSnipScanner
+
+/// The iX500's Wi-Fi job against `SimulatedScanner` in its iX500 mode, which follows ScanSnack's notes (not yet
+/// checked on hardware).
+@Suite struct WiFiScannerIX500Tests {
+    private let front1: [UInt8] = [0xFF, 0xD8, 1, 1, 0xFF, 0xD9]
+    private let back1: [UInt8] = [0xFF, 0xD8, 2, 2, 2, 0xFF, 0xD9]
+    private let front2: [UInt8] = [0xFF, 0xD8, 3, 0xFF, 0xD9]
+    private let back2: [UInt8] = [0xFF, 0xD8, 4, 4, 4, 4, 0xFF, 0xD9]
+
+    private func iX500(_ sheets: [(front: [UInt8], back: [UInt8])]) async -> SimulatedScanner {
+        let scanner = SimulatedScanner()
+        await scanner.setModel("ScanSnap iX500")
+        await scanner.setDuplexSheets(sheets)
+        return scanner
+    }
+
+    private func client(_ scanner: SimulatedScanner) async throws -> WiFiScanner {
+        let transport = SimulatedTransport(scanner: scanner)
+        let found = try await ScannerDiscovery.find(using: transport, timeout: .seconds(1), interval: .milliseconds(50))
+        var configuration = WiFiScanner.Configuration(clientMAC: [0x02, 0x11, 0x22, 0x33, 0x44, 0x55])
+        configuration.commandTimeout = .milliseconds(300)
+        configuration.readTimeout = .seconds(1)
+        configuration.firstSheetTimeout = .milliseconds(300)
+        configuration.nextSheetTimeout = .milliseconds(100)
+        configuration.pollInterval = .milliseconds(5)
+        configuration.heartbeatInterval = .milliseconds(20)
+        return WiFiScanner(transport: transport, scanner: found, configuration: configuration)
+    }
+
+    private func collect(_ stream: AsyncThrowingStream<WiFiScanner.Page, Error>) async throws -> [WiFiScanner.Page] {
+        var pages: [WiFiScanner.Page] = []
+        for try await page in stream { pages.append(page) }
+        return pages
+    }
+
+    @Test func bothSidesOfEachSheetComeInOneJob() async throws {
+        let scanner = await iX500([(front1, back1), (front2, back2)])
+        let client = try await client(scanner)
+        let pages = try await collect(await client.scan(VENS.ScanParameters(resolution: 300)))
+        await client.waitUntilIdle()
+        #expect(pages.map { [UInt8]($0.data) } == [front1, back1, front2, back2])
+        #expect(pages.map(\.side) == [.front, .back, .front, .back])
+        #expect(pages.map(\.sheet) == [0, 0, 1, 1] && pages.map(\.index) == [0, 1, 2, 3])
+        #expect(pages.allSatisfy { $0.format == .jpeg })
+        // Image indexes count sides through the job: front 2n, back 2n + 1.
+        #expect(await scanner.duplexReads == ["F0", "B1", "F2", "B3"])
+        let events = await scanner.events
+        // One job: D5, D8, the 32-byte window and 80-byte parameters, then a feed per sheet and one that finds
+        // the feeder empty, image information after each sheet.
+        #expect(events.filter { $0 == "D5" }.count == 1)
+        let start = try #require(events.firstIndex(of: "D5"))
+        #expect(Array(events[start...(start + 3)]) == ["D5", "D8", "E9(32)", "D4(80)"])
+        #expect(events.filter { $0 == "E0" }.count == 2)
+        #expect(events.contains("info#1") && events.contains("info#3"))
+        // The end of the job goes on a new connection, never the job's own (which would not be answered), and
+        // is answered there; then the release.
+        #expect(await scanner.unansweredEndJobs == 0)
+        #expect(Array(events.suffix(2)) == ["D6", "release"])
+        #expect(await !scanner.jobOpen)
+    }
+
+    @Test func backsCanBeDropped() async throws {
+        let scanner = await iX500([(front1, back1), (front2, back2)])
+        let client = try await client(scanner)
+        let pages = try await collect(await client.scan(VENS.ScanParameters(resolution: 150), includeBacks: false))
+        #expect(pages.map { [UInt8]($0.data) } == [front1, front2] && pages.map(\.sheet) == [0, 1])
+        // Both sides are still read.
+        #expect(await scanner.duplexReads == ["F0", "B1", "F2", "B3"])
+    }
+
+    @Test func anEmptyFeederIsNoSheetAndOpensNoJob() async throws {
+        let scanner = await iX500([])
+        let client = try await client(scanner)
+        await #expect(throws: ScannerError.noSheet) {
+            _ = try await collect(await client.scan(VENS.ScanParameters()))
+        }
+        await client.waitUntilIdle()
+        #expect(await !scanner.events.contains("D5"))
+        #expect(await scanner.events.last == "release")
+    }
+
+    @Test func eachModelGetsOnlyItsOwnSequence() async throws {
+        let ix500 = try await client(await iX500([(front1, back1)]))
+        await #expect(throws: ScannerError.unsupportedModel("ScanSnap iX500")) {
+            _ = try await collect(await ix500.scan(VENS.IX100ScanParameters()))
+        }
+        let ix100 = try await client(SimulatedScanner(sheets: [front1]))
+        await #expect(throws: ScannerError.unsupportedModel("ScanSnap iX100")) {
+            _ = try await collect(await ix100.scan(VENS.ScanParameters()))
+        }
+    }
+
+    @Test func aNewJobStartsBeforeTheImageIndexWraps() async throws {
+        let sheets = (0...VENS.maximumSheetsPerJob).map { _ in (front: front1, back: back1) }
+        let scanner = await iX500(sheets)
+        let client = try await client(scanner)
+        let pages = try await collect(await client.scan(VENS.ScanParameters()))
+        await client.waitUntilIdle()
+        #expect(pages.count == 2 * (VENS.maximumSheetsPerJob + 1))
+        // 120 sheets in the first job (indexes up to 239), then the 121st starts again at 0 in a new one.
+        let reads = await scanner.duplexReads
+        #expect(reads[2 * VENS.maximumSheetsPerJob - 1] == "B239" && reads.suffix(2) == ["F0", "B1"])
+        let events = await scanner.events
+        #expect(events.filter { $0 == "D5" }.count == 2 && events.filter { $0 == "D6" }.count == 2)
+        let unanswered = await scanner.unansweredEndJobs
+        #expect(events.last == "release" && unanswered == 0)
+    }
+
+    @Test func aJobThatCannotBeEndedIsNotRestartedOrReleased() async throws {
+        let sheets = (0...VENS.maximumSheetsPerJob).map { _ in (front: front1, back: back1) }
+        let scanner = await iX500(sheets)
+        await scanner.setFailEndJob(true)
+        let client = try await client(scanner)
+        await #expect(throws: ScannerError.commandFailed("EndJob", nil)) {
+            _ = try await collect(await client.scan(VENS.ScanParameters()))
+        }
+        await client.waitUntilIdle()
+        let events = await scanner.events
+        #expect(events.filter { $0 == "D5" }.count == 1)
+        // Released mid-job, the scanner would be stuck: it is left to lapse instead.
+        let open = await scanner.jobOpen
+        #expect(!events.contains("release") && open)
+    }
+
+    @Test func stoppingAfterASheetEndsTheJobAndReleases() async throws {
+        let scanner = await iX500([(front1, back1)])
+        let client = try await client(scanner)
+        var pages: [WiFiScanner.Page] = []
+        for try await page in await client.scan(VENS.ScanParameters()) {
+            pages.append(page)
+            await client.stopAfterCurrentSheet()
+            // More paper arrives only after the stop: it must not be fed.
+            await scanner.setDuplexSheets([(front2, back2)])
+        }
+        await client.waitUntilIdle()
+        #expect(pages.map(\.sheet) == [0, 0])
+        #expect(await scanner.duplexReads == ["F0", "B1"])
+        #expect(Array(await scanner.events.suffix(2)) == ["D6", "release"])
+        #expect(await !scanner.jobOpen)
+    }
+
+    @Test func aJamEndsTheJobAndReleases() async throws {
+        let scanner = await iX500([(front1, back1)])
+        await scanner.setJamOnFeed(true)
+        let client = try await client(scanner)
+        await #expect {
+            _ = try await collect(await client.scan(VENS.ScanParameters()))
+        } throws: { error in
+            guard case ScannerError.paper(let sense) = error else { return false }
+            return sense.paperProblem == .jam
+        }
+        await client.waitUntilIdle()
+        #expect(Array(await scanner.events.suffix(2)) == ["D6", "release"])
+    }
+
+    @Test func anUnsupportedResolutionIsAnErrorNotACrash() async throws {
+        let scanner = await iX500([(front1, back1)])
+        var parameters = VENS.ScanParameters()
+        parameters.resolution = 400
+        await #expect(throws: ScannerError.self) {
+            _ = try await collect(await client(scanner).scan(parameters))
+        }
+        #expect(await scanner.events.isEmpty)
+    }
+
+    @Test func infoIsReadFromAnIX500() async throws {
+        let scanner = await iX500([])
+        let info = try await client(scanner).readInfo()
+        #expect(info.inquiry?.product == "ScanSnap iX500")
+        #expect(info.counters?.pages == 206)
+    }
+}

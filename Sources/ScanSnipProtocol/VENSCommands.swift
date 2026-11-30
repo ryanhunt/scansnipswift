@@ -104,7 +104,8 @@ extension VENS {
 
     /// What a scan asks for. The iX500 always scans in colour and always reads both sides; grey,
     /// black and white, single-sided output, blank-page removal and deskew happen on the host.
-    /// Pages arrive as colour JPEGs rotated by 180°.
+    /// Pages arrive as colour JPEGs: upright for a sheet loaded top edge first (checked 2026-11-30), though
+    /// ScanSnack's notes say rotated by 180°.
     public struct ScanParameters: Sendable, Hashable {
         public static let resolutions = [150, 200, 300, 600]
 

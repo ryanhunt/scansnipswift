@@ -33,7 +33,8 @@ let usage = """
 
     scan options:
       --color auto|color|gray|bw       colour mode (default auto)
-      --resolution auto|150|200|300    (default auto)
+      --resolution auto|150|200|300    (default auto; on the iX500 150|200|300|600, default 300)
+      --front-only                     iX500: drop the backs (it reads both sides anyway)
       --paper auto|a4                  (default auto)
       --out <directory>                where pages go (default: the current directory)
       --password <password>            the scanner's password (default: the factory password)
@@ -41,8 +42,9 @@ let usage = """
       --trace                          print every command and the shape of each reply
       --dump <directory>               with --trace, also save each image read's raw data there
 
-    Put a sheet in when asked. Supports the ScanSnap iX100. Never prints the serial number or password, except
-    usb wifi --reveal, which prints the passwords.
+    Put a sheet in when asked. Supports the ScanSnap iX100, and the iX500 (colour JPEGs of both sides; checked at
+    150 dpi). Never prints the serial number or password, except usb wifi --reveal,
+    which prints the passwords.
     """
 
 func fail(_ message: String) -> Never {
@@ -319,7 +321,8 @@ do {
         print(describe(scanner))
         remember(scanner)
         let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
-                                 configuration: .init(clientMAC: WiFiScanner.Configuration.randomClientMAC()))
+                                 configuration: .init(clientMAC: WiFiScanner.Configuration.randomClientMAC(),
+                                                      password: option("--password", in: arguments)))
         let info = try await client.readInfo()
         if let inquiry = info.inquiry {
             print("product: \(inquiry.vendor) \(inquiry.product), firmware \(inquiry.revision)")
@@ -357,6 +360,7 @@ do {
         case "150": parameters.resolution = .dpi150
         case "200": parameters.resolution = .dpi200
         case "300": parameters.resolution = .dpi300
+        case "600": break  // the iX500 only; checked below
         case let other: fail("unknown resolution \(other)")
         }
         switch option("--paper", in: arguments) ?? "auto" {
@@ -384,13 +388,30 @@ do {
         let client = WiFiScanner(transport: transport, scanner: scanner, configuration: configuration)
         print("Put a sheet in the scanner.")
         let stamp = Int(Date().timeIntervalSince1970)
-        let pages = await client.scan(parameters)
+        let pages: AsyncThrowingStream<WiFiScanner.Page, Error>
+        if scanner.model == .iX500 {
+            // The iX500 scans colour, both sides; --resolution is a number here, and --front-only drops backs.
+            let dpi = Int(option("--resolution", in: arguments) ?? "300") ?? 0
+            var duplex = VENS.ScanParameters(resolution: dpi)
+            guard duplex.isValid else { fail("--resolution is 150, 200, 300 or 600 on the iX500") }
+            if let color = option("--color", in: arguments), color != "color" {
+                fail("the iX500 scans colour only over Wi-Fi; make grey or black and white from the pages")
+            }
+            if option("--paper", in: arguments) == "a4" { duplex.pageSize = .a4 }
+            pages = await client.scan(duplex, includeBacks: !arguments.contains("--front-only"))
+        } else {
+            if option("--resolution", in: arguments) == "600" { fail("600 dpi is for the iX500 only") }
+            if arguments.contains("--front-only") { fail("--front-only is for the iX500 only") }
+            pages = await client.scan(parameters)
+        }
         // The scan runs as a task, so Ctrl-C or a failed write can cancel it; the tool then waits for the
         // library to end the job and release the scanner before exiting (an iX100 left mid-job stays busy).
         let scanTask = Task { () throws -> Int in
             var count = 0
             for try await page in pages {
-                let name = String(format: "scan-%d-%03d.%@", stamp, page.index + 1, page.format == .tiff ? "tif" : "jpg")
+                // A sheet's front and back share its number.
+                let name = String(format: "scan-%d-%03d%@.%@", stamp, page.sheet + 1, page.side == .back ? "-back" : "",
+                                  page.format == .tiff ? "tif" : "jpg")
                 try page.data.write(to: directory.appendingPathComponent(name))
                 count += 1
                 print("page \(page.index + 1): \(page.data.count) bytes, \(name). Put in another sheet, or wait to finish.")

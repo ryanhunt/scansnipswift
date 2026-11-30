@@ -562,8 +562,8 @@ access point answers; 802.11b/g/n. Tool timeouts: WPS 185 s, network 30 s, searc
    resolution, page sizes other than A4, the meaning of the constant bytes, and which one turns blank-page
    removal off (capture the app with "remove blank pages" off).
 2. The two bytes in front of a continuation read's copied segments (`13 8f`, `8e b8`).
-3. Answered: the iX500 accepts a mobile registration too (docs/PROTOCOL-iX500-WiFi.md, "Over Wi-Fi: the
-   decoded password signs in", 2026-11-30).
+3. Answered: the iX500 accepts a mobile registration too (docs/PROTOCOL-iX500-WiFi.md, "Over Wi-Fi",
+   2026-11-30).
 4. What −6 means exactly, and what the iX100 returns to a paired host.
 5. The discovery state word `0x00800007`, the `SAV2` probe, and status word 2 versus 3.
 6. Control command 0x40's other opcodes (0x05 and 0x09 were not sent; writes are not to be tried blind), whether

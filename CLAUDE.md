@@ -78,10 +78,12 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   only over USB, with SEND DIAGNOSTIC commands (`CLR HOSTID ADATA`, then `REG HOSTID DATA `); pairing clears
   the table, so it evicts every other computer. An unknown host ID gets −7. ScanSnap Home's host ID for a
   Mac is its `en1` (else `en0`) MAC shifted left 16 bits (`VENS.hostID(mac:)`).
+- **A renamed iX500 hides its serial** (2026-11-30): after ScanSnap Home's setup named it `ix500`, discovery
+  announced that name, so the factory password cannot be derived; pass `Configuration.password`. Keep the
+  password in the keychain (`security add-generic-password -a scansnip -s scansnip-ix500 -w`), never in chat.
 - **Mobile registrations skip the host table.** The ScanSnap iOS app registers with reserve mode 1 (body
   offset 4) and a zero host ID, and the scanner checks only the password (`Registrant.mobile`). Reserve mode
-  0 without pairing gets −6. Checked on the iX100 (firmware 0V00) and the iX500 (0U00, 2026-11-30, with the
-  password decoded from its settings file: a renamed iX500 no longer announces its serial).
+  0 without pairing gets −6. Checked on the iX100 (firmware 0V00) and the iX500 (0U00, 2026-11-30).
 - **Register before any other control command, and always end a job.** The iX100 closes a status request
   sent before registering. A job released without `D6` leaves it answering −4 (busy) to everyone until it is
   power-cycled.
@@ -110,7 +112,9 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 - **The Wi-Fi command set is not the USB one.** Wi-Fi uses vendor CDBs `C2 D5 D8 E9 D4 E0 28 D6` and rejects
   SET WINDOW, OBJECT POSITION, SCAN and the like (sense 5/20/00). USB uses Fujitsu's SCSI-over-USB set
   (SET WINDOW, OBJECT POSITION, READ, etc.) inside a 31-byte wrapper.
-- The iX500 always scans colour and both sides; pages arrive as JPEGs rotated by 180°. The image index is one
+- The iX500 always scans colour and both sides, as JPEGs. ScanSnack's notes say Wi-Fi pages arrive rotated by
+  180°, but a slip loaded top edge first came upright over Wi-Fi and USB (2026-11-30); over Wi-Fi the scanner's
+  password is the settings file's `PwdCode`, and the JPEG already has the sheet's height. The image index is one
   byte counting sides, so start a new job before 128 sheets (`VENS.maximumSheetsPerJob` is 120).
 - A feed that reports "feeder empty" (3/80/03) is also how a job ends: check the hopper bit in the hardware
   status before telling the user the feeder is empty.
