@@ -35,6 +35,7 @@ swift build && swift test                       # macOS; no scanner needed
 xcodebuild -scheme ScanSnip-Package -destination 'generic/platform=iOS Simulator' build
 swift build --package-path Tools/scansnip       # the hardware-check tool
 Tools/scansnip/.build/debug/scansnip scan <scanner IP> --trace [--dump <dir>]
+Tools/scansnip/.build/debug/scansnip listen <scanner IP> [--scan]   # hold the scanner, print notices; --scan scans on the Scan button
 Tools/scansnip/.build/debug/scansnip usb scan --model ix100 --out <dir>   # on USB, plugged straight into the Mac; --model or --location is required with both scanners plugged in
 Tools/scansnip/.build/debug/scansnip usb wifi [--networks]   # iX500's Wi-Fi setup over USB, read only, no secrets
 Tools/scansnip/.build/debug/scansnip usb wifi --reapply      # rejoin its current network (a write; ask first)
@@ -85,6 +86,12 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 - **Mobile registrations skip the host table.** The ScanSnap iOS app registers with reserve mode 1 (body
   offset 4) and a zero host ID, and the scanner checks only the password (`Registrant.mobile`). Reserve mode
   0 without pairing gets −6. Checked on the iX100 (firmware 0V00) and the iX500 (0U00, 2026-11-30).
+- **The Scan button reaches a mobile registration** (iX500 and iX100, 2026-11-30): register with a notification
+  port (any port), keep heartbeats going, and the scanner sends event `0x01` to it; `WiFiScanner.standby(scanOnButton:)`
+  then scans on the same registration. An iX100 in Cloud mode sends the press to the registered host, not the cloud,
+  and feeds over Wi-Fi. The notice is the same for a press and a 3-second hold: read the hardware status after
+  it (byte 4 `21`, `VENS.scanButton`) and scan the iX500 with `PageSize.longPage`, or a receipt over 373 mm is cut. Holding it makes the scanner busy (−4) for everyone else; on iOS it works only
+  while the app runs.
 - **Register before any other control command, and always end a job.** The iX100 closes a status request
   sent before registering. A job released without `D6` leaves it answering −4 (busy) to everyone until it is
   power-cycled.

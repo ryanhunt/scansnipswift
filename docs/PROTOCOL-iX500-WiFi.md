@@ -646,3 +646,31 @@ one with `REG` alone. Nor after `CLR`: `CLR`, `REG` of the paired host (answered
 one was answered `ff 00`, and the table held the paired host alone. **The iX500 holds one paired computer**;
 "room for 31" (a type name) does not hold for this firmware. `scansnip usb hosts --try-add` and `--try-two` are the
 checks (they print counts, never host IDs).
+
+### The Scan button reaches a mobile registration (2026-11-30)
+
+On the iX500 (firmware 0U00), with ScanSnap Home quit, `scansnip listen` (`WiFiScanner.standby`) made a mobile
+registration (reserve mode 1, no host ID, the scanner's password) naming notification port 55265, and held it with
+heartbeats every 5 s. A press of the Scan button, with no sheet in, sent the notice to the Mac's UDP 55265 from the
+scanner's address 382 s after registering: event `00 00 00 01`, bytes 12–15 zero, counter 2. So the button needs
+no paired-host registration, and the Mac need not be the paired computer. The registration lasted those six minutes
+on heartbeats alone; after the release discovery showed state 1.
+
+**A scan started by the button works.** `scansnip listen --scan` at 150 dpi, a marked slip in the feeder: the
+notice (counter 3) came 9 s after registering, and `standby` ran the usual duplex job on the same registration, with
+no second registration. Both sides arrived 2.7 s after the press, 1304 × 712 each, upright; the job ended 10 s
+later when the feeder stayed empty, and the session stood by again until Ctrl-C released it (state 1 after). A
+second session the same day, while the same Mac held the iX100 the same way on another port, did the same (counter
+4; both sides 2.3 s after the press). The iX100 works too (docs/PROTOCOL-iX100-WiFi.md). Not yet checked: where a
+press goes with no host registered, and several presses in one session on the iX500 (the iX100 did two).
+
+**A held button and long pages** (same day). The 48-byte notice is the same for a press and for holding the button
+3 s until it flashes, byte for byte apart from the counter (a hold sends its notice once the hold is done). The
+hardware status (`C2`) read straight after the notice tells them apart: byte 4 `01` after a press and `21` after a
+hold (bit 5 is the hold; Scan's USB notes mask byte 4 with `0x21`). The rest read `00 00 00 80 xx 01 00 …`, byte 16
+`c0`, with no paper; byte 3 `00` with a sheet in. `standby` then scans with `PageSize.longPage`: the automatic block
+(bytes 2 and 3 `1`) with the window 863 mm tall (`0x9f44` in 1/1200 in) in both `E9` and `D4`, PFU's documented
+limit; ScanSnap Home's own long-page bytes have not been captured. The iX500 accepted it: a receipt held for a long
+page came back whole at 150 dpi, 1304 × 2952 (500 mm) on both sides, 5.8 s after the notice, in one read per side;
+the automatic window (373 mm) would not have held it. Not yet checked: what the iX500 does with a page longer than
+the automatic window when the button is only pressed, and pages near 863 mm.

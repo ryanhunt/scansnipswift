@@ -46,7 +46,7 @@ extension VENS {
     /// | 4 | u32 reserve mode: 0 for a paired host, 1 for a mobile client |
     /// | 8 | u32 1: a password follows |
     /// | 12 | host IPv4 |
-    /// | 16 | u32 notification port 55265 |
+    /// | 16 | u32 notification port: where the Scan-button and lid-closed notices go (55265 by default) |
     /// | 20 | encoded password, 48 bytes of ASCII digits |
     /// | 68 | u16 year, u8 month, day, hour, minute, second (local time) |
     /// | 76 | 8-byte host ID (zero for a mobile client) |
@@ -56,7 +56,7 @@ extension VENS {
     /// both lengths.
     public static func registrationBody(
         interfaceVersion: UInt16, hostIP: [UInt8], password: String, registrant: Registrant, date: Date,
-        timeZone: TimeZone
+        timeZone: TimeZone, notificationPort: UInt16 = VENS.notificationPort
     ) throws(VENSError) -> [UInt8] {
         precondition(hostIP.count == 4, "An IPv4 address is 4 bytes")
         let (reserveMode, hostID): (UInt32, [UInt8]) = switch registrant {

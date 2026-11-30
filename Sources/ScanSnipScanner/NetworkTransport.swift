@@ -23,6 +23,12 @@ public struct NetworkTransport: VENSTransport {
     public func datagramSocket(port: UInt16) async throws -> any VENSDatagramSocket {
         try await NetworkDatagramSocket.open(host: host, port: port, timeout: connectTimeout)
     }
+
+    /// A BSD socket on all interfaces: the notices come from the scanner unasked, so there is no connection to
+    /// receive them on. Fails if another process has the port (ScanSnap Home's helper uses 55265 on a Mac).
+    public func noticeListener(port: UInt16) async throws -> any VENSNoticeListener {
+        try NoticeSocket(port: port)
+    }
 }
 
 /// An `NWConnection` with a start that waits for `.ready`, and a queue of its own.

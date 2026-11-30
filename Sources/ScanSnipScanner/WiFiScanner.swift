@@ -104,7 +104,7 @@ public actor WiFiScanner {
     }
 
     /// What a scan does: the iX100's one job per sheet, or the iX500's duplex job.
-    private enum Job: Sendable {
+    enum Job: Sendable {
         case iX100(VENS.IX100ScanParameters)
         case iX500(VENS.ScanParameters, includeBacks: Bool)
 
@@ -113,6 +113,16 @@ public actor WiFiScanner {
             case .iX100: .iX100
             case .iX500: .iX500
             }
+        }
+
+        /// The iX500's job with long-page detection, when the Scan button was held and the page size is automatic.
+        /// The iX100's long-page settings are not known, so its job is unchanged.
+        var forLongPage: Job {
+            guard case .iX500(var parameters, let includeBacks) = self, parameters.pageSize == .automatic else {
+                return self
+            }
+            parameters.pageSize = .longPage
+            return .iX500(parameters, includeBacks: includeBacks)
         }
     }
 
@@ -319,6 +329,200 @@ public actor WiFiScanner {
         return reply
     }
 
+    // MARK: Standby
+
+    /// What `standby(scanOnButton:noticePort:)` scans when the Scan button is pressed.
+    public enum ButtonScan: Sendable {
+        case iX100(VENS.IX100ScanParameters)
+        /// Both sides as colour JPEGs, as `scan(_:includeBacks:)`.
+        case iX500(VENS.ScanParameters, includeBacks: Bool = true)
+
+        var job: Job {
+            switch self {
+            case .iX100(let parameters): .iX100(parameters)
+            case .iX500(let parameters, let includeBacks): .iX500(parameters, includeBacks: includeBacks)
+            }
+        }
+    }
+
+    /// What happens while standing by, in order.
+    public enum StandbyEvent: Sendable {
+        /// Registered: the scanner sends its notices to this UDP port on this host.
+        case listening(port: UInt16)
+        /// A notice from the scanner, once (it sends each three times), with its bytes for diagnosis.
+        case notice(VENS.Notice, bytes: [UInt8])
+        /// The 32-byte hardware status (`C2`), read straight after a Scan-button notice, before any scan.
+        case hardwareStatus([UInt8])
+        /// Registered again after the scanner announced it was turned on (the lid-opened notice).
+        case registeredAgain
+        /// The Scan button started a scan; `longPage` when it was held (iX500: `VENS.PageSize.longPage`).
+        case scanStarted(longPage: Bool)
+        case page(Page)
+        /// The scan the button started is over and its job ended; the error, if it failed. Standing by goes on.
+        case scanEnded((any Error)?)
+    }
+
+    /// **Experimental.** Holds the scanner as ScanSnap Home does, waiting for its Scan button: registers (as a
+    /// mobile client, as every session here does) with `noticePort` as the notification port, sends heartbeats,
+    /// and reports the scanner's notices until the stream is dropped or its task cancelled. With `scanOnButton`,
+    /// a Scan-button notice starts that scan on the same registration and its pages arrive as `.page` events.
+    ///
+    /// While standing by, other computers and phones get "busy" (-4) from the scanner. Also listens on
+    /// `VENS.startupNoticePort` for the lid-opened notice, when that port is free, and registers again on it.
+    /// Pass 0 for `noticePort` to use any free port. Not while a scan runs (`ScannerError.alreadyScanning`).
+    ///
+    /// Checked on the iX500 (firmware 0U00) and the iX100 (0V00, in ScanSnap Cloud mode) on 2026-11-30: both send
+    /// the Scan-button notice to this mobile registration, on any port it names, and a scan started by it worked at
+    /// 150 dpi, on the iX100 on battery too, and twice in one session.
+    public func standby(scanOnButton: ButtonScan? = nil, noticePort: UInt16 = VENS.notificationPort)
+        -> AsyncThrowingStream<StandbyEvent, Error> {
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: StandbyEvent.self)
+        guard !scanning else {
+            continuation.finish(throwing: ScannerError.alreadyScanning)
+            return stream
+        }
+        scanning = true
+        let task = Task { await self.runStandby(scanOnButton?.job, noticePort, continuation) }
+        continuation.onTermination = { _ in task.cancel() }
+        return stream
+    }
+
+    private func runStandby(_ job: Job?, _ port: UInt16,
+                            _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async {
+        defer {
+            scanning = false
+            let waiters = idleWaiters
+            idleWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
+        do {
+            try await standbySession(job, port, continuation)
+            continuation.finish()
+        } catch {
+            continuation.finish(throwing: error)
+        }
+    }
+
+    private func standbySession(_ job: Job?, _ port: UInt16,
+                                _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws {
+        guard let model = scanner.model, job == nil || job?.model == model else {
+            throw ScannerError.unsupportedModel(scanner.announcement.model)
+        }
+        endsJobOnNewConnection = model == .iX500
+        guard let password = configuration.password ?? scanner.announcement.factoryPassword else {
+            throw ScannerError.passwordRequired
+        }
+        var listeners: [any VENSNoticeListener] = []
+        var readers: [Task<Void, Never>] = []
+        var heartbeat: (socket: any VENSDatagramSocket, task: Task<Void, Never>)?
+        var failure: Error?
+        do {
+            let listener = try await transport.noticeListener(port: port)
+            listeners.append(listener)
+            // ScanSnap Home's helper may hold the start-up port; the button notices do not need it.
+            if listener.port != VENS.startupNoticePort,
+               let startup = try? await transport.noticeListener(port: VENS.startupNoticePort) {
+                listeners.append(startup)
+            }
+            let (datagrams, feed) = AsyncStream.makeStream(of: (bytes: [UInt8], sender: [UInt8]).self)
+            for each in listeners {
+                readers.append(Task.detached {
+                    while !Task.isCancelled {
+                        do {
+                            if let datagram = try await each.receive(timeout: .seconds(1)) { feed.yield(datagram) }
+                        } catch {
+                            break
+                        }
+                    }
+                })
+            }
+            try await register(password: password, notificationPort: listener.port)
+            heartbeat = try await startHeartbeat()
+            continuation.yield(.listening(port: listener.port))
+            // Each notice comes three times with the same counter (and the lid-opened one to two ports).
+            var last: (event: ArraySlice<UInt8>, counter: UInt8)?
+            for await (bytes, sender) in datagrams {
+                guard sender == scanner.announcement.ipAddress, let notice = VENS.Notice(bytes) else { continue }
+                let key = (event: bytes[8..<12], counter: notice.counter)
+                if let last, last.event == key.event, last.counter == key.counter { continue }
+                last = key
+                continuation.yield(.notice(notice, bytes: bytes))
+                switch notice.event {
+                case .scanButton:
+                    // The notice is the same for a press and a hold: the hardware status tells them apart.
+                    let status = try? await readHardwareStatus()
+                    if let status { continuation.yield(.hardwareStatus(status)) }
+                    if let job {
+                        let held = status.flatMap(VENS.scanButton) == .held
+                        try await buttonScan(held ? job.forLongPage : job, longPage: held, continuation)
+                    }
+                case .lidOpened:
+                    // The scanner was off, so its registration is gone; it may take a moment to answer.
+                    try await registerAgain(password: password, notificationPort: listener.port)
+                    continuation.yield(.registeredAgain)
+                default:
+                    break
+                }
+            }
+            try Task.checkCancellation()
+        } catch {
+            failure = error
+        }
+        for reader in readers { reader.cancel() }
+        await Task { await self.finishSession() }.value
+        if let heartbeat {
+            heartbeat.task.cancel()
+            await heartbeat.socket.close()
+        }
+        for listener in listeners { await listener.close() }
+        if let failure, !(failure is CancellationError) { throw failure }
+    }
+
+    /// One hardware status read on a scan connection of its own, closed straight after.
+    private func readHardwareStatus() async throws -> [UInt8] {
+        let stream = try await openScanChannel()
+        defer { Task { await stream.close() } }
+        let reply = try await command(stream, VENS.Command.hardwareStatus, inputLength: 0x20)
+        guard reply.isGood else { throw ScannerError.unexpectedStatus("HardwareStatus", reply.status) }
+        return reply.data
+    }
+
+    private func registerAgain(password: String, notificationPort: UInt16) async throws {
+        var attempt = 0
+        while true {
+            do {
+                return try await register(password: password, notificationPort: notificationPort)
+            } catch let error as ScannerError {
+                attempt += 1
+                if attempt == 3 { throw error }
+                try await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    /// One scan started by the Scan button, on the standing registration. A failure is reported and standing by
+    /// goes on, once the job is ended; a job that cannot be ended stops it (the clean-up then tries again, and
+    /// does not release the scanner if that fails too).
+    private func buttonScan(_ job: Job, longPage: Bool,
+                            _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws {
+        stopRequested = false
+        blankPagesSkipped = 0
+        continuation.yield(.scanStarted(longPage: longPage))
+        var failure: Error?
+        do {
+            switch job {
+            case .iX100(let parameters): try await scanPages(parameters) { continuation.yield(.page($0)) }
+            case .iX500(let parameters, let includeBacks):
+                try await scanDuplexJob(parameters, includeBacks: includeBacks) { continuation.yield(.page($0)) }
+            }
+        } catch {
+            failure = error
+        }
+        if Task.isCancelled { throw failure ?? CancellationError() }
+        guard await endOpenJob() else { throw failure ?? ScannerError.commandFailed("EndJob", nil) }
+        continuation.yield(.scanEnded(failure))
+    }
+
     // MARK: Session
 
     private func session(_ job: Job, _ continuation: AsyncThrowingStream<Page, Error>.Continuation) async throws {
@@ -336,9 +540,9 @@ public actor WiFiScanner {
             try await register(password: password)
             heartbeat = try await startHeartbeat()
             switch job {
-            case .iX100(let parameters): try await scanPages(parameters, continuation)
+            case .iX100(let parameters): try await scanPages(parameters) { continuation.yield($0) }
             case .iX500(let parameters, let includeBacks):
-                try await scanDuplexJob(parameters, includeBacks: includeBacks, continuation)
+                try await scanDuplexJob(parameters, includeBacks: includeBacks) { continuation.yield($0) }
             }
         } catch {
             failure = error
@@ -352,11 +556,11 @@ public actor WiFiScanner {
         if let failure { throw failure }
     }
 
-    private func register(password: String) async throws {
+    private func register(password: String, notificationPort: UInt16 = VENS.notificationPort) async throws {
         let body = try wire { () throws(VENSError) in
             try VENS.registrationBody(interfaceVersion: scanner.announcement.interfaceVersion,
                                       hostIP: scanner.localIPv4, password: password, registrant: .mobile,
-                                      date: Date(), timeZone: .current)
+                                      date: Date(), timeZone: .current, notificationPort: notificationPort)
         }
         // Counted as registered from the moment the frame may reach the scanner, so a failure or cancellation
         // before the reply is read still releases it (a release from a client that does not hold it is ignored).
@@ -412,6 +616,16 @@ public actor WiFiScanner {
     /// is power-cycled, while an unreleased session lapses about 40 s after the heartbeats stop.
     private func finishSession() async {
         configuration.onProgress?(.finishing)
+        let jobEnded = await endOpenJob()
+        if registered {
+            if jobEnded { _ = try? await control(.release) }
+            registered = false
+        }
+    }
+
+    /// Ends an open job (on the scan connection, or a new one if that is gone) and closes the scan connection,
+    /// keeping the registration. True if no job is left open.
+    private func endOpenJob() async -> Bool {
         var jobEnded = true
         if jobOpen {
             jobEnded = false
@@ -433,17 +647,13 @@ public actor WiFiScanner {
             await stream.close()
             scanStream = nil
         }
-        if registered {
-            if jobEnded { _ = try? await control(.release) }
-            registered = false
-        }
+        return jobEnded
     }
 
     /// One short job per sheet, as the iOS app does for a single sheet: wait until a sheet is loaded, then
     /// start the job, feed, read and end it at once. A sheet that comes back with no image (seen with blank
     /// sheets) is counted in `blankPagesSkipped` and not yielded.
-    private func scanPages(_ parameters: VENS.IX100ScanParameters,
-                           _ continuation: AsyncThrowingStream<Page, Error>.Continuation) async throws {
+    private func scanPages(_ parameters: VENS.IX100ScanParameters, _ emit: (Page) -> Void) async throws {
         let block = VENS.iX100ParameterBlock(parameters)
         var index = 0
         var sheetsFed = 0
@@ -492,7 +702,7 @@ public actor WiFiScanner {
                 configuration.onProgress?(.blankSheetSkipped)
             } else {
                 configuration.onProgress?(.pageRead(page: index, bytes: image.count))
-                continuation.yield(Page(index: index, format: parameters.returnsTIFF ? .tiff : .jpeg,
+                emit(Page(index: index, format: parameters.returnsTIFF ? .tiff : .jpeg,
                                         data: Data(image), side: .front, sheet: index))
                 index += 1
             }
@@ -508,7 +718,7 @@ public actor WiFiScanner {
     /// the image information. A feed answering 3/80/03 with the feeder empty ends the job; `finishSession` sends
     /// `D6` on a new connection. A new job is started before the one-byte image index could wrap.
     private func scanDuplexJob(_ parameters: VENS.ScanParameters, includeBacks: Bool,
-                               _ continuation: AsyncThrowingStream<Page, Error>.Continuation) async throws {
+                               _ emit: (Page) -> Void) async throws {
         var stream = try await openScanChannel()
         scanStream = stream
         guard try await waitForPaper(stream, timeout: configuration.firstSheetTimeout) else {
@@ -561,7 +771,7 @@ public actor WiFiScanner {
                     continue
                 }
                 configuration.onProgress?(.pageRead(page: index, bytes: image.count))
-                continuation.yield(Page(index: index, format: .jpeg, data: Data(image), side: side, sheet: sheet))
+                emit(Page(index: index, format: .jpeg, data: Data(image), side: side, sheet: sheet))
                 index += 1
             }
             sheet += 1

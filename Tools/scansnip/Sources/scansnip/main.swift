@@ -11,6 +11,12 @@ let usage = """
     usage: scansnip discover [<scanner address>]
            scansnip scan [<scanner address>] [options]
            scansnip info [<scanner address>]       battery, firmware and page counts
+           scansnip listen [<scanner address>] [--scan] [--port n] [scan options]
+                                                    experimental: hold the scanner as ScanSnap Home does and print
+                                                    its notices (Scan button, lid); --scan also scans when the Scan
+                                                    button is pressed; --port is where notices go (default 55265,
+                                                    0 for any free port). Other devices get "busy" meanwhile;
+                                                    Ctrl-C releases the scanner
            scansnip usb                             identify a ScanSnap connected over USB, with its limits
            scansnip usb scan [options]              scan over USB (--color color|gray|bw, --gray-from-color,
                                                     --resolution 150|200|300|600, --out, --next-sheet, --trace,
@@ -44,7 +50,8 @@ let usage = """
       --color auto|color|gray|bw       colour mode (default auto)
       --resolution auto|150|200|300    (default auto; on the iX500 150|200|300|600, default 300)
       --front-only                     iX500: drop the backs (it reads both sides anyway)
-      --paper auto|a4                  (default auto)
+      --paper auto|a4|long             (default auto, up to 14.7 in; long: iX500, up to 863 mm. With listen
+                                       --scan, holding the Scan button 3 s scans an iX500 as long)
       --out <directory>                where pages go (default: the current directory)
       --password <password>            the scanner's password (default: the factory password)
       --next-sheet <seconds>           how long to wait for each further sheet (default 10)
@@ -107,6 +114,67 @@ func writePNG(_ page: USBScanner.Page, to url: URL) throws {
     let dpi = Double(page.resolution)
     CGImageDestinationAddImage(destination, image, [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi] as CFDictionary)
     guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+}
+
+/// The `scan` options (`--color`, `--resolution`, `--paper`, `--front-only`) for this scanner's model.
+@MainActor func scanSettings(for scanner: DiscoveredScanner) -> WiFiScanner.ButtonScan {
+    if scanner.model == .iX500 {
+        // The iX500 scans colour, both sides; --resolution is a number here, and --front-only drops backs.
+        let dpi = Int(option("--resolution", in: arguments) ?? "300") ?? 0
+        var duplex = VENS.ScanParameters(resolution: dpi)
+        guard duplex.isValid else { fail("--resolution is 150, 200, 300 or 600 on the iX500") }
+        if let color = option("--color", in: arguments), color != "color" {
+            fail("the iX500 scans colour only over Wi-Fi; make grey or black and white from the pages")
+        }
+        switch option("--paper", in: arguments) ?? "auto" {
+        case "auto": break
+        case "a4": duplex.pageSize = .a4
+        case "long": duplex.pageSize = .longPage
+        case let other: fail("unknown paper size \(other)")
+        }
+        return .iX500(duplex, includeBacks: !arguments.contains("--front-only"))
+    }
+    var parameters = VENS.IX100ScanParameters()
+    switch option("--color", in: arguments) ?? "auto" {
+    case "auto": parameters.colorMode = .automatic
+    case "color": parameters.colorMode = .color
+    case "gray": parameters.colorMode = .gray
+    case "bw": parameters.colorMode = .blackAndWhite
+    case let other: fail("unknown colour mode \(other)")
+    }
+    switch option("--resolution", in: arguments) ?? "auto" {
+    case "auto": parameters.resolution = .automatic
+    case "150": parameters.resolution = .dpi150
+    case "200": parameters.resolution = .dpi200
+    case "300": parameters.resolution = .dpi300
+    case "600": fail("600 dpi is for the iX500 only")
+    case let other: fail("unknown resolution \(other)")
+    }
+    switch option("--paper", in: arguments) ?? "auto" {
+    case "auto": parameters.pageSize = .automatic
+    case "a4": parameters.pageSize = .a4
+    case "long": fail("--paper long is for the iX500 only")
+    case let other: fail("unknown paper size \(other)")
+    }
+    if arguments.contains("--front-only") { fail("--front-only is for the iX500 only") }
+    return .iX100(parameters)
+}
+
+/// A Wi-Fi client configuration from `--password` and `--next-sheet`.
+@MainActor func wifiConfiguration() -> WiFiScanner.Configuration {
+    var configuration = WiFiScanner.Configuration(clientMAC: WiFiScanner.Configuration.randomClientMAC(),
+                                                  password: option("--password", in: arguments))
+    if let seconds = option("--next-sheet", in: arguments) {
+        guard let value = Double(seconds) else { fail("--next-sheet needs a number of seconds") }
+        configuration.nextSheetTimeout = .milliseconds(Int(value * 1000))
+    }
+    return configuration
+}
+
+/// The file name for a page: a sheet's front and back share its number.
+func pageName(_ page: WiFiScanner.Page, stamp: Int) -> String {
+    String(format: "scan-%d-%03d%@.%@", stamp, page.sheet + 1, page.side == .back ? "-back" : "",
+           page.format == .tiff ? "tif" : "jpg")
 }
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -431,6 +499,73 @@ do {
                   + (counters.others.isEmpty ? "" : "; other counters: \(counters.others.map(String.init).joined(separator: ", "))"))
         }
 
+    case "listen":
+        let directory = URL(fileURLWithPath: option("--out", in: arguments) ?? ".")
+        let scanOnButton = arguments.contains("--scan")
+        if scanOnButton { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        guard let port = UInt16(option("--port", in: arguments) ?? "\(VENS.notificationPort)") else {
+            fail("--port is a UDP port number")
+        }
+        let scanner = if let host = givenHost {
+            try await ScannerDiscovery.find(using: makeTransport(host))
+        } else {
+            try await ScannerDiscovery.locate(remembered: rememberedScanner())
+        }
+        print(describe(scanner))
+        remember(scanner)
+        let settings = scanOnButton ? scanSettings(for: scanner) : nil
+        let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
+                                 configuration: wifiConfiguration())
+        let events = await client.standby(scanOnButton: settings, noticePort: port)
+        let start = Date()
+        func stamped(_ line: String) {
+            print(String(format: "[%7.2f] ", Date().timeIntervalSince(start)) + line)
+        }
+        let listenTask = Task { () throws -> Int in
+            var pages = 0
+            var stamp = 0
+            for try await event in events {
+                switch event {
+                case .listening(let port):
+                    stamped("registered; listening for notices on UDP \(port). Press the Scan button"
+                            + (scanOnButton ? " with a sheet in" : "") + "; Ctrl-C to stop.")
+                case .notice(let notice, let bytes):
+                    // Bytes 8-19: event, two sensor bytes, two panel bytes, counter. The lid-opened notice carries
+                    // the scanner's IP and MAC at 20 and 24, so the rest is printed only for other notices.
+                    let shown = notice.event == .lidOpened ? bytes[8..<20] : bytes[8...]
+                    let hex = shown.map { String(format: "%02x", $0) }.joined(separator: " ")
+                    stamped("notice \(notice.event), counter \(notice.counter): \(hex)")
+                case .hardwareStatus(let status):
+                    stamped("hardware status: " + status.map { String(format: "%02x", $0) }.joined(separator: " "))
+                case .registeredAgain:
+                    stamped("registered again after power-on")
+                case .scanStarted(let longPage):
+                    stamp = Int(Date().timeIntervalSince1970)
+                    stamped(longPage ? "scan started, long page (the button was held)" : "scan started")
+                case .page(let page):
+                    let name = pageName(page, stamp: stamp)
+                    try page.data.write(to: directory.appendingPathComponent(name))
+                    pages += 1
+                    stamped("page \(page.index + 1): \(page.data.count) bytes, \(name)")
+                case .scanEnded(let error):
+                    stamped("scan ended" + (error.map { ": \($0)" } ?? "") + "; standing by")
+                }
+            }
+            return pages
+        }
+        signal(SIGINT, SIG_IGN)
+        let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        interrupt.setEventHandler {
+            print("stopping: releasing the scanner")
+            listenTask.cancel()
+        }
+        interrupt.resume()
+        let result = await listenTask.result
+        await client.waitUntilIdle()
+        interrupt.cancel()
+        let count = try result.get()
+        print("stopped: \(count) page\(count == 1 ? "" : "s") saved")
+
     case "discover":
         if let host = givenHost {
             print(describe(try await ScannerDiscovery.find(using: makeTransport(host))))
@@ -442,27 +577,6 @@ do {
         }
 
     case "scan":
-        var parameters = VENS.IX100ScanParameters()
-        switch option("--color", in: arguments) ?? "auto" {
-        case "auto": parameters.colorMode = .automatic
-        case "color": parameters.colorMode = .color
-        case "gray": parameters.colorMode = .gray
-        case "bw": parameters.colorMode = .blackAndWhite
-        case let other: fail("unknown colour mode \(other)")
-        }
-        switch option("--resolution", in: arguments) ?? "auto" {
-        case "auto": parameters.resolution = .automatic
-        case "150": parameters.resolution = .dpi150
-        case "200": parameters.resolution = .dpi200
-        case "300": parameters.resolution = .dpi300
-        case "600": break  // the iX500 only; checked below
-        case let other: fail("unknown resolution \(other)")
-        }
-        switch option("--paper", in: arguments) ?? "auto" {
-        case "auto": parameters.pageSize = .automatic
-        case "a4": parameters.pageSize = .a4
-        case let other: fail("unknown paper size \(other)")
-        }
         let directory = URL(fileURLWithPath: option("--out", in: arguments) ?? ".")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
@@ -473,40 +587,21 @@ do {
         }
         print(describe(scanner))
         remember(scanner)
+        let settings = scanSettings(for: scanner)
         let transport = makeTransport(scanner.host)
-        var configuration = WiFiScanner.Configuration(clientMAC: WiFiScanner.Configuration.randomClientMAC(),
-                                                      password: option("--password", in: arguments))
-        if let seconds = option("--next-sheet", in: arguments) {
-            guard let value = Double(seconds) else { fail("--next-sheet needs a number of seconds") }
-            configuration.nextSheetTimeout = .milliseconds(Int(value * 1000))
-        }
-        let client = WiFiScanner(transport: transport, scanner: scanner, configuration: configuration)
+        let client = WiFiScanner(transport: transport, scanner: scanner, configuration: wifiConfiguration())
         print("Put a sheet in the scanner.")
         let stamp = Int(Date().timeIntervalSince1970)
-        let pages: AsyncThrowingStream<WiFiScanner.Page, Error>
-        if scanner.model == .iX500 {
-            // The iX500 scans colour, both sides; --resolution is a number here, and --front-only drops backs.
-            let dpi = Int(option("--resolution", in: arguments) ?? "300") ?? 0
-            var duplex = VENS.ScanParameters(resolution: dpi)
-            guard duplex.isValid else { fail("--resolution is 150, 200, 300 or 600 on the iX500") }
-            if let color = option("--color", in: arguments), color != "color" {
-                fail("the iX500 scans colour only over Wi-Fi; make grey or black and white from the pages")
-            }
-            if option("--paper", in: arguments) == "a4" { duplex.pageSize = .a4 }
-            pages = await client.scan(duplex, includeBacks: !arguments.contains("--front-only"))
-        } else {
-            if option("--resolution", in: arguments) == "600" { fail("600 dpi is for the iX500 only") }
-            if arguments.contains("--front-only") { fail("--front-only is for the iX500 only") }
-            pages = await client.scan(parameters)
+        let pages: AsyncThrowingStream<WiFiScanner.Page, Error> = switch settings {
+        case .iX100(let parameters): await client.scan(parameters)
+        case .iX500(let parameters, let includeBacks): await client.scan(parameters, includeBacks: includeBacks)
         }
         // The scan runs as a task, so Ctrl-C or a failed write can cancel it; the tool then waits for the
         // library to end the job and release the scanner before exiting (an iX100 left mid-job stays busy).
         let scanTask = Task { () throws -> Int in
             var count = 0
             for try await page in pages {
-                // A sheet's front and back share its number.
-                let name = String(format: "scan-%d-%03d%@.%@", stamp, page.sheet + 1, page.side == .back ? "-back" : "",
-                                  page.format == .tiff ? "tif" : "jpg")
+                let name = pageName(page, stamp: stamp)
                 try page.data.write(to: directory.appendingPathComponent(name))
                 count += 1
                 print("page \(page.index + 1): \(page.data.count) bytes, \(name). Put in another sheet, or wait to finish.")

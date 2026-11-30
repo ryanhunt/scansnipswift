@@ -21,6 +21,12 @@ actor SimulatedScanner {
     private(set) var datagramSockets = 0
     private(set) var heartbeats = 0
     private(set) var registeredMAC: [UInt8]?
+    /// The notification port the last accepted registration named.
+    private(set) var notificationPort: UInt16?
+    /// Notice listeners the client has bound, by port.
+    private var noticeListeners: [UInt16: SimulatedNoticeListener] = [:]
+    private var nextEphemeralPort: UInt16 = 61000
+    private var noticeCounter: UInt8 = 0
     private(set) var jobOpen = false
     /// Set by a release while a job is open: every later registration gets -4, as on the real iX100.
     private(set) var stuck = false
@@ -46,6 +52,14 @@ actor SimulatedScanner {
     private var isIX500: Bool { model == "ScanSnap iX500" }
     /// The iX500's next feed answers 3/80/01 (a jam).
     var jamOnFeed = false
+    /// Hardware status byte 4 on the iX500: `01` after a press of the Scan button, `21` after a hold.
+    var buttonByte: UInt8 = 0
+    /// The last `D4` data the client sent.
+    private(set) var lastParameters: [UInt8] = []
+
+    func setButtonByte(_ byte: UInt8) {
+        buttonByte = byte
+    }
 
     func setJamOnFeed(_ jam: Bool) {
         jamOnFeed = jam
@@ -191,6 +205,7 @@ actor SimulatedScanner {
                 status = -3
             } else {
                 registeredMAC = mac
+                notificationPort = UInt16(body[18]) << 8 | UInt16(body[19])
                 status = 0
             }
             stream.inbound.append(VENS.bigEndian(UInt32(20)) + VENS.magic + VENS.bigEndian(status)
@@ -280,6 +295,7 @@ actor SimulatedScanner {
             reply(0)
         case 0xD4:
             events.append("D4(\(output.count))")
+            lastParameters = output
             reply(0)
         case 0xD5:
             events.append("D5")
@@ -290,6 +306,7 @@ actor SimulatedScanner {
             statusPolls += 1
             var status = [UInt8](repeating: 0, count: 32)
             status[3] = duplexSheets.isEmpty ? 0x80 : 0
+            status[4] = buttonByte
             reply(0, status)
         case 0xE9:
             events.append("E9(\(output.count))")
@@ -421,6 +438,37 @@ actor SimulatedScanner {
         return .loaded
     }
 
+    // MARK: Notices
+
+    func bindNoticeListener(port: UInt16) throws -> SimulatedNoticeListener {
+        var port = port
+        if port == 0 {
+            port = nextEphemeralPort
+            nextEphemeralPort += 1
+        }
+        guard noticeListeners[port] == nil else { throw ScannerError.network("UDP port \(port) is in use") }
+        let listener = SimulatedNoticeListener(port: port)
+        noticeListeners[port] = listener
+        return listener
+    }
+
+    /// Sends a notice three times, as the scanner does: the Scan button and lid closed to the registered host's
+    /// notification port, lid opened to the start-up port.
+    func sendNotice(_ event: UInt32, from sender: [UInt8] = [192, 0, 2, 20]) {
+        noticeCounter &+= 1
+        let port = event == 0x21 ? VENS.startupNoticePort : notificationPort
+        guard let port, let listener = noticeListeners[port] else { return }
+        var notice = VENS.bigEndian(UInt32(48)) + VENS.magic + VENS.bigEndian(event) + [0, 0, 0, 0, noticeCounter]
+        notice += [UInt8](repeating: 0, count: 48 - notice.count)
+        for _ in 0..<3 { listener.queue.push(notice + sender) }
+    }
+
+    /// The scanner was turned off and on: the registration is gone.
+    func powerCycle() {
+        registeredMAC = nil
+        notificationPort = nil
+    }
+
     // MARK: Datagrams
 
     func datagram(_ bytes: [UInt8], from socket: SimulatedDatagramSocket) {
@@ -464,6 +512,29 @@ struct SimulatedTransport: VENSTransport {
     func datagramSocket(port: UInt16) async throws -> any VENSDatagramSocket {
         await scanner.openedDatagramSocket()
         return SimulatedDatagramSocket(scanner: scanner)
+    }
+
+    func noticeListener(port: UInt16) async throws -> any VENSNoticeListener {
+        try await scanner.bindNoticeListener(port: port)
+    }
+}
+
+/// Each queued message is a notice followed by its 4-byte sender address.
+final class SimulatedNoticeListener: VENSNoticeListener, @unchecked Sendable {
+    let port: UInt16
+    let queue = MessageQueue()
+
+    init(port: UInt16) {
+        self.port = port
+    }
+
+    func receive(timeout: Duration) async throws -> (bytes: [UInt8], sender: [UInt8])? {
+        guard let message = try await queue.next(timeout: timeout) else { return nil }
+        return (Array(message.dropLast(4)), Array(message.suffix(4)))
+    }
+
+    func close() async {
+        queue.close()
     }
 }
 

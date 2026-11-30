@@ -21,6 +21,12 @@ struct TracingTransport: VENSTransport {
         try await base.datagramSocket(port: port)
     }
 
+    func noticeListener(port: UInt16) async throws -> any VENSNoticeListener {
+        let listener = try await base.noticeListener(port: port)
+        trace("listening on UDP \(listener.port)")
+        return listener
+    }
+
     func trace(_ line: String) {
         print(String(format: "  [%7.2f] ", Date().timeIntervalSince(start)) + line)
     }

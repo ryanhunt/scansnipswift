@@ -80,6 +80,23 @@ extension VENS {
         status.count > 3 ? status[3] & 0x80 == 0 : nil
     }
 
+    /// The Scan button as the hardware status reports it after a press (byte 4).
+    public enum ScanButton: Sendable, Equatable {
+        case notPressed
+        /// Byte 4 bit 0.
+        case pressed
+        /// Held for 3 s or more until the button flashed, for a long page (bit 5 as well): `01` for a press and
+        /// `21` for a hold, read straight after the Scan-button notice on an iX500 (firmware 0U00, 2026-11-30).
+        case held
+    }
+
+    /// The Scan button in a `Command.hardwareStatus` reply. The notice itself is the same for a press and a hold.
+    public static func scanButton(_ status: [UInt8]) -> ScanButton? {
+        guard status.count > 4 else { return nil }
+        if status[4] & 0x20 != 0 { return .held }
+        return status[4] & 0x01 != 0 ? .pressed : .notPressed
+    }
+
     // MARK: Scan settings
 
     /// Page sizes in 1/1200 inch, as ScanSnap Home sends them.
@@ -87,11 +104,16 @@ extension VENS {
         /// Detect the page size (the scanner scans the whole area; crop on the host).
         case automatic
         case a4, letter, legal, b5, a5, b6
+        /// Detect the page size on a page up to 863 mm long (34 in), the iX500's long-page mode, which ScanSnap
+        /// Home uses after the Scan button is held. The height is PFU's documented limit; Home's own bytes for it
+        /// have not been captured (the limits page allows 34.52 in).
+        case longPage
 
         /// Width and height in 1/1200 inch.
         public var size: (width: UInt32, height: UInt32) {
             switch self {
             case .automatic: (0x28D0, 0x44DC)
+            case .longPage: (0x28D0, 0x9F44)  // 863 mm
             case .a4: (0x26C1, 0x36D0)
             case .letter: (0x27D8, 0x3390)
             case .legal: (0x27D8, 0x41A0)
@@ -137,7 +159,7 @@ extension VENS {
     public static func parameterBlock(_ parameters: ScanParameters) -> [UInt8] {
         precondition(parameters.isValid, "Unsupported resolution \(parameters.resolution)")
         let dpi = parameters.resolution
-        let automatic: UInt8 = parameters.pageSize == .automatic ? 1 : 0
+        let automatic: UInt8 = [.automatic, .longPage].contains(parameters.pageSize) ? 1 : 0
         var block = [UInt8](repeating: 0, count: 32)
         block[1] = 3
         block[2] = automatic

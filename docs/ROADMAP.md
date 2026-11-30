@@ -76,8 +76,11 @@ In rough order of what an app needs most.
 
 1. **The iX100 getting stuck on USB [HW]** (see Done): catch it with `--trace` if it happens again; recheck the
    iX100 on the iPad on main.
-2. **The Scan button [HW]:** UDP notices over Wi-Fi (`VENS.Notice`), hardware-status polling over USB (byte 4,
-   mask 0x21 on the iX500, per Scan), so pressing the button starts a scan in the app.
+2. **The Scan button [HW]:** over Wi-Fi, `WiFiScanner.standby(scanOnButton:)` (experimental) works on the iX500
+   and the iX100 (2026-11-30, the iX100 in Cloud mode); the iX100 also on battery and twice in one
+   session; holding the iX500's button scans a long page (500 mm checked). Still to do: the demo app, and the
+   iX100 with long paper: a 37 cm+ receipt jammed (3/80/01) for this package and for the iOS app alike, with the
+   same settings (the iX500 scans it whole); a long sheet of ordinary paper is not yet tried. Over USB, hardware-status polling (byte 4, mask 0x21 on the iX500, per Scan).
 3. **Shipping on iOS:**
    - whether a TestFlight or App Store build can broadcast without the multicast entitlement. Apple documents
      that it cannot (Apple DTS: "sending or receiving multicast or broadcast traffic requires the multicast

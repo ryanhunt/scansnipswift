@@ -134,9 +134,11 @@ private func announcement(name: String = "iX500-A0XX012345", hostID: [UInt8] = [
         // As the ScanSnap iOS app registers with an iX100: reserve mode 1 and no host ID (UTC+11 here).
         let zone = try #require(TimeZone(secondsFromGMT: 39600))
         let body = try VENS.registrationBody(
-            interfaceVersion: 6, hostIP: hostIP, password: "2345", registrant: .mobile, date: Date(), timeZone: zone)
+            interfaceVersion: 6, hostIP: hostIP, password: "2345", registrant: .mobile, date: Date(), timeZone: zone,
+            notificationPort: 55275)
         #expect(body.count == 96)
         #expect(Array(body[4..<8]) == [0, 0, 0, 1])
+        #expect(Array(body[16..<20]) == [0, 0, 0xD7, 0xEB])  // the iOS app's notification port, 55275
         #expect(Array(body[8..<12]) == [0, 0, 0, 1])
         #expect(Array(body[76..<84]) == [UInt8](repeating: 0, count: 8))
         #expect(Array(body[84..<88]) == [0xFF, 0xFF, 0x65, 0x50])  // -39600, as the app sent it
@@ -252,6 +254,23 @@ private func announcement(name: String = "iX500-A0XX012345", hostID: [UInt8] = [
         expected.replaceSubrange(32..<41, with: [0x00, 0x10, 0x01, 0x2C, 0x01, 0x2C, 5, 0x81, 0])
         expected.replaceSubrange(42..<51, with: [0, 0, 0x28, 0xD0, 0, 0, 0x44, 0xDC, 4])
         #expect(block == expected)
+    }
+
+    @Test func longPage() {
+        // 863 mm = 40772 / 1200 in; automatic detection stays on.
+        let block = VENS.parameterBlock(.init(resolution: 150, pageSize: .longPage))
+        #expect(Array(block[2...3]) == [1, 1])
+        #expect(Array(block[42..<50]) == [0, 0, 0x28, 0xD0, 0, 0, 0x9F, 0x44])
+        #expect(Array(VENS.windowBlock(.init(resolution: 150, pageSize: .longPage))[8..<12]) == [0, 0, 0x9F, 0x44])
+    }
+
+    @Test func scanButtonInTheHardwareStatus() {
+        // Byte 4 as read straight after the Scan-button notice on an iX500: 01 for a press, 21 for a hold.
+        func status(_ byte4: UInt8) -> [UInt8] { [0, 0, 0, 0x80, byte4, 1] + [UInt8](repeating: 0, count: 26) }
+        #expect(VENS.scanButton(status(0x01)) == .pressed)
+        #expect(VENS.scanButton(status(0x21)) == .held)
+        #expect(VENS.scanButton(status(0x00)) == .notPressed)
+        #expect(VENS.scanButton([0, 0, 0, 0x80]) == nil)
     }
 
     @Test func parameterBlockVariants() {
