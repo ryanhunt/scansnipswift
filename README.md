@@ -116,6 +116,12 @@ Scan button sends to the cloud again (both checked on an iX100, 2026-11-29). If 
 with `SCSISense.PaperProblem.heldByCloudOrMobile`. ScanSnap Home's background helper holds the USB connection
 while it runs, so quit ScanSnap Home first.
 
+`readNetworkSetup(listNetworks:)` reads an iX500's Wi-Fi setup over USB and changes nothing: the settings file
+(`settings`, sections of `key=value`), whether the scanner is on its network, the networks it sees and how many
+computers are paired. The scanner's password (`password`) and its Wi-Fi keys (`settings.secret("SecKey", in:
+"wlan")`, `"ap"` for its own access point) come back decoded, so treat the result as secret and never log it.
+Checked on an iX500 (2026-11-30); not yet on the iX100.
+
 On an iPad, iPadOS gives apps no USB access of their own: the app embeds the driver extension in
 [Drivers/ScanSnipUSBDriver](Drivers/ScanSnipUSBDriver/README.md), the user turns it on in Settings > General >
 Drivers, and `DriverKitChannel` talks to it. `USBScanner` is the same:

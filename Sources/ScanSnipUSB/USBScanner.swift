@@ -208,6 +208,101 @@ public actor USBScanner {
                     limits: limits.flatMap(FujitsuUSB.VitalProductData.init(data:)))
     }
 
+    // MARK: Wi-Fi setup (iX500)
+
+    /// What `readNetworkSetup(listNetworks:)` reads. `settings` holds the scanner's password and Wi-Fi keys
+    /// (encoded): never log it.
+    public struct NetworkSetupReading: Sendable, Equatable {
+        /// The setup version (`02.02` on the iX500).
+        public let version: String
+        /// The settings file (`FujitsuUSB.NetworkSetup.Settings`).
+        public let settings: FujitsuUSB.NetworkSetup.Settings
+        /// The 560-byte network state (docs/PROTOCOL-iX500-WiFi.md, `0x07`).
+        public let networkState: [UInt8]
+        /// The networks the scanner sees, when asked for.
+        public let networks: [FujitsuUSB.NetworkSetup.Network]?
+        /// The host table (computers paired for Wi-Fi): byte 0 the number of hosts, then host IDs.
+        public let hostTable: [UInt8]
+
+        /// Whether the scanner is on its network (byte 116 of the network state is 1).
+        public var isJoined: Bool { networkState.count > 116 && networkState[116] == 1 }
+        /// The number of computers paired for Wi-Fi (byte 0 of the host table).
+        public var hostCount: Int? { hostTable.first.map(Int.init) }
+        /// The scanner's password, the one Wi-Fi registration asks for (`PwdCode`, decoded). Never log it.
+        public var password: String? { settings.secret("PwdCode", in: "conn") }
+    }
+
+    /// Reads the iX500's Wi-Fi setup over USB, as ScanSnap Home does before changing it, and changes nothing:
+    /// `SETUP NET START`, the setup version, the settings file, the network state, the networks it sees (only with
+    /// `listNetworks`: the scanner looks for networks, a few seconds), the host table, then `SETUP NET END`, which
+    /// is sent even when a read fails. Not during a scan. Checked on an iX500 only.
+    public func readNetworkSetup(listNetworks: Bool = false) async throws -> NetworkSetupReading {
+        guard !scanning else { throw ScannerError.alreadyScanning }
+        typealias Setup = FujitsuUSB.NetworkSetup
+        try await wake()
+        let started = try await diagnostic("SETUP NET START", Setup.start, replyLength: 1)
+        guard started == [0] else { throw ScannerError.unexpectedReply("SETUP NET START") }
+        do {
+            let version = try await setupRead(.version, dataLength: 16).text
+            guard let length = try await setupRead(.settingsLength, dataLength: 0).settingsLength,
+                  length <= Setup.Opcode.settings.replyLength - Setup.headerLength else {
+                throw ScannerError.unexpectedReply("settings length")
+            }
+            let settings = Setup.Settings(data: try await setupRead(.settings, dataLength: length).data)
+            let state = try await setupRead(.networkState, dataLength: 560).data
+            var networks: [Setup.Network]?
+            if listNetworks {
+                guard let list = Setup.Network.list(from: try await setupRead(.networks, dataLength: 1928).data) else {
+                    throw ScannerError.unexpectedReply("networks")
+                }
+                networks = list
+            }
+            guard let tableLength = Setup.hostTableLength(
+                try await diagnostic("GET HOSTID LEN", Setup.getHostIDLength, replyLength: 4)) else {
+                throw ScannerError.unexpectedReply("GET HOSTID LEN")
+            }
+            let table = try await diagnostic("GET HOSTID DATA", Setup.getHostIDData, replyLength: tableLength)
+            try await endNetworkSetup()
+            return NetworkSetupReading(version: version, settings: settings, networkState: state, networks: networks,
+                                       hostTable: table)
+        } catch {
+            try? await endNetworkSetup()
+            throw error
+        }
+    }
+
+    private func endNetworkSetup() async throws {
+        let ended = try await diagnostic("SETUP NET END", FujitsuUSB.NetworkSetup.end, replyLength: 1)
+        guard ended == [0] else { throw ScannerError.unexpectedReply("SETUP NET END") }
+    }
+
+    /// SEND DIAGNOSTIC with `data`, then RECEIVE DIAGNOSTIC of `replyLength` bytes.
+    private func diagnostic(_ name: String, _ data: [UInt8], replyLength: Int) async throws -> [UInt8] {
+        try await command(name, FujitsuUSB.Command.sendDiagnostic(length: data.count), output: data)
+        return try await command(name, FujitsuUSB.Command.receiveDiagnostic(length: replyLength),
+                                 inputLength: replyLength)
+    }
+
+    /// One `SETUP NET CMD` read: the request, then its reply, asked again every half second while the scanner
+    /// answers busy (as ScanSnap Home does), for up to 30 s.
+    private func setupRead(_ opcode: FujitsuUSB.NetworkSetup.Opcode, dataLength: Int) async throws
+        -> FujitsuUSB.NetworkSetup.Reply {
+        let name = "SETUP NET CMD \(String(opcode.rawValue, radix: 16))"
+        let request = FujitsuUSB.NetworkSetup.request(opcode, dataLength: dataLength)
+        try await command(name, FujitsuUSB.Command.sendDiagnostic(length: request.count), output: request)
+        for _ in 0..<60 {
+            let bytes = try await command(name, FujitsuUSB.Command.receiveDiagnostic(length: opcode.replyLength),
+                                          inputLength: opcode.replyLength)
+            guard let reply = FujitsuUSB.NetworkSetup.Reply(bytes) else { throw ScannerError.unexpectedReply(name) }
+            if !reply.isBusy {
+                guard reply.opcode == opcode.rawValue else { throw ScannerError.unexpectedReply(name) }
+                return reply
+            }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        throw ScannerError.timedOut(name)
+    }
+
     // MARK: The scan
 
     private func run(_ continuation: AsyncThrowingStream<Page, Error>.Continuation) async {

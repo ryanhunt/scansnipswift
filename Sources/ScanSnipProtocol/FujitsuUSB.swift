@@ -99,10 +99,21 @@ extension FujitsuUSB {
             [0x28, 0, 0, 0, 0, 0] + transferLength(length) + [0]
         }
 
-        /// SEND DIAGNOSTIC with `length` bytes of parameters (the pre-read setup sends 32).
+        /// SEND DIAGNOSTIC with `length` bytes of parameters (the pre-read setup sends 32), the length big-endian
+        /// in bytes 3-4 (ScanSnap Home sends 4116 bytes as `1d 00 00 10 14 00`).
         public static func sendDiagnostic(length: Int) -> [UInt8] {
-            precondition(length <= 0xFF, "At most 255 bytes")
-            return [0x1D, 0, 0, 0, UInt8(length), 0]
+            [0x1D, 0, 0] + parameterLength(length) + [0]
+        }
+
+        /// RECEIVE DIAGNOSTIC RESULTS with room for `length` bytes, big-endian in bytes 3-4 (ScanSnap Home asks 4100
+        /// as `1c 00 00 10 04 00`).
+        public static func receiveDiagnostic(length: Int) -> [UInt8] {
+            [0x1C, 0, 0] + parameterLength(length) + [0]
+        }
+
+        private static func parameterLength(_ length: Int) -> [UInt8] {
+            precondition(length >= 0 && length <= 0xFFFF, "A diagnostic length is 16 bits")
+            return [UInt8(length >> 8), UInt8(length & 0xFF)]
         }
 
         /// MODE SELECT(6) with page format, `length` bytes of data.

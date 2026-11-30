@@ -551,7 +551,7 @@ hexadecimal digits, most likely the 256-bit pre-shared key derived from the pass
 proxy keys) suggest enterprise Wi-Fi, static addresses and a proxy can be set, though Home's dialog was not
 used for them.
 
-**Pairing inside the session.** `GET HOSTID LEN  ` answers 4 bytes, `00 18 00 00`: big-endian 24, the length of
+**Pairing inside the session.** `GET HOSTID LEN  ` answers 4 bytes, `00 18 00 00`: big-endian u16 24 then `00 00`, the length of
 the next reply. `GET HOSTID DATA ` answers 24 bytes: byte 0 = 1 (the number of hosts, probably), bytes 8-15 the
 host ID (6 bytes then `00 00`, the shape `VENS.hostID(mac:)` gives), the rest zero. Applying sent `CLR HOSTID
 ADATA` (answered `00 00`), then `REG HOSTID DATA ` with `<host ID, 8 bytes>` and 8 zero bytes (answered
@@ -570,3 +570,21 @@ and `0x09` are new here; their 3, `0x1002` and `0x1003` were not sent. The pairs
 `0x03`/`0x1003` and `0x06`/`0x1006` suggest that bit 12 turns a read into the matching write, but that is a
 guess, and `0x1004` and `0x1007` (WPS start and cancel, no payload) do not fit it: `0x07` reads the network
 state. Their notes do not name either. Of the writes, Home sent only `0x1006`, `0x1004` and `0x1007`.
+
+### Over USB: the Wi-Fi setup read by this package
+
+Read on an iX500 (firmware 0U00, 2026-11-30) from a Mac, with `USBScanner.readNetworkSetup(listNetworks:)`
+(`scansnip usb wifi`), three times in a row: TEST UNIT READY, then `SETUP NET START` straight away (none of
+Home's MODE SELECT pages first), `0x0A`, `0x01`, `0x02`, `0x07`, `0x06` on the last run, `GET HOSTID LEN`, `GET
+HOSTID DATA`, `SETUP NET END`, asking Home's RECEIVE DIAGNOSTIC lengths. Every reply had the layouts above, the
+settings file the same sections and keys as in Home's captures, and `0x06` seven networks (`WPA2`/`AES` and
+`OPEN`/`NONE`). The scanner stayed on its network throughout.
+
+**The secrets come out over USB.** Decoded with the iX500 key, each section's `SecKeyHex` is exactly the WPA2
+pre-shared key of its `SecKey` (PBKDF2-HMAC-SHA1 of the passphrase, salted with that section's `Essid`, 4096
+rounds, 32 bytes), in both `[wlan]` and `[ap]`. That checks the decoding without anyone reading the passphrase:
+any program that can open the scanner over USB can read the key of the network it joins and the key of its own
+access point. `PwdCode` (`[conn]`, the scanner's password) decodes to printable text too. On this scanner it is
+not the factory password (the serial's last four; `[ap]`'s `Essid` is the model and serial, like the scanner's
+Wi-Fi name); whether it is the password a Wi-Fi registration takes is not yet checked. `ScannerName` held a
+name chosen by the user, not the serial.
