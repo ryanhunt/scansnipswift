@@ -49,7 +49,8 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
    (iX500 `132B`, checked 2026-11-30; iX100 `13F4`), and the iX500's INQUIRY, limits page and hardware status
    over USB.
 2. **Wi-Fi client, the rest:** the iX500's scan sequence (two sides, `E9`, image information, `D6` on a new
-   connection) once it is back on the desk; registering as a paired host (`VENS.hostID`) for
+   connection): `WiFiScanner.scan(_:includeBacks:)`, **checked on hardware at 150 dpi** (three sheets, 2026-11-30;
+   pages upright); not yet at 200, 300 or 600 dpi, nor a side larger than one read; registering as a paired host (`VENS.hostID`) for
    Macs paired by ScanSnap Home; whether a `D4` byte controls the empty blank-sheet reads (capture the app
    with blank-page removal off); a `status` command in `scansnip`.
 3. **iOS, the rest:** whether a TestFlight or App Store build can broadcast without the multicast
@@ -109,7 +110,8 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 
 ## Later
 
-- **Page finishing** in a separate target: rotate the iX500's Wi-Fi pages by 180°, drop backs for
+- **Page finishing** in a separate target: rotate pages loaded upside down (ScanSnack's notes say iX500
+  Wi-Fi pages arrive rotated by 180°; ours came upright, so it follows the loading), drop backs for
   single-sided output, blank-page detection, grey and black-and-white conversion, deskew and crop. These are
   host-side on the iX500.
 - **eSCL/AirScan bridge**, as ScanSnack does (ADR 0001 there), so other apps can scan through this package.

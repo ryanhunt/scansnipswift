@@ -5,8 +5,10 @@ import ScanSnipProtocol
 /// heartbeats, and always ends the job and releases the scanner, after errors and cancellation too (an iX100
 /// released mid-job stays busy until it is power-cycled).
 ///
-/// Supports the iX100 (checked on hardware, firmware 0V00). The iX500's scan sequence differs and is not
-/// implemented yet.
+/// Supports the iX100 (checked on hardware, firmware 0V00) with `scan(_:)` and `VENS.IX100ScanParameters`. The
+/// iX500 has its own sequence, `scan(_:includeBacks:)` with `VENS.ScanParameters`: both sides of every sheet in
+/// one job, colour JPEGs. It follows ScanSnack's and open-scansnap's notes; checked on hardware at 150 dpi
+/// (firmware 0U00, 2026-11-30), not yet at other resolutions.
 ///
 /// ```swift
 /// let transport = NetworkTransport(host: "192.0.2.20")
@@ -93,7 +95,25 @@ public actor WiFiScanner {
         /// Pages count from 0 in a scan.
         public let index: Int
         public let format: PageFormat
+        /// A JPEG or TIFF file. The iX500's JPEGs came upright for a sheet loaded top edge first.
         public let data: Data
+        /// Which side of the sheet this is; always the front on the single-sided iX100.
+        public let side: FujitsuUSB.Side
+        /// Sheets count from 0 in a scan; an iX500 sheet gives two pages with the same number, an iX100 sheet one.
+        public let sheet: Int
+    }
+
+    /// What a scan does: the iX100's one job per sheet, or the iX500's duplex job.
+    private enum Job: Sendable {
+        case iX100(VENS.IX100ScanParameters)
+        case iX500(VENS.ScanParameters, includeBacks: Bool)
+
+        var model: ScanSnapModel {
+            switch self {
+            case .iX100: .iX100
+            case .iX500: .iX500
+            }
+        }
     }
 
     private let transport: any VENSTransport
@@ -107,6 +127,7 @@ public actor WiFiScanner {
     private var scanStream: (any VENSStream)?
     private var jobOpen = false
     private var registered = false
+    private var endsJobOnNewConnection = false
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(transport: any VENSTransport, scanner: DiscoveredScanner, configuration: Configuration) {
@@ -120,6 +141,29 @@ public actor WiFiScanner {
     /// still ended and the scanner released, in the background: await `waitUntilIdle()` before scanning again
     /// or letting the app suspend.
     public func scan(_ parameters: VENS.IX100ScanParameters = .init()) -> AsyncThrowingStream<Page, Error> {
+        start(.iX100(parameters))
+    }
+
+    /// Scans from an iX500: one job for the whole stack, both sides of each sheet read as colour JPEGs, front
+    /// then back (`includeBacks` false drops the backs; the scanner reads them anyway). Grey and black and white
+    /// are the app's to make, as ScanSnap Home makes them. Ends once the feeder has been empty for
+    /// `nextSheetTimeout` after a sheet, then ends the job on a new connection and releases the scanner. Checked
+    /// on hardware at 150 dpi (2026-11-30); 200, 300 and 600 dpi and sides larger than one read are not yet.
+    ///
+    /// Stopping (`stopAfterCurrentSheet()` or cancelling) with paper left in the feeder ends the job with `D6` on a
+    /// new connection. Over USB the iX500 had already started picking the next sheet by then, and a job left open
+    /// jammed it on the next scan; whether `D6` over Wi-Fi leaves that sheet ready is not yet checked.
+    public func scan(_ parameters: VENS.ScanParameters, includeBacks: Bool = true) -> AsyncThrowingStream<Page, Error> {
+        guard parameters.isValid else {
+            let (stream, continuation) = AsyncThrowingStream.makeStream(of: Page.self)
+            continuation.finish(throwing: ScannerError.commandFailed(
+                "a resolution of \(parameters.resolution) dpi (the iX500 takes 150, 200, 300 or 600)", nil))
+            return stream
+        }
+        return start(.iX500(parameters, includeBacks: includeBacks))
+    }
+
+    private func start(_ job: Job) -> AsyncThrowingStream<Page, Error> {
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Page.self)
         guard !scanning else {
             continuation.finish(throwing: ScannerError.alreadyScanning)
@@ -128,13 +172,14 @@ public actor WiFiScanner {
         scanning = true
         blankPagesSkipped = 0
         stopRequested = false
-        let task = Task { await self.run(parameters, continuation) }
+        let task = Task { await self.run(job, continuation) }
         continuation.onTermination = { _ in task.cancel() }
         return stream
     }
 
     /// Ends the scan normally once the sheet being scanned, if any, is read: no more sheets are waited for,
-    /// and the stream finishes without an error. Gentler than cancelling, which abandons a page mid-read;
+    /// and the stream finishes without an error. On the iX500, see `scan(_:includeBacks:)` about paper left in the
+    /// feeder. Gentler than cancelling, which abandons a page mid-read;
     /// for example when an iOS app is about to run out of background time.
     public func stopAfterCurrentSheet() {
         if scanning { stopRequested = true }
@@ -146,8 +191,7 @@ public actor WiFiScanner {
         await withCheckedContinuation { idleWaiters.append($0) }
     }
 
-    private func run(_ parameters: VENS.IX100ScanParameters,
-                     _ continuation: AsyncThrowingStream<Page, Error>.Continuation) async {
+    private func run(_ job: Job, _ continuation: AsyncThrowingStream<Page, Error>.Continuation) async {
         defer {
             scanning = false
             let waiters = idleWaiters
@@ -155,7 +199,7 @@ public actor WiFiScanner {
             for waiter in waiters { waiter.resume() }
         }
         do {
-            try await session(parameters, continuation)
+            try await session(job, continuation)
             continuation.finish()
         } catch {
             continuation.finish(throwing: error)
@@ -178,7 +222,7 @@ public actor WiFiScanner {
             idleWaiters = []
             for waiter in waiters { waiter.resume() }
         }
-        guard scanner.model == .iX100 else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
+        guard scanner.model != nil else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
         guard let password = configuration.password ?? scanner.announcement.factoryPassword else {
             throw ScannerError.passwordRequired
         }
@@ -203,9 +247,10 @@ public actor WiFiScanner {
 
     // MARK: Session
 
-    private func session(_ parameters: VENS.IX100ScanParameters,
-                         _ continuation: AsyncThrowingStream<Page, Error>.Continuation) async throws {
-        guard scanner.model == .iX100 else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
+    private func session(_ job: Job, _ continuation: AsyncThrowingStream<Page, Error>.Continuation) async throws {
+        guard scanner.model == job.model else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
+        // The iX500 answers the end of a job only on a new connection, once the scan connection is closed.
+        endsJobOnNewConnection = job.model == .iX500
         guard let password = configuration.password ?? scanner.announcement.factoryPassword else {
             throw ScannerError.passwordRequired
         }
@@ -216,7 +261,11 @@ public actor WiFiScanner {
             // it (the status read, or the reply itself) fails or is cancelled.
             try await register(password: password)
             heartbeat = try await startHeartbeat()
-            try await scanPages(parameters, continuation)
+            switch job {
+            case .iX100(let parameters): try await scanPages(parameters, continuation)
+            case .iX500(let parameters, let includeBacks):
+                try await scanDuplexJob(parameters, includeBacks: includeBacks, continuation)
+            }
         } catch {
             failure = error
         }
@@ -292,8 +341,13 @@ public actor WiFiScanner {
         var jobEnded = true
         if jobOpen {
             jobEnded = false
-            if let stream = scanStream, (try? await command(stream, VENS.Command.endJob))?.isGood == true {
+            if !endsJobOnNewConnection, let stream = scanStream,
+               (try? await command(stream, VENS.Command.endJob))?.isGood == true {
                 jobEnded = true
+            }
+            if !jobEnded, let stream = scanStream {
+                await stream.close()
+                scanStream = nil
             }
             if !jobEnded, let stream = try? await openScanChannel() {
                 jobEnded = (try? await command(stream, VENS.Command.endJob))?.isGood == true
@@ -365,10 +419,168 @@ public actor WiFiScanner {
             } else {
                 configuration.onProgress?(.pageRead(page: index, bytes: image.count))
                 continuation.yield(Page(index: index, format: parameters.returnsTIFF ? .tiff : .jpeg,
-                                        data: Data(image)))
+                                        data: Data(image), side: .front, sheet: index))
                 index += 1
             }
             try Task.checkCancellation()
+        }
+    }
+
+    // MARK: The iX500
+
+    /// The iX500's job, per ScanSnack's notes (without the REQUEST SENSE Home sends after `D4`; the hardware
+    /// status comes from waiting for paper): start the job (`D5`), `D8`, the window (`E9`) and parameters
+    /// (`D4`); then for each sheet feed (`E0`), read the front (image index 2n) and the back (2n + 1), and read
+    /// the image information. A feed answering 3/80/03 with the feeder empty ends the job; `finishSession` sends
+    /// `D6` on a new connection. A new job is started before the one-byte image index could wrap.
+    private func scanDuplexJob(_ parameters: VENS.ScanParameters, includeBacks: Bool,
+                               _ continuation: AsyncThrowingStream<Page, Error>.Continuation) async throws {
+        var stream = try await openScanChannel()
+        scanStream = stream
+        guard try await waitForPaper(stream, timeout: configuration.firstSheetTimeout) else {
+            if !stopRequested { throw ScannerError.noSheet }
+            return
+        }
+        try await startDuplexJob(stream, parameters)
+        var sheet = 0, sheetsInJob = 0, index = 0
+        while !stopRequested {
+            if sheet > 0 {
+                guard try await waitForPaper(stream, timeout: configuration.nextSheetTimeout) else { return }
+            }
+            if sheetsInJob == VENS.maximumSheetsPerJob {
+                // Never start a job over one that could not be ended: stop, and let the clean-up try again (and
+                // not release the scanner if that fails too).
+                guard await finishJobOnNewConnection() else { throw ScannerError.commandFailed("EndJob", nil) }
+                stream = try await openScanChannel()
+                scanStream = stream
+                try await startDuplexJob(stream, parameters)
+                sheetsInJob = 0
+            }
+            let feed = try await command(stream, VENS.Command.startPaper)
+            if feed.isCheckCondition {
+                let sense = try await requestSense(stream)
+                if sense.paperProblem == .feederEmpty {
+                    // The end of the job, or the paper was taken out after the sensor saw it. On the first sheet,
+                    // paper still in the feeder means it did not feed: report the feed's sense, not an empty feeder.
+                    if sheet == 0 {
+                        let status = try await command(stream, VENS.Command.hardwareStatus, inputLength: 0x20)
+                        if VENS.hopperHasPaper(status.data) == true { throw ScannerError.paper(sense) }
+                        throw ScannerError.noSheet
+                    }
+                    return
+                }
+                throw sense.paperProblem != nil ? ScannerError.paper(sense) : ScannerError.commandFailed("StartPaper", sense)
+            } else if !feed.isGood {
+                throw ScannerError.unexpectedStatus("StartPaper", feed.status)
+            }
+            let imageIndex = sheetsInJob * 2
+            configuration.onProgress?(.reading(page: index))
+            let front = try await readDuplexSide(stream, back: false, imageIndex: imageIndex)
+            let back = try await readDuplexSide(stream, back: true, imageIndex: imageIndex + 1)
+            // ScanSnap Home reads the sheet's image information after both sides; its layout is not confirmed and
+            // nothing uses it yet, so its answer is not checked.
+            _ = try await command(stream, VENS.imageInfoCommand(imageIndex: imageIndex + 1), inputLength: 0x20)
+            for (side, image) in [(FujitsuUSB.Side.front, front), (.back, back)] where side == .front || includeBacks {
+                guard !image.isEmpty else {
+                    blankPagesSkipped += 1
+                    configuration.onProgress?(.blankSheetSkipped)
+                    continue
+                }
+                configuration.onProgress?(.pageRead(page: index, bytes: image.count))
+                continuation.yield(Page(index: index, format: .jpeg, data: Data(image), side: side, sheet: sheet))
+                index += 1
+            }
+            sheet += 1
+            sheetsInJob += 1
+            try Task.checkCancellation()
+        }
+    }
+
+    private func startDuplexJob(_ stream: any VENSStream, _ parameters: VENS.ScanParameters) async throws {
+        jobOpen = true
+        try await expectGood("StartJob", stream, VENS.Command.startJob, output: [UInt8](repeating: 0, count: 8),
+                             inputLength: 8)
+        try await expectGood("CancelRead", stream, VENS.Command.cancelRead)
+        try await expectGood("SetPreReadMode", stream, VENS.Command.setPreReadMode, output: VENS.windowBlock(parameters))
+        try await expectGood("SetParameters", stream, VENS.Command.setParameters, output: VENS.parameterBlock(parameters))
+    }
+
+    /// Closes the scan connection and ends the job on a new one, as the iX500 needs (it does not answer `D6` on
+    /// the connection that started the job). True if the job ended.
+    private func finishJobOnNewConnection() async -> Bool {
+        if let stream = scanStream {
+            await stream.close()
+            scanStream = nil
+        }
+        guard let stream = try? await openScanChannel() else { return false }
+        if (try? await command(stream, VENS.Command.endJob))?.isGood == true { jobOpen = false }
+        await stream.close()
+        return !jobOpen
+    }
+
+    /// Polls the iX500's feeder sensor (hardware status byte 3 bit 7 clear: paper in the feeder). It has no
+    /// loading step. Returns false on timeout.
+    private func waitForPaper(_ stream: any VENSStream, timeout: Duration) async throws -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        var lastStatus: [UInt8]?
+        configuration.onProgress?(.waitingForSheet)
+        while true {
+            let status = try await command(stream, VENS.Command.hardwareStatus, inputLength: 0x20)
+            guard status.isGood else { throw ScannerError.unexpectedStatus("HardwareStatus", status.status) }
+            let head = Array(status.data.prefix(4))
+            if head != lastStatus { configuration.onProgress?(.hardwareStatus(head)) }
+            lastStatus = head
+            guard let paper = VENS.hopperHasPaper(status.data) else {
+                throw ScannerError.protocolError(.truncated(expected: 4, actual: status.data.count))
+            }
+            // A stop asked for while waiting wins over paper that arrives at the same moment.
+            if stopRequested { return false }
+            if paper {
+                configuration.onProgress?(.sheetLoaded)
+                return true
+            }
+            if ContinuousClock.now >= deadline || stopRequested { return false }
+            try await Task.sleep(for: configuration.pollInterval)
+        }
+    }
+
+    /// Reads one side's JPEG: reads of `VENS.readLength` until CHECK CONDITION with end of medium. Each read's
+    /// data starts with the image index and a chunk number; a whole 300 dpi side has fitted in one read, and how
+    /// the chunk number counts further reads is not known, so only the index is checked.
+    private func readDuplexSide(_ stream: any VENSStream, back: Bool, imageIndex: Int) async throws -> [UInt8] {
+        var image: [UInt8] = []
+        let deadline = ContinuousClock.now + configuration.readTimeout
+        while true {
+            try Task.checkCancellation()
+            let reply = try await command(stream, VENS.readImageCommand(back: back, imageIndex: imageIndex),
+                                          inputLength: VENS.readLength, timeout: configuration.readTimeout)
+            // GOOD with nothing would be read again for ever.
+            if reply.isGood && reply.data.count <= 2 { throw ScannerError.commandFailed("ReadImage: no data", nil) }
+            func keep() throws {
+                guard !reply.data.isEmpty else { return }
+                guard reply.data.count >= 2, reply.data[0] == UInt8(imageIndex & 0xFF) else {
+                    throw ScannerError.commandFailed("ReadImage: data for another image", nil)
+                }
+                image += reply.data.dropFirst(2)
+            }
+            if reply.isGood {
+                try keep()
+                continue
+            }
+            guard reply.isCheckCondition else { throw ScannerError.unexpectedStatus("ReadImage", reply.status) }
+            let sense = try await requestSense(stream)
+            if sense.key == 3, sense.additionalCode == 0x80, sense.additionalQualifier == 0x13 {
+                // Not ready yet, as the iX500's USB reads answer (over Wi-Fi reads are said to wait instead); any
+                // data with it is not image.
+                guard ContinuousClock.now < deadline else { throw ScannerError.timedOut("ReadImage") }
+                try await Task.sleep(for: .milliseconds(100))
+                continue
+            }
+            guard sense.endOfMedium else {
+                throw sense.paperProblem != nil ? ScannerError.paper(sense) : ScannerError.commandFailed("ReadImage", sense)
+            }
+            try keep()
+            return image
         }
     }
 

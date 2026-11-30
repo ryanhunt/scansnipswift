@@ -22,7 +22,7 @@ top.
 
 | Model | USB | Wi-Fi | Notes |
 |---|---|---|---|
-| iX500 (the iX500 EE is not yet checked on hardware) | scans both sides with `USBScanner` (macOS; colour pages are the scanner's JPEGs); not yet through the iPad driver | protocol ported (`VENS`); the client does not support it yet | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
+| iX500 (the iX500 EE is not yet checked on hardware) | scans both sides with `USBScanner` (macOS; colour pages are the scanner's JPEGs); not yet through the iPad driver | scans both sides with `WiFiScanner.scan(_:includeBacks:)` (checked at 150 dpi; other resolutions not yet) | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
 | iX100 | scans with `USBScanner` (macOS; iPadOS on M-series iPads through `Drivers/ScanSnipUSBDriver`; ends ScanSnap Cloud's wait first) | scans with `WiFiScanner` (checked from a Mac, an iPhone and an iPad) | One sheet at a time, single-sided, battery. [Notes](docs/PROTOCOL-iX100-WiFi.md). |
 
 ## Packages
@@ -181,8 +181,8 @@ Things worth knowing (details in [docs/PROTOCOL-iX500-WiFi.md](docs/PROTOCOL-iX5
 - **Sessions expire.** Send a heartbeat probe (`VENS.heartbeatFlag`) at least every 10 seconds, or the
   scanner drops the session about 40 seconds after registering. `VENS.ControlCommand.release` ends it.
 - **The iX500 always scans colour, both sides.** Grey, single-sided output, cropping and blank-page removal
-  are done on the host. Over Wi-Fi, pages arrive as JPEGs rotated by 180° (per Scan's notes; over USB they come
-  upright). The iX100 does more itself: it crops the page,
+  are done on the host. Pages came upright over Wi-Fi and USB with the sheet loaded top edge first (ScanSnack's
+  notes say rotated by 180° over Wi-Fi). The iX100 does more itself: it crops the page,
   picks the resolution and colour on automatic settings (`VENS.IX100ScanParameters`), and sends black and
   white as a Group 4 TIFF.
 - **One client at a time.** While ScanSnap Home or another computer holds the scanner, registration
