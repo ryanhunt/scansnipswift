@@ -45,7 +45,7 @@ it. `USBScanner` runs on that channel unchanged.
 ## Where it works
 
 - **iPads with an M-series chip** (iPad Pro M1 and later, iPad Air M1 and later), iPadOS 16 or later.
-- **Not iPhone**, USB-C or not: Apple does not support DriverKit there. Use Wi-Fi (`WiFiScanner`).
+- **Not iPhone**, USB-C or not: Apple does not support DriverKit there. Checked on iOS 27.2.1 (2026-11-30): the demo built for iPhone signs and installs, but iOS offers no Settings > General > Drivers entry. Use Wi-Fi (`WiFiScanner`).
 - **Not iPads with an A-series chip.**
 
 ## What it does
