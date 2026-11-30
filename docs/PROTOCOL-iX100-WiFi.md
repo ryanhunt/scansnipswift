@@ -619,6 +619,13 @@ was held the same way by the same Mac on 55265:
   again with no new registration; Ctrl-C released it. The scanner was in Cloud mode throughout (the user saw it
   set); discovery showed `00800007` before registering, as in the runs on USB power.
 
+- **Rechecked after the standby fixes** (2026-12-01, `main` at 0366487, ryanhunt/scansnipswift#45; battery 100%).
+  `scansnip listen --scan --trace`, a marked slip loaded: the press (counter 2) was followed by the hardware-status
+  read on its own connection, closed before the scan opened its own (no overlap), and the page came back 4.0 s after
+  the notice. The job ended 10 s later with no next sheet, the session stood by, and Ctrl-C released it (control
+  `0x12`); `scansnip info` was answered straight after, not busy. A stop between the notice and the status read and
+  a notice from a new address are covered by simulator tests only.
+
 **A long receipt stops with a jam** (same day, on battery at 90%, byte 18 of the hardware status `5a`). A receipt
 longer than 37 cm, loaded and started with the button (colour, 150 dpi, the automatic block with its 895 mm window):
 the read answered CHECK CONDITION 3/80/01 (jam, or a page longer than the maximum) 11.4 s after the press, with no

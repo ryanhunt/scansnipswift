@@ -91,7 +91,8 @@ In rough order of what an app needs most.
 2. **The Scan button [HW]:** over Wi-Fi, `WiFiScanner.standby(scanOnButton:)` (experimental) works on the iX500
    and the iX100 (2026-11-30, the iX100 in Cloud mode); the iX100 also on battery and twice in one
    session; holding the iX500's button scans a long page (500 mm checked). The demo app's "Scan with the
-   scanner's button" does it (checked on an iPhone 15 Pro with the iX100, 2026-11-30). Still to do: the
+   scanner's button" does it (checked on an iPhone 15 Pro with the iX100, 2026-11-30). Rechecked on both after #45's standby fixes (2026-12-01): a button scan, standing by again,
+   and the release on Ctrl-C; a stop mid-status-read and a scanner on a new address are simulator-tested only. Still to do: the
    iX100 with long paper: a 37 cm+ receipt jammed (3/80/01) for this package and for the iOS app alike, with the
    same settings (the iX500 scans it whole); a long sheet of ordinary paper is not yet tried. Over USB, hardware-status polling (byte 4, mask 0x21 on the iX500, per Scan).
 3. **Shipping on iOS:**

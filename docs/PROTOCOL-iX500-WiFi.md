@@ -763,6 +763,15 @@ page came back whole at 150 dpi, 1304 × 2952 (500 mm) on both sides, 5.8 s afte
 the automatic window (373 mm) would not have held it. Not yet checked: what the iX500 does with a page longer than
 the automatic window when the button is only pressed, and pages near 863 mm.
 
+**Rechecked after the standby fixes** (2026-12-01, `main` at 0366487, ryanhunt/scansnipswift#45). `scansnip listen
+--scan --trace` registered with the factory password (the scanner's Wi-Fi had been reset since the last run), a
+marked slip in the feeder. The press (counter 2) was followed by the hardware-status read on its own connection,
+closed before the scan opened its own; no two scan connections were open at once. Both sides came back 3.1 s after
+the notice, the front upright; the job ended 10 s later when the feeder stayed empty, the session stood by, and
+Ctrl-C released it (control `0x12`); `scansnip info` was answered straight after. Not checked on hardware: a stop
+between the notice and the status read (the scan must not start), and a notice from a new address after a DHCP
+change (`StandbyEvent.noticeFromAnotherAddress`); simulator tests cover both.
+
 ### Blank pages: on the computer over USB, on the scanner over Wi-Fi (2026-11-30)
 
 Two USB captures of ScanSnap Home for Windows and the iX500 (firmware 0U00), each scanning one completely blank
