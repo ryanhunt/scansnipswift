@@ -104,7 +104,9 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
       the mode (`WifiMode`, the scanner's own access point), and an iX100.
    3. The first write over USB, cable attached: re-apply the settings read in step 1, a `0x1006` built from
       `[wlan]`'s `Essid`, `ApAuth`, `ApCiphers` and `SecKey` (no passphrase needed), then check the settings
-      file is unchanged.
+      file is unchanged. Done on the iX500 (2026-11-30): `USBScanner.reapplyNetwork()`, `scansnip usb wifi
+      --reapply`; back on Wi-Fi at the same address. Next: joining another network (the passphrase encoded with
+      the iX500 key), with a way back over USB if the join fails.
    4. On the iX500: read the host table, `REG` without `CLR`, read it again, restore it.
 7. **Scan button:** UDP notices over Wi-Fi (`VENS.Notice`), hardware-status polling over USB (byte 4, mask
    0x21 on the iX500, per Scan).

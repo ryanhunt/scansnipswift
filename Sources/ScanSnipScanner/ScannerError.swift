@@ -32,6 +32,8 @@ public enum ScannerError: Error, Sendable, Equatable {
     /// A USB diagnostic command or a Wi-Fi setup read answered with something other than what its layout allows
     /// (the command is named).
     case unexpectedReply(String)
+    /// A Wi-Fi setup change was not made, before anything was written (the reason is given).
+    case setupRefused(String)
 }
 
 /// Runs a wire-format call, turning its `VENSError` into `ScannerError.protocolError`.

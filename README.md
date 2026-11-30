@@ -121,7 +121,9 @@ while it runs, so quit ScanSnap Home first.
 computers are paired. The scanner's password (`password`) and its Wi-Fi keys (`settings.secret("SecKey", in:
 "wlan")`, `"ap"` for its own access point) come back decoded, so treat the result as secret and never log it.
 Checked on an iX500 (2026-11-30); not yet on the iX100 over USB. The decoded password is the one a Wi-Fi
-registration takes (checked on that iX500).
+registration takes (checked on that iX500). `reapplyNetwork()` joins the network the iX500 is already
+set up for again, the one write so far (only a WPA2/AES network; the scanner leaves Wi-Fi for a few seconds):
+checked on an iX500, which came back on Wi-Fi with its settings unchanged.
 
 Over Wi-Fi, `WiFiScanner.readNetworkSetup(listNetworks:)` reads the same setup from an iX100 (control command
 0x40) and changes nothing; there is no host table over Wi-Fi. The scanner gives it to any client that knows its

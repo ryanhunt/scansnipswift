@@ -3,8 +3,8 @@ extension FujitsuUSB {
     /// `SETUP NET CMD   ` commands each followed by RECEIVE DIAGNOSTIC (polled while the scanner is busy), then
     /// `SETUP NET END   `. Layouts from USB captures of ScanSnap Home for Windows setting up an iX500 (firmware
     /// 0U00, 2026-11-29); docs/PROTOCOL-iX500-WiFi.md, "Over USB: Wi-Fi setup and pairing". `USBScanner`'s
-    /// `readNetworkSetup(listNetworks:)` sends them. Only reads are here: the join (`0x1006`) and other writes can
-    /// cut the scanner off its network.
+    /// `readNetworkSetup(listNetworks:)` and `reapplyNetwork()` send them. The reads, and one write: the join
+    /// (`0x1006`), which can cut the scanner off its network if given the wrong network or key. No other writes.
     public enum NetworkSetup {
         /// SEND DIAGNOSTIC data that opens the session (answered by 1 byte, `00`).
         public static let start: [UInt8] = Array("SETUP NET START ".utf8)
@@ -77,12 +77,56 @@ extension FujitsuUSB {
         /// The SEND DIAGNOSTIC data of a read: `commandName`, then the header with no payload: big-endian 16 at 0
         /// (16 plus the payload's length), the opcode at 4 and the length of data wanted at 16, little-endian.
         public static func request(_ opcode: Opcode, dataLength: Int) -> [UInt8] {
+            command(opcode.rawValue, dataLength: dataLength, payload: [])
+        }
+
+        /// `commandName`, the header (big-endian 16 + the payload's length at 0, the opcode at 4, `dataLength` at 16)
+        /// and the payload.
+        static func command(_ opcode: UInt32, dataLength: Int, payload: [UInt8]) -> [UInt8] {
             precondition(dataLength >= 0 && dataLength <= Int(UInt32.max), "A data length is a u32")
+            precondition(payload.count <= 0xFFFF - 16, "A payload's length fits 16 bits with the 16")
             var header = [UInt8](repeating: 0, count: headerLength)
-            header[1] = 0x10
-            header.replaceSubrange(4..<8, with: littleEndian(opcode.rawValue))
+            header[0] = UInt8((16 + payload.count) >> 8)
+            header[1] = UInt8((16 + payload.count) & 0xFF)
+            header.replaceSubrange(4..<8, with: littleEndian(opcode))
             header.replaceSubrange(16..<20, with: littleEndian(UInt32(dataLength)))
-            return commandName + header
+            return commandName + header + payload
+        }
+
+        // MARK: Joining a network
+
+        /// The opcode that joins a network (a write: the scanner leaves its network for the one given and rewrites
+        /// its settings file). Answered busy while it joins (3.5 s in ScanSnap Home's captures), then done with no data.
+        public static let joinOpcode: UInt32 = 0x1006
+        /// The RECEIVE DIAGNOSTIC length ScanSnap Home asks for the join's reply: the header alone.
+        public static let joinReplyLength = 20
+        /// The join's payload length.
+        public static let joinPayloadLength = 248
+
+        /// The join's payload: SSID (36 bytes at 0), authentication (8 at 36) and cipher (8 at 44) as text, the
+        /// key already encoded (192 at 52: three digits a character, as `SecKey` holds it), each NUL-padded, then a
+        /// u32 0. Nil if a field does not fit with a NUL after it, or the key is not whole three-digit groups.
+        public static func joinPayload(ssid: String, authentication: String, cipher: String, encodedKey: String)
+            -> [UInt8]? {
+            let fields: [(String, Int)] = [(ssid, 36), (authentication, 8), (cipher, 8), (encodedKey, 192)]
+            guard fields.allSatisfy({ $0.0.utf8.count < $0.1 }), !ssid.isEmpty,
+                  encodedKey.utf8.count % 3 == 0, encodedKey.utf8.allSatisfy({ (48...57).contains($0) }) else {
+                return nil
+            }
+            var payload: [UInt8] = []
+            for (text, length) in fields {
+                payload += Array(text.utf8) + [UInt8](repeating: 0, count: length - text.utf8.count)
+            }
+            payload += [0, 0, 0, 0]
+            assert(payload.count == joinPayloadLength)
+            return payload
+        }
+
+        /// The SEND DIAGNOSTIC data of a join: the header (big-endian 264 at 0, `06 10 00 00`, 248 at 16) and
+        /// `payload`.
+        public static func joinRequest(_ payload: [UInt8]) -> [UInt8] {
+            precondition(payload.count == joinPayloadLength, "A join payload is 248 bytes")
+            return command(joinOpcode, dataLength: payload.count, payload: payload)
         }
 
         /// The RECEIVE DIAGNOSTIC length for a reply carrying `dataLength` bytes of data.
@@ -203,6 +247,18 @@ extension FujitsuUSB {
             /// The value of `key` in the first section named `section`, if both exist.
             public func value(_ key: String, in section: String) -> String? {
                 sections.first { $0.name == section }?.entries.first { $0.key == key }?.value
+            }
+
+            /// The join that re-applies the network these settings are for: `[wlan]`'s `Essid`, `ApAuth`, `ApCiphers`
+            /// and `SecKey`, exactly as ScanSnap Home sent them when applying the same network again (the payloads were
+            /// equal, 2026-11-30). Nil if there is no network or a field does not fit.
+            public var rejoinPayload: [UInt8]? {
+                guard let ssid = value("Essid", in: "wlan"), let authentication = value("ApAuth", in: "wlan"),
+                      let cipher = value("ApCiphers", in: "wlan"), let key = value("SecKey", in: "wlan") else {
+                    return nil
+                }
+                return NetworkSetup.joinPayload(ssid: ssid, authentication: authentication, cipher: cipher,
+                                                encodedKey: key)
             }
 
             /// An encoded value decoded (`decodeSecret`): `PwdCode` in `conn` is the scanner's password (the one Wi-Fi
