@@ -65,7 +65,7 @@ random locally administered one). The registration reply is 20 bytes with `00 06
 | Command | Body | Reply |
 |---|---|---|
 | 0x30 status | none | u32 3 (2 right after power-on), then `02 00`, flags (`80`; `c0` with the battery at 6%, so 0x40 is probably "battery low") and the battery level in percent: `VENS.ControlStatus` |
-| 0x40 | 4100 bytes: a big-endian u32 length 0x1000, then a 4096-byte block starting with the opcode as a little-endian u32 (`0a 00 00 00`), … | 4100 bytes; with opcode 0x0A the ASCII version `02.02`. open-scansnap reads the same network-setup version over USB (`SETUP NET CMD`, opcode 0x0A). ScanSnap Manager calls 0x40 EXEC WIFI TOOL CMD (see "What ScanSnap Manager's files say"). Not explored further. |
+| 0x40 Wi-Fi setup | 4100 bytes: a big-endian u32 0x1000, then the `SETUP NET CMD` header's opcode and data length (`VENS.WiFiTool.request`) | 4100 bytes in the USB reply's layout; see "Wi-Fi setup over Wi-Fi (control 0x40)". ScanSnap Manager calls 0x40 EXEC WIFI TOOL CMD |
 | 0x12 release | none | a bare 16-byte frame, status 0 |
 
 ## Scan channel (TCP 53218)
@@ -421,6 +421,67 @@ version"; name the status reply's fields (Wi-Fi status, battery status, battery 
 strength); and log the discovery reply's fields in an order suggesting offset 36 holds four bytes: set mode,
 Wi-Fi mode, cloud status and device status.
 
+## Wi-Fi setup over Wi-Fi (control 0x40)
+
+Checked on 2026-11-30 from a Mac, firmware `0V00`, with `WiFiScanner.readNetworkSetup(listNetworks:)` (`scansnip
+wifi-setup`), twice: once without and once with the list of networks. Only the reads ScanSnap Home sends the iX500
+over USB were sent (docs/PROTOCOL-iX500-WiFi.md, "Over USB: Wi-Fi setup and pairing"): opcodes `0x0A`, `0x01`,
+`0x02`, `0x07` and `0x06`. No writes and no other opcodes.
+
+**Request.** The layout comes from the ScanSnap iOS app's own `0x40` (opcode `0x0A`, in both iX100 captures of
+2026-11-27; `VENS.WiFiTool.request` gives those 4100 bytes exactly) and the USB command's header. The body is the
+USB `SETUP NET CMD` header with its first four bytes replaced, zero-padded:
+
+| Body offset | Size | Value |
+|---|---|---|
+| 0 | 4 | `00 00 10 00`: big-endian 0x1000, the length of the block that follows |
+| 4 | 4 | Opcode, little-endian (as over USB) |
+| 8 | 8 | 0 |
+| 16 | 4 | Length of the data wanted, little-endian (as over USB: 16 for `0x0A`, 0 for `0x01`, the file's length for `0x02`, 560 for `0x07`, 1928 for `0x06`) |
+| 20 | 4080 | 0 (a payload would go here; none for these reads) |
+
+ScanSnap Manager's names for the block's 16-byte header are opcode, offset and size, the fourth unnamed; which
+names the 0 fields and which the data length is not known.
+
+**Reply.** 4116 bytes: the 16-byte server header with status 0, then a 4100-byte body in the USB reply's layout
+(`VENS.WiFiTool.reply` hands it to `FujitsuUSB.NetworkSetup.Reply`): `00 00 10 00` (where USB has the busy byte),
+the opcode echoed at 4, zeros at 8 and 12, the data length at 16 and the data from 20, zero-padded. Each read is a
+control command of its own: a new connection, sent the moment the greeting arrives, after registering.
+
+**Session.** No Wi-Fi counterpart of `SETUP NET START` or `SETUP NET END` is known (Manager's files name only EXEC
+WIFI TOOL CMD for Wi-Fi, and the iOS app sends `0x0A` alone), so none was sent. Every read answered without one.
+The sequence was: register (mobile, factory password), status, the reads, release.
+
+**What came back.** The same layouts as the iX500's over USB:
+
+- `0x0A`: `02.02`, as on the iX500.
+- `0x01` and `0x02`: the settings file (below).
+- `0x07`: the 560-byte network state; byte 116 was 1 (on its network). It took about a second.
+- `0x06`: the networks seen, in the same 60-byte entries (`WPA2`/`AES` and `OPEN`/`NONE`, strongest first). The
+  scanner held the reply about 1.8 s while it looked, then answered on the same connection; no busy reply came,
+  where over USB the host polls.
+
+Afterwards the scanner still answered discovery and stayed on its network.
+
+**The settings file** has the iX500's sections, in the order `[system]`, `[conn]`, `[ap]`, `[wlan]`, then
+`[wlan2]` to `[wlan5]`, all empty (room for more networks, presumably). Differences from the iX500's keys: the
+`[wlan…]` sections have `EeCertName`, and `[wlan2]` to `[wlan5]` have no IPv6 keys. `[wlan]` named its
+authentication and cipher `MIX` and `AUTO`, words `0x06` does not use; `WifiMode` was 2.
+
+**Secrets over Wi-Fi.** `PwdCode` decodes with the iX500 key to the factory password (the serial's last four), and
+in both `[wlan]` and `[ap]` the decoded `SecKeyHex` is the WPA2 pre-shared key of the decoded `SecKey` (checked as
+on the iX500, without reading the keys). So any client that registers with the scanner's password, the factory
+one unless it was changed, can read the key of the network the scanner joins, over Wi-Fi and with no USB. The
+factory password is the last four characters of the serial, which the scanner announces in its discovery name to
+anyone on the network. An app using this must treat the reading as secret.
+
+**ScanSnap Cloud.** The scanner is in Cloud mode and had just been turned on, which starts the wait for the cloud
+(its Scan button was purple when this was planned; it was not looked at again). The reads answered all the same,
+where over USB paper commands answer 3/80/33 during the wait, even inside a `SETUP NET START` session.
+
+Not tried: `0x05` (read a file by path) and `0x09`, writes, the host table over Wi-Fi (no Wi-Fi command for it is
+known), and `0x40` on the iX500 (open-scansnap's notes say ScanSnap Home's network setup calls do nothing on it).
+
 ## What ScanSnap Manager's files say
 
 Facts read on 2026-11-29 from ScanSnap Manager 7.2.70 for Mac and its Wi-Fi setup tool, for interoperability:
@@ -471,7 +532,8 @@ the 5-minute battery default and `01` means on.
 **Wi-Fi setup.** Control command 0x40 is EXEC WIFI TOOL CMD. Manager's block is 4096 bytes: a 16-byte header
 of four u32 (its names: opcode, offset and size; the fourth is unnamed) and 4080 bytes of data. On the wire the
 block follows a big-endian u32 length (0x1000), 4100 bytes in all, with the opcode first, little-endian
-(inferred from the bytes we sent); opcode 0x0A asks for the functional version. Field sizes in the type names:
+(inferred from the bytes we sent); opcode 0x0A asks for the functional version. The layout is now worked out:
+see "Wi-Fi setup over Wi-Fi (control 0x40)". Field sizes in the type names:
 SSID 33 bytes, security 7, cipher 5, key 193, and IPv4 settings as a flag and three 16-character strings, which
 suggests text values. The host table has room for 31 computers (from a type name; medium confidence). Over USB the same commands go through SEND DIAGNOSTIC (`SETUP NET START`, `SETUP NET CMD`, `SETUP NET
 END`), next to the host-table ones (`REG HOSTID DATA`, `CLR HOSTID ADATA`, `GET HOSTID LEN`, `GET HOSTID
@@ -500,10 +562,12 @@ access point answers; 802.11b/g/n. Tool timeouts: WPS 185 s, network 30 s, searc
    resolution, page sizes other than A4, the meaning of the constant bytes, and which one turns blank-page
    removal off (capture the app with "remove blank pages" off).
 2. The two bytes in front of a continuation read's copied segments (`13 8f`, `8e b8`).
-3. Whether the iX500 accepts a mobile registration (reserve mode 1) the same way.
+3. Answered: the iX500 accepts a mobile registration too (docs/PROTOCOL-iX500-WiFi.md, "Over Wi-Fi",
+   2026-11-30).
 4. What −6 means exactly, and what the iX100 returns to a paired host.
 5. The discovery state word `0x00800007`, the `SAV2` probe, and status word 2 versus 3.
-6. Control command 0x40's other opcodes, and the opcode of RESET CONSUMABLES INFO.
+6. Control command 0x40's other opcodes (0x05 and 0x09 were not sent; writes are not to be tried blind), whether
+   it reads the host table, whether the iX500 answers it, and the opcode of RESET CONSUMABLES INFO.
 7. The iX100's own access-point mode (the scanner as the network).
 8. USB: the scan sequence with Fujitsu's SCSI set, and what byte 4 of the hardware status (`80` on USB,
    `00` over Wi-Fi) means.

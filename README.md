@@ -103,6 +103,12 @@ for try await page in await scanner.scan() {
 await channel.close()
 ```
 
+With more than one ScanSnap plugged in, pick one: `IOUSBHostChannel.connected()` lists them without opening any
+(product ID, model, and `locationID`, the port), and `open(productIDs: ScanSnapModel.iX100.usbProductIDs)` or
+`open(locationID:)` opens that one. The scanners give no USB serial number, so two of the same model are told apart
+by port. The tool takes `scansnip usb --model ix100|ix500` or `--location <location>`, and refuses to guess when
+more than one could match.
+
 On the iX500 each sheet gives two pages, front then back (`page.side`, `page.sheet`; `includeBacks = false` drops
 the backs). Colour pages are JPEG files (`page.format == .jpeg`), compressed by the scanner as for ScanSnap Home;
 grey and black and white are made on the device from them. Pages come out upright over USB. Stopping before the
@@ -120,9 +126,14 @@ while it runs, so quit ScanSnap Home first.
 (`settings`, sections of `key=value`), whether the scanner is on its network, the networks it sees and how many
 computers are paired. The scanner's password (`password`) and its Wi-Fi keys (`settings.secret("SecKey", in:
 "wlan")`, `"ap"` for its own access point) come back decoded, so treat the result as secret and never log it.
-Checked on an iX500 (2026-11-30); not yet on the iX100. `reapplyNetwork()` joins the network the iX500 is already
+Checked on an iX500 (2026-11-30); not yet on the iX100 over USB. `reapplyNetwork()` joins the network the iX500 is already
 set up for again, the one write so far (only a WPA2/AES network; the scanner leaves Wi-Fi for a few seconds):
 checked on an iX500, which came back on Wi-Fi with its settings unchanged.
+
+Over Wi-Fi, `WiFiScanner.readNetworkSetup(listNetworks:)` reads the same setup from an iX100 (control command
+0x40) and changes nothing; there is no host table over Wi-Fi. The scanner gives it to any client that knows its
+password, which is the serial's last four unless changed, and the settings file includes the key of the network
+it joins: treat the result as secret. Checked on an iX100 (firmware 0V00, 2026-11-30).
 
 On an iPad, iPadOS gives apps no USB access of their own: the app embeds the driver extension in
 [Drivers/ScanSnipUSBDriver](Drivers/ScanSnipUSBDriver/README.md), the user turns it on in Settings > General >
@@ -172,7 +183,7 @@ Things worth knowing (details in [docs/PROTOCOL-iX500-WiFi.md](docs/PROTOCOL-iX5
 
 - **No pairing needed for a mobile registration.** The ScanSnap iOS app registers with reserve mode 1 and
   no host ID (`Registrant.mobile`), and the scanner checks only the password. Checked on the iX100 from a
-  Mac and an iPhone; not yet on the iX500.
+  Mac and an iPhone, and on the iX500 from a Mac (2026-11-30).
 - **Paired hosts are set up over USB.** Only USB commands add a computer to the iX500's host table, and
   pairing removes every other computer. ScanSnap Home's host ID for a Mac is its `en1` MAC shifted left 16
   bits (`VENS.hostID(mac:)`).

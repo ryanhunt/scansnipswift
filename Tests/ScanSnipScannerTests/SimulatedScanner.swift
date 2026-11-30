@@ -60,6 +60,10 @@ actor SimulatedScanner {
     var failEndJob = false
     /// Close each datagram socket from the scanner's side after this many heartbeats on it.
     var closeSocketsAfterHeartbeats: Int?
+    /// The settings file the Wi-Fi setup read (control command 0x40, opcode 2) returns.
+    var setupSettings = "[system]\nScannerName=test\nWifiMode=0\n[conn]\nPwdMode=0\n"
+    /// Answer 0x40 in the USB busy reply's shape (`01`, then zeros), which has not been seen over Wi-Fi.
+    var busyWiFiTool = false
     private var lateReply: (() -> Void)?
     /// Hold the next iX100 hardware status poll until `releaseStatus()`, so a test can act while the client
     /// waits on it.
@@ -137,6 +141,10 @@ actor SimulatedScanner {
         dropStatus = drop
     }
 
+    func setBusyWiFiTool(_ busy: Bool) {
+        busyWiFiTool = busy
+    }
+
     func setFailEndJob(_ fail: Bool) {
         failEndJob = fail
     }
@@ -200,9 +208,47 @@ actor SimulatedScanner {
             stream.inbound.append(VENS.bigEndian(UInt32(32)) + VENS.magic + [UInt8](repeating: 0, count: 8)
                                   + [0, 0, 0, 3, 2, 0, batteryPercent < 10 ? 0xC0 : 0x80, batteryPercent]
                                   + [UInt8](repeating: 0, count: 8))
+        case VENS.ControlCommand.wifiTool.rawValue:
+            let opcode = body.count >= 8 ? body[4] : 0
+            events.append(String(format: "wifi-tool %02X", opcode))
+            guard let reply = wifiToolReply(opcode: opcode, body: body) else { return stream.closeFromScanner() }
+            stream.inbound.append(VENS.bigEndian(UInt32(16 + reply.count)) + VENS.magic + [UInt8](repeating: 0, count: 8)
+                                  + reply)
         default:
             stream.closeFromScanner()
         }
+    }
+
+    /// The body of the answer to a 0x40 read, as the iX100 answers opcode 0x0A: `00 00 10 00`, the opcode, 8 zero
+    /// bytes, the data length, then the data, zero-padded to 4100 bytes. Nil (no answer) for other opcodes.
+    private func wifiToolReply(opcode: UInt8, body: [UInt8]) -> [UInt8]? {
+        guard body.count == VENS.WiFiTool.bodyLength else { return nil }
+        if busyWiFiTool { return [1] + [UInt8](repeating: 0, count: VENS.WiFiTool.bodyLength - 1) }
+        let asked = Int(body[16]) | Int(body[17]) << 8
+        func padded(_ bytes: [UInt8]) -> [UInt8] { bytes + [UInt8](repeating: 0, count: max(0, asked - bytes.count)) }
+        let settings = Array(setupSettings.utf8)
+        let data: [UInt8]
+        switch opcode {
+        case 0x0A: data = padded(Array("02.02".utf8))
+        case 0x01: data = [UInt8(settings.count & 0xFF), UInt8(settings.count >> 8), 0, 0]
+        case 0x02: data = padded(settings)
+        case 0x07:
+            var state = [UInt8](repeating: 0, count: 560)
+            state[116] = 1
+            data = state
+        case 0x06:
+            var entry = [UInt8](repeating: 0, count: 60)
+            entry.replaceSubrange(0..<4, with: Array("home".utf8))
+            entry.replaceSubrange(36..<40, with: Array("WPA2".utf8))
+            entry.replaceSubrange(44..<47, with: Array("AES".utf8))
+            entry.replaceSubrange(52..<56, with: [0xC4, 0xFF, 0xFF, 0xFF]) // -60
+            entry[56] = 2
+            data = padded([1, 0, 0, 0, 1, 0, 0, 0] + entry)
+        default: return nil
+        }
+        let header: [UInt8] = [0, 0, 0x10, 0, opcode, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                               UInt8(data.count & 0xFF), UInt8(data.count >> 8), 0, 0]
+        return header + data + [UInt8](repeating: 0, count: VENS.WiFiTool.bodyLength - header.count - data.count)
     }
 
     private func scsi(_ frame: [UInt8], stream: SimulatedStream) {
