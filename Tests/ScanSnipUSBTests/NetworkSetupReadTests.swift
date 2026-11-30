@@ -213,12 +213,12 @@ actor SimulatedSetupScanner: SCSIChannel {
 
     @Test func joinsAHotspotNamedWithACurlyApostrophe() async throws {
         let device = SimulatedSetupScanner()
-        await device.setSeenName("Bruce Wayne's BatPhone")
-        _ = try await USBScanner(channel: device).joinNetwork(ssid: "Bruce Wayne\u{2019}s BatPhone",
+        await device.setSeenName("Sam's Phone")
+        _ = try await USBScanner(channel: device).joinNetwork(ssid: "Sam\u{2019}s Phone",
                                                               passphrase: "12345678")
         // The join carries the name as the scanner listed it, straight apostrophe and all.
         #expect(await device.joins == [FujitsuUSB.NetworkSetup.joinPayload(
-            ssid: "Bruce Wayne's BatPhone", authentication: "WPA2", cipher: "AES",
+            ssid: "Sam's Phone", authentication: "WPA2", cipher: "AES",
             encodedKey: "157142181164147179150188")])
     }
 

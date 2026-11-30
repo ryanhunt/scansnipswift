@@ -280,7 +280,7 @@ extension FujitsuUSB {
 
             /// The network in `networks` that `name` names: one with exactly that name, else the only name that
             /// differs from it just in the style of its apostrophes and quotes. An iPhone's hotspot is named after the
-            /// device, whose name has a curly apostrophe (`’`), but the iX500 listed `Bruce Wayne's BatPhone` with a
+            /// device, whose name has a curly apostrophe (`’`), but the iX500 listed one such hotspot with a
             /// straight one (`27`, 2026-11-30), so a name copied from the phone would not match exactly. Join with
             /// the returned network's `ssid`, the scanner's own bytes. Nil if none matches, or if several different
             /// names match loosely. (Swift's `==` already treats composed and decomposed accents as equal.)
