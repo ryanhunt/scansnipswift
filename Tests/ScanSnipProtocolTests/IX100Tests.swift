@@ -1,7 +1,8 @@
 import Testing
 @testable import ScanSnipProtocol
 
-/// `D4` blocks the ScanSnap iOS app sent to an iX100 (firmware 0V00) on 2026-11-27, copied from the captures.
+/// `D4` blocks the ScanSnap iOS app sent to an iX100 (firmware 0V00) on 2026-11-27, copied from the captures, and
+/// on 2026-11-30 with "Remove blank pages" off (the last one: byte 8 `80` where the others have `e0`).
 /// They hold scan settings only, no identifiers.
 private let capturedBlocks: [(VENS.IX100ScanParameters, String)] = [
     (.init(),
@@ -33,6 +34,10 @@ private let capturedBlocks: [(VENS.IX100ScanParameters, String)] = [
      "000100008000c1c1e0c8a080800000000000000000000000000000000000003000100000000005820b00000026d00000"
         + "36d004000000010101000000000000000000000000000000000000000000000001100000000002820b00000026d00000"
         + "36d0040000000101010000000000000000000000000000000000000000000000"),
+    (.init(resolution: .dpi200, removesBlankPages: false),
+     "000101018001c1c180c880808000008100000000000000000000000000000030001000c800c805820b00000028800000"
+        + "a543040000000101010000000000000000000000000000000000000000000000011000c800c802820b00000028800000"
+        + "a543040000000101010000000000000000000000000000000000000000000000"),
 ]
 
 private func bytes(_ hex: String) -> [UInt8] {
@@ -94,6 +99,17 @@ private func bytes(_ hex: String) -> [UInt8] {
         #expect(VENS.iX100ContinuationPrefixLength(Array("II*\u{0}".utf8)) == nil)
         // An APP0 that claims 16 bytes but is cut short: malformed, so no length (it used to give 20).
         #expect(VENS.iX100ContinuationPrefixLength([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]) == nil)
+    }
+
+    @Test func blankPageRemovalIsByteEight() {
+        // On by default, as in the app; off changes byte 8 from 0xE0 to 0x80 and nothing else.
+        #expect(VENS.IX100ScanParameters().removesBlankPages)
+        for colorMode in VENS.IX100ScanParameters.ColorMode.allCases {
+            let on = VENS.iX100ParameterBlock(.init(colorMode: colorMode))
+            let off = VENS.iX100ParameterBlock(.init(colorMode: colorMode, removesBlankPages: false))
+            #expect(on[8] == 0xE0 && off[8] == 0x80)
+            #expect(on.indices.filter { on[$0] != off[$0] } == [8])
+        }
     }
 
     @Test func onlyBlackAndWhiteReturnsTIFF() {

@@ -28,6 +28,12 @@ final class ScanModel: ObservableObject {
     /// The address to try first; filled in from the remembered scanner, and editable.
     @Published var host: String
     @Published var colorMode: VENS.IX100ScanParameters.ColorMode = .automatic
+    /// Have the scanner drop blank pages over Wi-Fi (`removesBlankPages`): on the iX100 every blank sheet, on the
+    /// iX500 every blank side, such as a receipt's back. On by default, as in ScanSnap's apps; saved, and settable at
+    /// launch with `-removeBlankPages NO`.
+    @Published var removeBlankPages = UserDefaults.standard.object(forKey: "removeBlankPages") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(removeBlankPages, forKey: "removeBlankPages") }
+    }
     /// The scanner's password, if it is not the factory one (a renamed scanner hides its serial, so the factory
     /// password cannot be worked out). Kept in the keychain, never logged.
     @Published var password: String = Keychain.password ?? "" {
@@ -159,8 +165,9 @@ final class ScanModel: ObservableObject {
         standingBy = true
         UIApplication.shared.isIdleTimerDisabled = true
         let mode = colorMode
+        let removeBlanks = removeBlankPages
         scanTask = Task {
-            await runStandby(host: host, mode: mode)
+            await runStandby(host: host, mode: mode, removeBlanks: removeBlanks)
             busy = false
             standingBy = false
             buttonScanRunning = false
@@ -175,8 +182,9 @@ final class ScanModel: ObservableObject {
         busy = true
         UIApplication.shared.isIdleTimerDisabled = true
         let mode = colorMode
+        let removeBlanks = removeBlankPages
         scanTask = Task {
-            await run(host: host, mode: mode)
+            await run(host: host, mode: mode, removeBlanks: removeBlanks)
             busy = false
             UIApplication.shared.isIdleTimerDisabled = false
             if backgroundTask != .invalid { write("Scan finished in the background") }
@@ -273,12 +281,12 @@ final class ScanModel: ObservableObject {
         return scanner
     }
 
-    private func runStandby(host: String, mode: VENS.IX100ScanParameters.ColorMode) async {
+    private func runStandby(host: String, mode: VENS.IX100ScanParameters.ColorMode, removeBlanks: Bool) async {
         guard let scanner = await find(host: host) else { return }
         let settings: WiFiScanner.ButtonScan
         switch scanner.model {
-        case .iX100: settings = .iX100(.init(colorMode: mode))
-        case .iX500: settings = .iX500(.init(resolution: 300))
+        case .iX100: settings = .iX100(.init(colorMode: mode, removesBlankPages: removeBlanks))
+        case .iX500: settings = .iX500(.init(resolution: 300, removesBlankPages: removeBlanks))
         default: return write("This scanner is not supported.")
         }
         var configuration = WiFiScanner.Configuration(clientMAC: clientMAC, password: password.isEmpty ? nil : password)
@@ -336,7 +344,7 @@ final class ScanModel: ObservableObject {
         write("Page \(savedPages): \(page.format == .tiff ? "TIFF" : "JPEG"), \(page.data.count) bytes, \(size)")
     }
 
-    private func run(host: String, mode: VENS.IX100ScanParameters.ColorMode) async {
+    private func run(host: String, mode: VENS.IX100ScanParameters.ColorMode, removeBlanks: Bool) async {
         guard let scanner = await find(host: host) else { return }
         let transport = NetworkTransport(host: scanner.host, connectTimeout: .seconds(60))
         guard scanner.model?.wiFi == .vens, scanner.model == .iX100 else {
@@ -353,7 +361,7 @@ final class ScanModel: ObservableObject {
         defer { activeClient = nil }
         write("Put a sheet in the scanner (\(mode))")
         do {
-            for try await page in await client.scan(.init(colorMode: mode)) {
+            for try await page in await client.scan(.init(colorMode: mode, removesBlankPages: removeBlanks)) {
                 let image = UIImage(data: page.data)
                 let size = image.map { "\(Int($0.size.width * $0.scale))×\(Int($0.size.height * $0.scale))" } ?? "?"
                 let name = String(format: "page-%03d.%@", page.index + 1, page.format == .tiff ? "tif" : "jpg")
@@ -364,7 +372,7 @@ final class ScanModel: ObservableObject {
                       + "\(size). Put in another sheet, or wait to finish.")
             }
             let blanks = await client.blankPagesSkipped
-            write("Done" + (blanks > 0 ? "; \(blanks) blank sheet(s) skipped (no image came back)" : ""))
+            write("Done" + (blanks > 0 ? "; \(blanks) blank sheet(s) removed by the scanner" : ""))
         } catch {
             write("Scan ended: \(error)")
         }
@@ -534,7 +542,7 @@ final class ScanModel: ObservableObject {
         case .sheetLoaded: "sheet loaded; feeding"
         case .reading(let page): "reading page \(page + 1)"
         case .pageRead(let page, let bytes): "page \(page + 1) read, \(bytes) bytes"
-        case .blankSheetSkipped: "the sheet came back with no image (blank?)"
+        case .blankSheetSkipped: "blank: the scanner removed it"
         case .finishing: "ending the job and releasing the scanner"
         case .hardwareStatus(let bytes): "hardware status " + bytes.map { String(format: "%02x", $0) }.joined(separator: " ")
         case .scannerStatus(let status):

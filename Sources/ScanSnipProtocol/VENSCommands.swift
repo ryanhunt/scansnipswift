@@ -135,11 +135,20 @@ extension VENS {
         public var pageSize: PageSize
         /// Ultrasonic double-feed detection.
         public var detectsDoubleFeed: Bool
+        /// Whether the scanner drops blank sides itself: a side it judges blank comes back as a read with no
+        /// image, which `WiFiScanner` counts in `blankPagesSkipped` (for a receipt, its blank back). Parameter
+        /// byte 8: 0xE0 on, 0x80 off. Off by default, as ScanSnap Home sends it; Home drops blank pages on the
+        /// computer. The byte is the iX100's (captured from its app); on the iX500 over Wi-Fi (firmware 0U00,
+        /// 2026-11-30) 0xE0 dropped both sides of a blank slip that 0x80 returned. Wi-Fi only: USB has no such
+        /// setting that Home uses.
+        public var removesBlankPages: Bool
 
-        public init(resolution: Int = 300, pageSize: PageSize = .automatic, detectsDoubleFeed: Bool = true) {
+        public init(resolution: Int = 300, pageSize: PageSize = .automatic, detectsDoubleFeed: Bool = true,
+                    removesBlankPages: Bool = false) {
             self.resolution = resolution
             self.pageSize = pageSize
             self.detectsDoubleFeed = detectsDoubleFeed
+            self.removesBlankPages = removesBlankPages
         }
 
         public var isValid: Bool { Self.resolutions.contains(resolution) }
@@ -166,7 +175,7 @@ extension VENS {
         block[3] = automatic
         block[4] = parameters.detectsDoubleFeed ? 0xD0 : 0x00
         block[6] = 0xC1
-        block.replaceSubrange(7...9, with: [0x80, 0x80, 0x80])
+        block.replaceSubrange(7...9, with: [0x80, parameters.removesBlankPages ? 0xE0 : 0x80, 0x80])
         block[10] = dpi == 300 ? 0x90 : 0x80
         block.replaceSubrange(11...12, with: [0x80, 0x80])
         block[13] = dpi == 600 ? 0x80 : 0x00

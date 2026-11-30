@@ -215,15 +215,19 @@ Things worth knowing (details in [docs/PROTOCOL-iX500-WiFi.md](docs/PROTOCOL-iX5
   16-byte greeting arrives, or the iX100 closes the connection without answering.
 - **Sessions expire.** Send a heartbeat probe (`VENS.heartbeatFlag`) at least every 10 seconds, or the
   scanner drops the session about 40 seconds after registering. `VENS.ControlCommand.release` ends it.
-- **The iX500 always scans colour, both sides.** Grey, single-sided output, cropping and blank-page removal
-  are done on the host. Pages came upright over Wi-Fi and USB with the sheet loaded top edge first (ScanSnack's
+- **The iX500 always scans colour, both sides.** Grey, single-sided output and cropping are done on the host.
+  So is blank-page removal in ScanSnap Home, which sends the same USB commands with it on or off; over Wi-Fi the
+  scanner can drop blank sides itself (`ScanParameters.removesBlankPages`, off by default): a receipt's blank back
+  is dropped and its front kept (checked 2026-11-30). Pages came upright over Wi-Fi and USB with the sheet loaded top edge first (ScanSnack's
   notes say rotated by 180° over Wi-Fi). The iX100 does more itself: it crops the page,
   picks the resolution and colour on automatic settings (`VENS.IX100ScanParameters`), and sends black and
   white as a Group 4 TIFF.
 - **One client at a time.** While ScanSnap Home or another computer holds the scanner, registration
   answers −4 (busy).
-- **Blank sheets may produce no page.** Some blank sheets come back from the iX100 with no image (probably its
-  blank-page removal); `WiFiScanner` counts them in `blankPagesSkipped`. Test with sheets that have a mark.
+- **The iX100 removes blank pages itself.** A sheet it judges blank comes back with no image; `WiFiScanner`
+  counts it in `blankPagesSkipped` and yields no page. This is on by default, as in ScanSnap's apps; set
+  `IX100ScanParameters.removesBlankPages` to false to get blank sheets as pages. Test with sheets that have a
+  mark.
 - **Feed only a loaded sheet.** The iX100's hardware status shows a sheet at the slot (byte 3) before it is
   loaded (byte 2, `VENS.iX100SheetReady`); `WiFiScanner` waits for the second, as the iOS app does.
 

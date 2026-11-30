@@ -133,10 +133,12 @@ page) when the colour mode is automatic, else one. Changing one setting at a tim
 |---|---|---|
 | 2, 3, 5 | 1 (automatic page size) | 0 (A4) |
 | 7 | 0xC1 (automatic colour) | 0x80 (colour, grey or black and white) |
+| 8 | 0xE0 (remove blank pages, the default) | 0x80 (keep them; captured 2026-11-30) |
 | 10 | 0xA0 (automatic resolution) | 0x80 (150, 200 or 300 dpi) |
 | 15 | 0x81 (automatic page size) | 0 (A4) |
 
-Bytes 1, 4, 6, 8, 9, 11, 12 and 31 were `01`, `80`, `c1`, `e0`, `c8`, `80`, `80` and `30` in every block.
+Bytes 1, 4, 6, 9, 11, 12 and 31 were `01`, `80`, `c1`, `c8`, `80`, `80` and `30` in every block.
+See "Blank-page removal is done on the scanner" below for byte 8.
 
 | Window byte | JPEG (colour, grey) | Black and white |
 |---|---|---|
@@ -243,9 +245,9 @@ byte 2. The client waits for it, then starts a job and feeds straight away, one 
 **Some blank sheets come back with no image.** With the app's settings, several sheets with nothing on them
 came back as a read of only the chunk header (`00 00`) and end-of-medium sense, residual `0x3FFD5`, in
 automatic and in fixed colour mode. Every sheet with print (even faint show-through) scanned, but so did one
-nearly blank sheet from the iPhone demo (a white page with a faint edge shadow). So this is probably the
-scanner's blank-page removal with a threshold, but that is not proven, nor which `D4` byte controls it.
-`WiFiScanner` counts such sheets in `blankPagesSkipped` and yields no page.
+nearly blank sheet from the iPhone demo (a white page with a faint edge shadow). This is the scanner's
+blank-page removal, which parameter byte 8 turns on (found 2026-11-30: see "Blank-page removal is done on the
+scanner"). `WiFiScanner` counts such sheets in `blankPagesSkipped` and yields no page.
 
 **A page larger than one read (0x40000 bytes) comes in several.** The first read answers GOOD with a full
 buffer; the last answers CHECK CONDITION with end of medium. Every read after the first starts with the
@@ -642,6 +644,39 @@ straight after the notice: `00 00 80 00 01 01 20 00 … c0 80 5a`.
 
 Not yet checked: what the button does in Cloud mode with no registration held (presumably the cloud, as before).
 
+## Blank-page removal is done on the scanner (2026-11-30)
+
+Two captures of the ScanSnap Home iOS app on an iPhone (iOS 27.2.1) and the iX100 (firmware 0V00), each scanning
+one completely blank sheet with the same settings (automatic colour and page size, 200 dpi), the first with the
+app's "Remove blank pages" on and the second with it off:
+
+- **On:** `D4` byte 8 `E0`. The read returned only the chunk header (`00 00`) and end-of-medium sense, residual
+  `0x3FFD5`, and the app said every page was recognised as blank.
+- **Off:** byte 8 `80`, every other byte of the 128-byte block the same. The read returned a 22 KB grey JPEG,
+  1128 × 790: the scanner had cropped the blank sheet but sent it.
+
+The commands around it (`D8`, `D4`, `D5`, `E0`, the read, REQUEST SENSE, `D8`) were the same in both. So the
+iX100 judges and drops blank sheets itself; the app only reports the empty read. The rule for what counts as
+blank is the scanner's; one nearly blank sheet with an edge shadow scanned with removal on (see "Sheets, blank
+pages and large pages"). `IX100ScanParameters.removesBlankPages` (default true, as in the app) sets the byte, and
+`scansnip scan --keep-blank` turns it off.
+
+**Checked from a Mac** the same day (battery 42%): `scansnip scan --keep-blank --resolution 200` with one
+completely blank sheet gave a page, a grey JPEG of 1136 × 792 (all near white), where removal on gives none.
+
+**Both bits are needed** (same evening, battery 42–56%, a local build that set byte 8 by hand, 200 dpi, one
+completely blank sheet each): with `C0` the sheet came back as a page (1151 × 801), with `A0` too (1147 × 802),
+and with `E0` the same kind of sheet came back empty (residual `0x3FFD5`). So neither `0x40` nor `0x20` alone
+turns removal on; the two may be one two-bit field (perhaps a sensitivity), but only `00` and `11` have been
+seen from the app.
+
+The iX500 over Wi-Fi honours `E0` too: it dropped both sides of a blank slip that `80` returned
+(docs/PROTOCOL-iX500-WiFi.md, "Blank pages: on the computer over USB, on the scanner over Wi-Fi"), though ScanSnap Home removes the
+iX500's blank pages on the computer over USB.
+
+Not yet checked: blank pages from the iX100
+over USB, whose commands are Fujitsu's SCSI set, not `D4`.
+
 ## What ScanSnap Manager's files say
 
 Facts read on 2026-11-29 from ScanSnap Manager 7.2.70 for Mac and its Wi-Fi setup tool, for interoperability:
@@ -719,8 +754,8 @@ access point answers; 802.11b/g/n. Tool timeouts: WPS 185 s, network 30 s, searc
    page `3A` `c0 11` on quitting does; and whether the discovery state (`00800002` in Cloud mode) shows the
    wait over Wi-Fi as hardware status byte 16 does over USB.
 1. `D4` combinations not captured: fixed colour with a fixed resolution, black and white at a fixed
-   resolution, page sizes other than A4, the meaning of the constant bytes, and which one turns blank-page
-   removal off (capture the app with "remove blank pages" off).
+   resolution, page sizes other than A4, and the meaning of the constant bytes. Answered (2026-11-30): byte 8
+   turns blank-page removal on (`E0`) or off (`80`), and needs both of bits `0x40` and `0x20`.
 2. The two bytes in front of a continuation read's copied segments (`13 8f`, `8e b8`).
 3. Answered: the iX500 accepts a mobile registration too (docs/PROTOCOL-iX500-WiFi.md, "Over Wi-Fi",
    2026-11-30).

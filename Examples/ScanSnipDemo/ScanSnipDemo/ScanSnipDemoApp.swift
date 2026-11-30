@@ -40,6 +40,7 @@ struct ContentView: View {
                         Text("Grey").tag(VENS.IX100ScanParameters.ColorMode.gray)
                         Text("Black and white").tag(VENS.IX100ScanParameters.ColorMode.blackAndWhite)
                     }
+                    Toggle("Remove blank pages", isOn: $model.removeBlankPages)
                     if model.standingBy {
                         Button("Stop waiting for the button", role: .destructive) { model.stop() }
                     } else if model.busy {

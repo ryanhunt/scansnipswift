@@ -100,9 +100,12 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   power-cycled.
 - **iX100: feed only a loaded sheet.** `C2` byte 3 bit 7 clears when a sheet reaches the slot; byte 2 bit 7
   sets once it is loaded. Feed on byte 2 (`VENS.iX100SheetReady`), as the iOS app does.
-- **iX100: some blank sheets come back with no image** (a read of just the chunk header and end of medium),
-  probably blank-page removal, though one nearly blank sheet scanned. It looked like a protocol bug for
-  several rounds: test with marked sheets, and do not read an empty page as a client bug.
+- **iX100: blank sheets come back with no image** (a read of just the chunk header and end of medium): the
+  scanner's own blank-page removal, `D4` byte 8 `E0` (`80` turns it off; iOS-app captures, 2026-11-30;
+  `IX100ScanParameters.removesBlankPages`). It looked like a protocol bug for several rounds: test with marked
+  sheets, and do not read an empty page as a client bug. ScanSnap Home does not use it for the iX500 over USB (same
+  commands with removal on or off; it drops blank sides on the computer), but the iX500 over Wi-Fi honours byte 8
+  `E0` too (`ScanParameters.removesBlankPages`, off by default; 2026-11-30).
 - **iX100: big pages come in several reads,** each after the first starting with 43 bytes to drop
   (`VENS.iX100ContinuationPrefixLength`); the chunk number stays 0.
 - **Discovery without an address works on iOS.** Network.framework cannot broadcast, so `BroadcastBrowser` uses
