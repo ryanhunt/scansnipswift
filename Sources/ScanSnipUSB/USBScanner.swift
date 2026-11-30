@@ -321,7 +321,8 @@ public actor USBScanner {
     /// leaves Wi-Fi while it joins. Does not touch the host table.
     ///
     /// Before writing it throws `ScannerError.setupRefused` unless the scanner is set to join networks (`WifiMode`
-    /// 0, or 2 on the iX100), the network is among those it sees, as WPA2/AES (the only kind joined so far), and the
+    /// 0, or 2 on the iX100), the network is among those it sees (scanning up to `joinScans` times, since one scan
+    /// can miss a network in range), as WPA2/AES (the only kind joined so far), and the
     /// passphrase has 8 to 63 printable characters. The join carries the authentication and cipher the scanner has
     /// saved for its network (`Settings.savedSecurity`: `MIX`/`AUTO` on the iX100), else the network's own; the iX100
     /// saved `MIX`/`AUTO` after a join by ScanSnap Home, which was not captured, so its join's words are inferred.
@@ -348,10 +349,19 @@ public actor USBScanner {
             guard before.settings.joinsNetworks else {
                 throw ScannerError.setupRefused("the scanner is not set to join a network (WifiMode is not 0 or 2)")
             }
-            let seen = before.networks ?? []
-            guard let network = Setup.Network.named(ssid, in: seen) else {
-                throw ScannerError.setupRefused("the scanner does not see that network (it sees \(seen.count); an "
-                                                + "iPhone shows its hotspot only while its Personal Hotspot screen is open)")
+            // One scan can miss a network in range (the iX500's lists of the same place held 7 to 11 networks,
+            // and once missed an iPhone hotspot that later scans found; ScanSnap Home scans twice before joining).
+            var seen = before.networks ?? []
+            var found = Setup.Network.named(ssid, in: seen)
+            var scans = 1
+            while found == nil, scans < Self.joinScans {
+                seen = try await self.scanNetworks()
+                found = Setup.Network.named(ssid, in: seen)
+                scans += 1
+            }
+            guard let network = found else {
+                throw ScannerError.setupRefused("the scanner does not see that network (\(scans) scans; the last "
+                                                + "saw \(seen.count) networks)")
             }
             guard network.authentication == "WPA2", network.cipher == "AES" else {
                 throw ScannerError.setupRefused("only a WPA2/AES network is joined")
@@ -468,16 +478,22 @@ public actor USBScanner {
         }
         let settings = Setup.Settings(data: try await setupRead(.settings, dataLength: length).data)
         let state = try await setupRead(.networkState, dataLength: 560).data
-        var networks: [Setup.Network]?
-        if listNetworks {
-            guard let list = Setup.Network.list(from: try await setupRead(.networks, dataLength: 1928).data) else {
-                throw ScannerError.unexpectedReply("networks")
-            }
-            networks = list
-        }
+        let networks = listNetworks ? try await scanNetworks() : nil
         let table = try await hostTable().data
         return NetworkSetupReading(version: version, settings: settings, networkState: state, networks: networks,
                                    hostTable: table)
+    }
+
+    /// How many network scans `joinNetwork` makes before saying the network is not there.
+    static let joinScans = 3
+
+    /// The networks the scanner sees (`0x06`: it looks for a few seconds), inside a session.
+    private func scanNetworks() async throws -> [FujitsuUSB.NetworkSetup.Network] {
+        typealias Setup = FujitsuUSB.NetworkSetup
+        guard let list = Setup.Network.list(from: try await setupRead(.networks, dataLength: 1928).data) else {
+            throw ScannerError.unexpectedReply("networks")
+        }
+        return list
     }
 
     private func endNetworkSetup() async throws {

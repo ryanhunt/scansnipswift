@@ -30,6 +30,9 @@ actor SimulatedSetupScanner: SCSIChannel {
     /// The name of the one network the scanner sees (WPA2/AES, -39 dBm).
     private var seenName = "Net-A"
     func setSeenName(_ name: String) { seenName = name }
+    /// How many network scans (`0x06`) come back empty before the network shows up, as one did on the iX500.
+    private var scansMissing = 0
+    func setScansMissing(_ count: Int) { scansMissing = count }
     /// The result each join answers with, in turn (0, joined, once they run out); a wrong passphrase answered
     /// `0x1000` (2026-11-30).
     private var joinResults: [UInt32] = []
@@ -94,11 +97,14 @@ actor SimulatedSetupScanner: SCSIChannel {
     private func le(_ value: UInt32) -> [UInt8] { (0..<4).map { UInt8(value >> (8 * $0) & 0xFF) } }
 
     private func reply(_ opcode: UInt32, result: UInt32 = 0) -> [UInt8] {
+        let missing = opcode == 0x06 && scansMissing > 0
+        if missing { scansMissing -= 1 }
         let data: [UInt8] = switch opcode {
         case 0x0A: Array("02.02".utf8) + [UInt8](repeating: 0, count: 11)
         case 0x01: [UInt8(settings.utf8.count), 0, 0, 0]
         case 0x02: Array(settings.utf8)
         case 0x07: { var state = [UInt8](repeating: 0, count: 560); state[116] = 1; return state }()
+        case 0x06 where missing: [UInt8](repeating: 0, count: 8)
         case 0x06: [1, 0, 0, 0, 1, 0, 0, 0] + Array(seenName.utf8) + [UInt8](repeating: 0, count: 36 - seenName.utf8.count)
             + Array("WPA2".utf8) + [0, 0, 0, 0] + Array("AES".utf8) + [0, 0, 0, 0, 0] + [0xD9, 0xFF, 0xFF, 0xFF, 3, 0, 0, 0]
         default: []
@@ -214,6 +220,29 @@ actor SimulatedSetupScanner: SCSIChannel {
         #expect(await device.joins == [FujitsuUSB.NetworkSetup.joinPayload(
             ssid: "Bruce Wayne's BatPhone", authentication: "WPA2", cipher: "AES",
             encodedKey: "157142181164147179150188")])
+    }
+
+    @Test func scansAgainForANetworkTheFirstScanMissed() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setScansMissing(2)
+        _ = try await USBScanner(channel: device).joinNetwork(ssid: "Net-A", passphrase: "12345678")
+        #expect(await device.joins.count == 1)
+        // Three scans (6), the third finding it, then the join.
+        let sent = await device.sent
+        #expect(sent.filter { $0 == "SETUP NET CMD   6" }.count == 3)
+        #expect(Array(sent.drop { $0 != "GET HOSTID DATA " }.dropFirst().prefix(3))
+                == ["SETUP NET CMD   6", "SETUP NET CMD   6", "SETUP NET CMD   1006"])
+    }
+
+    @Test func givesUpAfterThreeScans() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setScansMissing(3)
+        await #expect(throws: ScannerError.setupRefused("the scanner does not see that network (3 scans; the last saw 0 networks)")) {
+            try await USBScanner(channel: device).joinNetwork(ssid: "Net-A", passphrase: "12345678")
+        }
+        #expect(await device.joins.isEmpty)
+        #expect(await device.sent.filter { $0 == "SETUP NET CMD   6" }.count == 3)
+        #expect(await device.sent.last == "SETUP NET END   ")
     }
 
     @Test func refusesToJoinBeforeWriting() async throws {

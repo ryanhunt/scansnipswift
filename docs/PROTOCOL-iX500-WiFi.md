@@ -706,10 +706,14 @@ passphrase), the passphrase typed at the terminal (`scansnip usb wifi --join <ne
   `SecKeyHex` its pre-shared key).
 - **An iPhone's Personal Hotspot**: the scanner listed it as WPA2/AES at −54 dBm, its name (the phone's name) with a
   **straight** apostrophe (`27`), though iPhone names use a curly one (`’`). The join took 11.6 s and worked. A first
-  try had been refused with "does not see that network". The reason is not known: the hotspot screen may not have been
-  open, or, as the user suspected, the iPhone may have been plugged into the Mac by USB-C at the time. Since then
-  `NetworkSetup.Network.named` matches names whatever their apostrophe or quote style, the join sends the name as the
-  scanner listed it, and the refusal says how many networks the scanner sees.
+  try had been refused with "does not see that network". Neither suspected cause reproduced: with the iPhone
+  plugged into the Mac by USB-C (the Mac not using its connection), the scanner listed the hotspot at −46 dBm, with
+  the Personal Hotspot screen open and again 2 minutes after leaving it. What did vary was **how many networks one
+  scan (`0x06`) returned in the same place: 7, 8, 11 and 9**. So one scan can miss a network in range, which most
+  likely explains the refusal. ScanSnap Home scans twice before joining (its "configure Wi-Fi" capture), and
+  `joinNetwork` now scans up to three times (`USBScanner.joinScans`) before refusing. Since then
+  `NetworkSetup.Network.named` also matches names whatever their apostrophe or quote style, and the join sends the
+  name as the scanner listed it.
 
 **`USBScanner.recover()`** (`scansnip usb recover`) on the same healthy iX500: nothing to drop, REQUEST SENSE all
 zero, then INQUIRY, the limits page and the hardware status as usual. It has not yet been run on a scanner that
