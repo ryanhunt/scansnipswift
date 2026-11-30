@@ -339,9 +339,10 @@ an iX500.
 
 ### Over USB: Wi-Fi setup and pairing, from ScanSnap Home
 
-Decoded from two USB captures of ScanSnap Home for Windows and an iX500 (firmware 0U00, 2026-11-29): Home's
-Wi-Fi settings opened and cancelled, and opened and applied with a different network (which also paired the
-Windows computer). Nothing here has been sent by this package yet. Where a field's meaning is a guess, it says
+Decoded from four USB captures of ScanSnap Home for Windows and an iX500 (firmware 0U00): Home's Wi-Fi
+settings opened and cancelled, and opened and applied with a different network, which also paired the Windows
+computer (2026-11-29); then the same network applied again, and WPS started and cancelled (2026-11-30).
+Nothing here has been sent by this package yet. Where a field's meaning is a guess, it says
 so. Multi-byte numbers in the `SETUP NET CMD` header and replies are little-endian unless noted.
 
 **The captures hold the network's name and key, the scanner's serial number (in `0x05`'s file and in the
@@ -355,8 +356,9 @@ sends when it quits (on the iX100 the first restarts ScanSnap Cloud's wait), the
 
 **Session.** SEND DIAGNOSTIC `SETUP NET START ` (16 bytes), then RECEIVE DIAGNOSTIC of 1 byte, answered `00`.
 `SETUP NET END   ` is answered the same way. Pairing commands (`GET HOSTID …`, `CLR`, `REG`) were sent inside
-the session, between `SETUP NET CMD` commands. The applied capture ends with hardware-status polling and no
-`SETUP NET END`, so whether Home ends the session after applying is not known.
+the session, between `SETUP NET CMD` commands. Home ends the session after applying: in the re-apply capture
+`SETUP NET END` came about 7 s after its last reads. The first applied capture and the WPS capture stopped
+during the hardware-status polling before it.
 
 **`SETUP NET CMD   `.** SEND DIAGNOSTIC with the 16-byte name, a 20-byte header and an optional payload:
 
@@ -371,11 +373,12 @@ the session, between `SETUP NET CMD` commands. The applied capture ends with har
 
 Then RECEIVE DIAGNOSTIC with room for a 20-byte reply header and the data (Home asks the same length every
 time: 36 for `0x0A`, 24 for `0x01`, 4100 for `0x02` and `0x05`, 580 for `0x07`, 1948 for `0x06`, 3476 for
-`0x09`, 20 for `0x1006`).
+`0x09`, 20 for `0x1006`, `0x1004` and `0x1007`).
 
 **Reply and polling.** While the scanner is working, the reply is byte 0 = `01` and every other byte zero; Home
-sends the same RECEIVE DIAGNOSTIC again until byte 0 is `00`. One busy reply came before most answers, four
-before `0x06` (the scanner looks for networks) and eight before `0x1006` (it joins). The finished reply:
+sends the same RECEIVE DIAGNOSTIC again until byte 0 is `00`, about every half second. One busy reply came
+before most answers, four before `0x06` (the scanner looks for networks), seven or eight before `0x1006` (it
+joins, about 3.5 s) and twelve before `0x1007`. The finished reply:
 
 | Offset | Size | Meaning |
 |---|---|---|
@@ -399,12 +402,31 @@ before `0x06` (the scanner looks for networks) and eight before `0x1006` (it joi
 | `0x09` | 16 zero bytes; data length 16 | 3456 bytes (`0xD80`), all zero in both captures; meaning unknown (3456 is 32 × 108) |
 | `0x06` | none; data length 1928 (`0x788`) | The networks the scanner sees (below) |
 | `0x1006` | 248 bytes: the network to join (below) | none (data length 0) |
+| `0x1004` | none; data length 0 | Start WPS (below); still busy when Home cancelled it |
+| `0x1007` | none; data length 0 | Cancel WPS (below); none |
 
 `0x05` reads a file by path from the scanner's own file system; only the path above has been seen, so do not
 try others.
 
 After `0x1006` Home reads `0x01`, `0x02` and `0x07` again: the settings file had changed to the new network,
 so the scanner writes it itself; Home never sends the file back.
+
+**Applying the same network again** sent the same sequence: the reads, `0x06`, then `0x1006`, then `0x01`,
+`0x02` and `0x07` twice, then `SETUP NET END`. Its `0x1006` payload was byte for byte the one sent to join that
+network the day before, so the key's encoding has no per-session part. The settings file was the same before
+and after, and the same as after the first join. The payload can be rebuilt from the settings file alone: its
+SSID, authentication, cipher and encoded key are `[wlan]`'s `Essid`, `ApAuth`, `ApCiphers` and `SecKey`
+exactly, the rest zero (checked against this capture), so re-applying needs no passphrase. Re-applying the
+settings already there is therefore a write that changes nothing, the right first write for this package to
+try (docs/ROADMAP.md, item 6).
+
+**WPS.** Home's WPS setup sent, after the usual reads and `0x06`, `0x1004` with no payload: the scanner
+answered busy for 14 s (28 polls) while it waited for the router. Home then sent `0x1007`, also with no
+payload, without waiting for `0x1004` to finish; the scanner answered busy for about 6 s, then done with
+opcode `0x1007` echoed and no data. `0x1004`'s own result was never read. So the scanner takes a new command
+while one is busy, at least to cancel WPS. With no payload, `0x1004` is probably WPS push-button; whether Home
+offered a PIN mode, and its opcode, is not known. Nothing was read after the cancel, and the capture stopped
+about 25 s later during hardware-status polling, before any `SETUP NET END`.
 
 **`0x06`, networks seen.** u32 count at 0, the same count again at 4 (seen 7 and 7; which is which is not
 known), then 60-byte entries from offset 8, room for 32 (8 + 32 × 60 = 1928):
@@ -489,7 +511,9 @@ the next reply. `GET HOSTID DATA ` answers 24 bytes: byte 0 = 1 (the number of h
 host ID (6 bytes then `00 00`, the shape `VENS.hostID(mac:)` gives), the rest zero. Applying sent `CLR HOSTID
 ADATA` (answered `00 00`), then `REG HOSTID DATA ` with `<host ID, 8 bytes>` and 8 zero bytes (answered
 `00 00`); the table then held just the new host, as open-scansnap describes. With one host in the table, where a
-second would go is not known. Viewing the settings read the table but did not change it.
+second would go is not known. Viewing the settings read the table but did not change it. Re-applying and the
+WPS attempt also only read it (twice when re-applying), with no `CLR` or `REG`; the table already held this
+computer's host ID. So Home seems to pair only when its own host ID is missing.
 
 **Other commands.** SEND DIAGNOSTIC `DEBUG,E2T,RED  W` then RECEIVE DIAGNOSTIC of 512 bytes, inside the
 session; its first 255 bytes equal the 255-byte reply to `DEBUG,E2T,RED   ` that Home's find sequence reads.
@@ -499,4 +523,5 @@ Meaning unknown ("E2" may be EEPROM); it holds part of the serial number.
 `0x0A`, 7, 6 and `0x1006`, the encoded key and the pairing layout all agree. Opcodes `0x01`, `0x02`, `0x05`
 and `0x09` are new here; their 3, `0x1002` and `0x1003` were not sent. The pairs `0x02`/`0x1002`,
 `0x03`/`0x1003` and `0x06`/`0x1006` suggest that bit 12 turns a read into the matching write, but that is a
-guess. Home sent none of the writes but `0x1006`.
+guess, and `0x1004` and `0x1007` (WPS start and cancel, no payload) do not fit it: `0x07` reads the network
+state. Their notes do not name either. Of the writes, Home sent only `0x1006`, `0x1004` and `0x1007`.

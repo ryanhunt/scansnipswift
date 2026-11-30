@@ -88,10 +88,13 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
    2. Captures of the setup tools, for the layouts. Done for ScanSnap Home for Windows on the iX500
       (2026-11-29: viewing the settings, and applying another network, which also re-paired the computer):
       the header, polling, opcodes 0x0A, 5, 1, 2, 7, 9, 6 and 0x1006 (join), the key's encoding and the
-      pairing commands are in docs/PROTOCOL-iX500-WiFi.md ("Over USB: Wi-Fi setup and pairing"). Still to
-      capture: the ScanSnap iOS app's setup and the Mac Wi-Fi tool, re-applying the same network, starting and
-      cancelling WPS, changing the mode (`WifiMode`, the scanner's own access point), and an iX100.
-   3. The first write over USB, cable attached: re-apply the settings read in step 1.
+      pairing commands are in docs/PROTOCOL-iX500-WiFi.md ("Over USB: Wi-Fi setup and pairing"). Then
+      (2026-11-30) re-applying the same network (no re-pairing; the same join bytes) and starting and cancelling
+      WPS (`0x1004`, `0x1007`). Still to capture: the ScanSnap iOS app's setup and the Mac Wi-Fi tool, changing
+      the mode (`WifiMode`, the scanner's own access point), and an iX100.
+   3. The first write over USB, cable attached: re-apply the settings read in step 1, a `0x1006` built from
+      `[wlan]`'s `Essid`, `ApAuth`, `ApCiphers` and `SecKey` (no passphrase needed), then check the settings
+      file is unchanged.
    4. On the iX500: read the host table, `REG` without `CLR`, read it again, restore it.
 7. **Scan button:** UDP notices over Wi-Fi (`VENS.Notice`), hardware-status polling over USB (byte 4, mask
    0x21 on the iX500, per Scan).

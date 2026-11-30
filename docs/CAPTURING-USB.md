@@ -62,3 +62,6 @@ number and the computer's host ID. When working out a layout, print each field's
 - Done (2026-11-29): an iX500 found by ScanSnap Home, a duplex colour scan, a grey front-only scan, and Home's
   Wi-Fi settings viewed and then applied (which also pairs the Windows computer). USBPcap's default snapshot
   length keeps 65,508 bytes of each 64 KiB read, enough for the commands but not for whole images.
+- Done (2026-11-30): the iX500's network applied again, and WPS started then cancelled.
+- **iX500, access-point mode:** switching `WifiMode` to the scanner's own access point in Home, then back.
+  Leave each capture running until Home closes the session (`SETUP NET END`), 7 s or more after its last reads.
