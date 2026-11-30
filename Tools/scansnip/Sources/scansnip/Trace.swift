@@ -21,6 +21,12 @@ struct TracingTransport: VENSTransport {
         try await base.datagramSocket(port: port)
     }
 
+    func noticeListener(port: UInt16) async throws -> any VENSNoticeListener {
+        let listener = try await base.noticeListener(port: port)
+        trace("listening on UDP \(listener.port)")
+        return listener
+    }
+
     func trace(_ line: String) {
         print(String(format: "  [%7.2f] ", Date().timeIntervalSince(start)) + line)
     }
@@ -128,6 +134,12 @@ struct TracingSCSIChannel: SCSIChannel {
     }
 
     func close() async { await base.close() }
+
+    func flush() async -> Int {
+        let dropped = await base.flush()
+        trace("flush -> \(dropped) bytes dropped")
+        return dropped
+    }
 
     private func hex(_ bytes: some Sequence<UInt8>) -> String {
         bytes.map { String(format: "%02x", $0) }.joined(separator: " ")

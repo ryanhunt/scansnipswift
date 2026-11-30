@@ -202,11 +202,41 @@ public actor USBScanner {
     public func readInfo() async throws -> Info {
         guard !scanning else { throw ScannerError.alreadyScanning }
         try await wake()
+        return try await identify()
+    }
+
+    /// INQUIRY, the limits page and the hardware status, on a scanner already awake.
+    private func identify() async throws -> Info {
         let inquiry = try await command("INQUIRY", FujitsuUSB.Command.inquiry, inputLength: 0x60)
         let limits = try? await command("INQUIRY limits", FujitsuUSB.Command.inquiryLimits, inputLength: 0x90)
         let status = try await command("hardware status", FujitsuUSB.Command.hardwareStatus, inputLength: 0x20)
         return Info(inquiry: VENS.Inquiry(data: inquiry), hardwareStatus: status,
                     limits: limits.flatMap(FujitsuUSB.VitalProductData.init(data:)))
+    }
+
+    /// What `recover()` found.
+    public struct Recovery: Sendable, Equatable {
+        /// Bytes an earlier session left queued, read and dropped.
+        public let bytesDropped: Int
+        /// Sense data a command cut short left pending, if any (no sense key when nothing was pending).
+        public let pendingSense: SCSISense?
+        /// INQUIRY, the limits and the hardware status, read afterwards.
+        public let info: Info
+    }
+
+    /// Gets a scanner that an earlier session left mid-command answering again, then identifies it, as ScanSnap
+    /// Home's "Recover USB" re-finds the scanner. Home's capture (iX500, 2026-11-30) shows no USB reset, only its usual
+    /// find sequence; this sends the parts of it that change nothing (TEST UNIT READY, INQUIRY, the limits page, the
+    /// hardware status) and leaves out its writes (MODE SELECT pages `2C` and `3A`, `FIRST READ DATE`). First it
+    /// clears halts and drops data still queued (`SCSIChannel.flush()`), wakes the scanner, and reads any pending
+    /// sense. It cannot help a scanner that has stopped answering altogether: turn that one off and on (or
+    /// `DriverKitChannel.resetDevice()` on an iPad). Not during a scan.
+    public func recover() async throws -> Recovery {
+        guard !scanning else { throw ScannerError.alreadyScanning }
+        let dropped = await channel.flush()
+        try await wake()
+        let sense = try? await requestSense()
+        return Recovery(bytesDropped: dropped, pendingSense: sense, info: try await identify())
     }
 
     // MARK: Wi-Fi setup (iX500)
@@ -233,10 +263,10 @@ public actor USBScanner {
         public var password: String? { settings.secret("PwdCode", in: "conn") }
     }
 
-    /// Reads the iX500's Wi-Fi setup over USB, as ScanSnap Home does before changing it, and changes nothing:
+    /// Reads the Wi-Fi setup over USB, as ScanSnap Home does before changing it, and changes nothing:
     /// `SETUP NET START`, the setup version, the settings file, the network state, the networks it sees (only with
     /// `listNetworks`: the scanner looks for networks, a few seconds), the host table, then `SETUP NET END`, which
-    /// is sent even when a read fails. Not during a scan. Checked on an iX500 only.
+    /// is sent even when a read fails. Not during a scan. Checked on the iX500 and the iX100 (2026-11-30).
     public func readNetworkSetup(listNetworks: Bool = false) async throws -> NetworkSetupReading {
         try await inSetupSession { try await self.readSetup(listNetworks: listNetworks) }
     }
@@ -250,32 +280,115 @@ public actor USBScanner {
         public var settingsUnchanged: Bool { before.settings == after.settings }
     }
 
-    /// Joins the network the iX500 is already set up for again: the one write ScanSnap Home makes when the same
+    /// Joins the network the scanner is already set up for again: the one write ScanSnap Home makes when the same
     /// network is applied again, with the join built from the settings file (`Settings.rejoinPayload`, byte for byte
     /// what Home sent) and nothing else changed. In one setup session: the reads of `readNetworkSetup(listNetworks:
     /// true)`, the join (`0x1006`, answered busy while the scanner rejoins, a few seconds), the reads again, then
-    /// `SETUP NET END`, sent even when a step fails. The scanner leaves Wi-Fi while it rejoins. Only a WPA2/AES
-    /// network in station mode (`WifiMode` 0), the case seen in Home's captures, is re-applied; otherwise it throws
-    /// `ScannerError.setupRefused` before writing. Does not touch the host table. Checked on an iX500 only.
+    /// `SETUP NET END`, sent even when a step fails. The scanner leaves Wi-Fi while it rejoins. Only a network saved
+    /// as `WPA2`/`AES` (the iX500) or `MIX`/`AUTO` (the iX100), with `WifiMode` 0 or 2 (`Settings.joinsNetworks`), is
+    /// re-applied; otherwise it throws `ScannerError.setupRefused` before writing. Does not touch the host table.
+    /// Checked on an iX500 and an iX100 (`MIX`/`AUTO`, `WifiMode` 2; 2026-11-30).
     public func reapplyNetwork() async throws -> NetworkReapplying {
         try await inSetupSession {
             typealias Setup = FujitsuUSB.NetworkSetup
             let before = try await self.readSetup(listNetworks: true)
             let settings = before.settings
-            guard settings.value("WifiMode", in: "system") == "0" else {
-                throw ScannerError.setupRefused("the scanner is not set to join a network (WifiMode is not 0)")
+            guard settings.joinsNetworks else {
+                throw ScannerError.setupRefused("the scanner is not set to join a network (WifiMode is not 0 or 2)")
             }
-            guard settings.value("ApAuth", in: "wlan") == "WPA2", settings.value("ApCiphers", in: "wlan") == "AES" else {
-                throw ScannerError.setupRefused("only a WPA2/AES network is re-applied")
+            guard settings.savedSecurity != nil else {
+                throw ScannerError.setupRefused("only a network saved as WPA2/AES or MIX/AUTO is re-applied")
             }
             guard let payload = settings.rejoinPayload, settings.secret("SecKey", in: "wlan") != nil else {
                 throw ScannerError.setupRefused("the settings file has no network to re-apply")
             }
-            try await self.setupCommand("SETUP NET CMD 1006", Setup.joinRequest(payload), opcode: Setup.joinOpcode,
-                                        replyLength: Setup.joinReplyLength)
+            let result = try await self.join(payload)
+            guard result == 0 else { throw ScannerError.networkJoinFailed(result: result, restored: false) }
             let after = try await self.readSetup(listNetworks: false)
             return NetworkReapplying(before: before, after: after)
         }
+    }
+
+    /// What `joinNetwork(ssid:passphrase:)` read before and after the join.
+    public struct NetworkJoining: Sendable, Equatable {
+        public let before: NetworkSetupReading
+        public let after: NetworkSetupReading
+    }
+
+    /// Joins the scanner to the network `ssid` with `passphrase`, as ScanSnap Home's Wi-Fi settings do: in one setup
+    /// session, the reads of `readNetworkSetup(listNetworks: true)`, the join (`0x1006`, the passphrase encoded as the
+    /// settings file holds it), the reads again, then `SETUP NET END`, sent even when a step fails. The scanner
+    /// leaves Wi-Fi while it joins. Does not touch the host table.
+    ///
+    /// Before writing it throws `ScannerError.setupRefused` unless the scanner is set to join networks (`WifiMode`
+    /// 0, or 2 on the iX100), the network is among those it sees (scanning up to `joinScans` times, since one scan
+    /// can miss a network in range), as WPA2/AES (the only kind joined so far), and the
+    /// passphrase has 8 to 63 printable characters. The join carries the authentication and cipher the scanner has
+    /// saved for its network (`Settings.savedSecurity`: `MIX`/`AUTO` on the iX100), else the network's own; the iX100
+    /// saved `MIX`/`AUTO` after a join by ScanSnap Home, which was not captured, so its join's words are inferred.
+    ///
+    /// **A wrong passphrase:** the scanner answers busy for about 13 s, then `joinFailedResult`, and has saved the
+    /// wrong key over the one that worked (ScanSnap Home capture, 2026-11-30). This then re-sends the join of the
+    /// network it had before, built from the settings file read first (as `reapplyNetwork()` does), and throws
+    /// `ScannerError.networkJoinFailed` saying whether that worked. Checked on an iX500 (2026-11-30): its own
+    /// network, another, an iPhone's hotspot, and a wrong passphrase followed by a successful rejoin. Not yet run on
+    /// the iX100.
+    ///
+    /// `ssid` is matched with `Network.named`, which ignores the style of apostrophes and quotes, and the join
+    /// carries the name as the scanner listed it.
+    public func joinNetwork(ssid: String, passphrase: String) async throws -> NetworkJoining {
+        typealias Setup = FujitsuUSB.NetworkSetup
+        guard Setup.isValidPassphrase(passphrase) else {
+            throw ScannerError.setupRefused("a WPA2 passphrase has 8 to 63 printable characters")
+        }
+        guard let encodedKey = Setup.encodeSecret(passphrase) else {
+            throw ScannerError.setupRefused("the passphrase cannot be encoded")
+        }
+        return try await inSetupSession {
+            let before = try await self.readSetup(listNetworks: true)
+            guard before.settings.joinsNetworks else {
+                throw ScannerError.setupRefused("the scanner is not set to join a network (WifiMode is not 0 or 2)")
+            }
+            // One scan can miss a network in range (the iX500's lists of the same place held 7 to 11 networks,
+            // and once missed an iPhone hotspot that later scans found; ScanSnap Home scans twice before joining).
+            var seen = before.networks ?? []
+            var found = Setup.Network.named(ssid, in: seen)
+            var scans = 1
+            while found == nil, scans < Self.joinScans {
+                seen = try await self.scanNetworks()
+                found = Setup.Network.named(ssid, in: seen)
+                scans += 1
+            }
+            guard let network = found else {
+                throw ScannerError.setupRefused("the scanner does not see that network (\(scans) scans; the last "
+                                                + "saw \(seen.count) networks)")
+            }
+            guard network.authentication == "WPA2", network.cipher == "AES" else {
+                throw ScannerError.setupRefused("only a WPA2/AES network is joined")
+            }
+            // The words the scanner saves after a join (MIX/AUTO on the iX100), else the network's own (WPA2/AES).
+            let security = before.settings.savedSecurity ?? (network.authentication, network.cipher)
+            guard let payload = Setup.joinPayload(ssid: network.ssid, authentication: security.authentication,
+                                                  cipher: security.cipher, encodedKey: encodedKey) else {
+                throw ScannerError.setupRefused("the network's name is too long")
+            }
+            let result = try await self.join(payload)
+            guard result == 0 else {
+                var restored = false
+                if let previous = before.settings.rejoinPayload, previous != payload {
+                    restored = (try? await self.join(previous)) == 0
+                }
+                throw ScannerError.networkJoinFailed(result: result, restored: restored)
+            }
+            return NetworkJoining(before: before, after: try await self.readSetup(listNetworks: false))
+        }
+    }
+
+    /// Sends a join inside a session and returns its result (0 when the scanner joined).
+    private func join(_ payload: [UInt8]) async throws -> UInt32 {
+        typealias Setup = FujitsuUSB.NetworkSetup
+        return try await setupCommand("SETUP NET CMD 1006", Setup.joinRequest(payload), opcode: Setup.joinOpcode,
+                                      replyLength: Setup.joinReplyLength).result
     }
 
     /// The host table before and after a change to it.
@@ -365,16 +478,22 @@ public actor USBScanner {
         }
         let settings = Setup.Settings(data: try await setupRead(.settings, dataLength: length).data)
         let state = try await setupRead(.networkState, dataLength: 560).data
-        var networks: [Setup.Network]?
-        if listNetworks {
-            guard let list = Setup.Network.list(from: try await setupRead(.networks, dataLength: 1928).data) else {
-                throw ScannerError.unexpectedReply("networks")
-            }
-            networks = list
-        }
+        let networks = listNetworks ? try await scanNetworks() : nil
         let table = try await hostTable().data
         return NetworkSetupReading(version: version, settings: settings, networkState: state, networks: networks,
                                    hostTable: table)
+    }
+
+    /// How many network scans `joinNetwork` makes before saying the network is not there.
+    static let joinScans = 3
+
+    /// The networks the scanner sees (`0x06`: it looks for a few seconds), inside a session.
+    private func scanNetworks() async throws -> [FujitsuUSB.NetworkSetup.Network] {
+        typealias Setup = FujitsuUSB.NetworkSetup
+        guard let list = Setup.Network.list(from: try await setupRead(.networks, dataLength: 1928).data) else {
+            throw ScannerError.unexpectedReply("networks")
+        }
+        return list
     }
 
     private func endNetworkSetup() async throws {

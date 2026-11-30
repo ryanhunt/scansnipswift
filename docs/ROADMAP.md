@@ -76,8 +76,12 @@ In rough order of what an app needs most.
 
 1. **The iX100 getting stuck on USB [HW]** (see Done): catch it with `--trace` if it happens again; recheck the
    iX100 on the iPad on main.
-2. **The Scan button [HW]:** UDP notices over Wi-Fi (`VENS.Notice`), hardware-status polling over USB (byte 4,
-   mask 0x21 on the iX500, per Scan), so pressing the button starts a scan in the app.
+2. **The Scan button [HW]:** over Wi-Fi, `WiFiScanner.standby(scanOnButton:)` (experimental) works on the iX500
+   and the iX100 (2026-11-30, the iX100 in Cloud mode); the iX100 also on battery and twice in one
+   session; holding the iX500's button scans a long page (500 mm checked). The demo app's "Scan with the
+   scanner's button" does it (checked on an iPhone 15 Pro with the iX100, 2026-11-30). Still to do: the
+   iX100 with long paper: a 37 cm+ receipt jammed (3/80/01) for this package and for the iOS app alike, with the
+   same settings (the iX500 scans it whole); a long sheet of ordinary paper is not yet tried. Over USB, hardware-status polling (byte 4, mask 0x21 on the iX500, per Scan).
 3. **Shipping on iOS:**
    - whether a TestFlight or App Store build can broadcast without the multicast entitlement. Apple documents
      that it cannot (Apple DTS: "sending or receiving multicast or broadcast traffic requires the multicast
@@ -89,8 +93,14 @@ In rough order of what an app needs most.
    - CI building the demo app.
 4. **Wi-Fi setup, the rest [HW].** A wrong network or key cuts the scanner off, so go in stages and **never try
    opcodes blind** (the opcode space includes resets and mode changes):
-   - joining another network (the passphrase encoded with the iX500 key), with a way back over USB if the join
-     fails;
+   - joining another network: `USBScanner.joinNetwork(ssid:passphrase:)` and `scansnip usb wifi --join` exist
+     (2026-11-30), built from ScanSnap Home's joins; after a wrong passphrase (result `0x1000`, the wrong key saved
+     anyway) it rejoins the network it had before. Checked on the iX500 (2026-11-30): the right passphrase joined,
+     and a wrong one answered `0x1000` and was followed by a successful rejoin; another network and an iPhone's
+     hotspot joined too. Still to run: the iX100;
+   - `USBScanner.recover()` and `scansnip usb recover` (drop what an earlier session left queued, then identify
+     the scanner; what "Recover USB" in Home amounts to): run on a healthy iX500 (2026-11-30); still to run on a
+     scanner left stuck mid-read;
    - pairing a Mac without ScanSnap Home: `USBScanner.readHostTable()` and `replaceHosts(with:)` (`CLR`, then `REG`
      for each) exist. the iX500 holds one paired computer: `REG` without `CLR`, and a second `REG` after
      one, are refused (`ff 00`, table unchanged; 2026-11-30). Pairing a Mac therefore unpairs the other. Then registering over Wi-Fi as a paired host (`VENS.hostID`);

@@ -76,6 +76,29 @@ import Testing
         ])
     }
 
+    @Test func networkNamedIgnoresQuoteStyle() {
+        func network(_ ssid: String, _ dBm: Int = -50) -> Setup.Network {
+            .init(ssid: ssid, authentication: "WPA2", cipher: "AES", signalDBm: dBm, quality: 3)
+        }
+        // As the iX500 listed an iPhone's hotspot: a straight apostrophe (0x27).
+        let seen = [network("Net-A"), network("Sam's Phone")]
+        #expect(Setup.Network.named("Net-A", in: seen)?.ssid == "Net-A")
+        #expect(Setup.Network.named("Sam's Phone", in: seen)?.ssid == "Sam's Phone")
+        // Typed or copied with the phone's curly apostrophe (U+2019): the scanner's name comes back.
+        #expect(Setup.Network.named("Sam\u{2019}s Phone", in: seen)?.ssid == "Sam's Phone")
+        // The other way round: the scanner lists a curly one, the user types a straight one.
+        #expect(Setup.Network.named("Kim's Phone", in: [network("Kim\u{2019}s Phone")])?.ssid == "Kim\u{2019}s Phone")
+        #expect(Setup.Network.named("\u{201C}Lab\u{201D}", in: [network("\"Lab\"")])?.ssid == "\"Lab\"")
+        // Nothing else is loosened: case, spaces and other letters still count.
+        #expect(Setup.Network.named("net-a", in: seen) == nil)
+        #expect(Setup.Network.named("Sams Phone", in: seen) == nil)
+        // The same name twice (two access points) is one network; two different names that match loosely are not.
+        #expect(Setup.Network.named("Kim\u{2019}s", in: [network("Kim's", -40), network("Kim's", -70)])?.signalDBm == -40)
+        #expect(Setup.Network.named("Kim\u{2018}s", in: [network("Kim's"), network("Kim\u{2019}s")]) == nil)
+        // An exact match wins over loose ones.
+        #expect(Setup.Network.named("Kim\u{2019}s", in: [network("Kim's"), network("Kim\u{2019}s")])?.ssid == "Kim\u{2019}s")
+    }
+
     @Test func networkListShorterThanItsCountIsRejected() {
         let data: [UInt8] = [3, 0, 0, 0, 3, 0, 0, 0] + Self.entry("Net-A", "WPA2", "AES", [0xD9, 0xFF, 0xFF, 0xFF], 3)
         #expect(Setup.Network.list(from: data) == nil)
@@ -161,6 +184,38 @@ import Testing
         #expect(Setup.decodeSecret(String(repeating: "180", count: 65)) == nil)
     }
 
+    @Test func encodeSecret() {
+        // The inverse of decodeSecret: '1' is 97 + 49 + 11 = 157, '2' 81 + 50 + 11 = 142; 'A' is 97 + 65 + 11 = 173,
+        // 'a' 81 + 97 + 11 = 189.
+        #expect(Setup.encodeSecret("12") == "157142")
+        #expect(Setup.encodeSecret("Aa") == "173189")
+        #expect(Setup.encodeSecret("") == "")
+        #expect(Setup.encodeSecret("é") == nil)                                    // not ASCII
+        #expect(Setup.encodeSecret("a\tb") == nil)                                 // not printable
+        #expect(Setup.encodeSecret(String(repeating: "x", count: 65)) == nil)      // longer than the key
+        let phrase = "correct horse ~ battery {staple} 0123456789 !@#$%^&*()_+-=[]|;':,./<>?ZZZZZ"
+        let fits = String(phrase.prefix(64))
+        #expect(Setup.encodeSecret(fits).flatMap(Setup.decodeSecret) == fits)
+    }
+
+    @Test func passphraseRule() {
+        #expect(!Setup.isValidPassphrase("1234567"))
+        #expect(Setup.isValidPassphrase("12345678"))
+        #expect(Setup.isValidPassphrase(String(repeating: "a", count: 63)))
+        #expect(!Setup.isValidPassphrase(String(repeating: "a", count: 64)))
+        #expect(!Setup.isValidPassphrase("pässwort1"))
+    }
+
+    @Test func joinFailureResult() throws {
+        // A done join reply as the iX500 answered a wrong passphrase: opcode 0x1006 echoed at 4, 00 10 00 00 at 8.
+        let bytes: [UInt8] = [0, 0, 0, 0, 0x06, 0x10, 0, 0, 0x00, 0x10, 0, 0] + [UInt8](repeating: 0, count: 8)
+        let reply = try #require(Setup.Reply(bytes))
+        #expect(!reply.isBusy && reply.opcode == 0x1006 && reply.result == Setup.joinFailedResult)
+        #expect(Setup.joinFailedResult == 4096)
+        let joined = try #require(Setup.Reply([0, 0, 0, 0, 0x06, 0x10] + [UInt8](repeating: 0, count: 14)))
+        #expect(joined.result == 0)
+    }
+
     @Test func settingsSecrets() {
         let settings = Setup.Settings(text: "[conn]\nPwdMode=1\nPwdCode=157142\n[ap]\nSecKey=\n")
         #expect(settings.secret("PwdCode", in: "conn") == "12")
@@ -206,5 +261,23 @@ import Testing
             == Setup.joinPayload(ssid: "Net-A", authentication: "WPA2", cipher: "AES", encodedKey: "205190"))
         #expect(Setup.Settings(text: "[wlan]\nEssid=Net-A\nApAuth=WPA2\nApCiphers=AES\n").rejoinPayload == nil)
     }
-}
 
+    @Test func joinsNetworksInModesZeroAndTwo() {
+        #expect(Setup.Settings(text: "[system]\nWifiMode=0\n").joinsNetworks)
+        #expect(Setup.Settings(text: "[system]\nWifiMode=2\n").joinsNetworks)
+        #expect(!Setup.Settings(text: "[system]\nWifiMode=1\n").joinsNetworks)
+        #expect(!Setup.Settings(text: "[system]\nWifiMode=\n").joinsNetworks)
+        #expect(!Setup.Settings(text: "[wlan]\nWifiMode=0\n").joinsNetworks)
+    }
+
+    @Test func savedSecurityIsAPairAJoinCarried() {
+        func saved(_ auth: String, _ cipher: String) -> [String]? {
+            Setup.Settings(text: "[wlan]\nApAuth=\(auth)\nApCiphers=\(cipher)\n").savedSecurity.map { [$0.0, $0.1] }
+        }
+        #expect(saved("WPA2", "AES") == ["WPA2", "AES"])
+        #expect(saved("MIX", "AUTO") == ["MIX", "AUTO"])
+        #expect(saved("MIX", "AES") == nil)
+        #expect(saved("WPA", "TKIP") == nil)
+        #expect(saved("", "") == nil)
+    }
+}

@@ -35,9 +35,12 @@ swift build && swift test                       # macOS; no scanner needed
 xcodebuild -scheme ScanSnip-Package -destination 'generic/platform=iOS Simulator' build
 swift build --package-path Tools/scansnip       # the hardware-check tool
 Tools/scansnip/.build/debug/scansnip scan <scanner IP> --trace [--dump <dir>]
+Tools/scansnip/.build/debug/scansnip listen <scanner IP> [--scan]   # hold the scanner, print notices; --scan scans on the Scan button
 Tools/scansnip/.build/debug/scansnip usb scan --model ix100 --out <dir>   # on USB, plugged straight into the Mac; --model or --location is required with both scanners plugged in
 Tools/scansnip/.build/debug/scansnip usb wifi [--networks]   # iX500's Wi-Fi setup over USB, read only, no secrets
 Tools/scansnip/.build/debug/scansnip usb wifi --reapply      # rejoin its current network (a write; ask first)
+Tools/scansnip/.build/debug/scansnip usb wifi --join <SSID>  # join another network; the user types the passphrase (a write; ask first)
+Tools/scansnip/.build/debug/scansnip usb recover             # drop what a killed session left queued, then identify (no writes)
 Tools/scansnip/.build/debug/scansnip decode-usb captures/<file>.pcapng   # commands in a USB capture
 cd Examples/ScanSnipDemo && xcodegen generate && xcodebuild -project ScanSnipDemo.xcodeproj -target ScanSnipUSBDriver -sdk driverkit build CODE_SIGNING_ALLOWED=NO   # the iPad driver, unsigned
 ```
@@ -60,7 +63,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs, window data (colour or grey) and the limits page (`VitalProductData`) |
 | `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
 | `Sources/ScanSnipProtocol/VENSWiFiTool.swift` | Control command `0x40`: the same setup reads over Wi-Fi (iX100), request and reply framing |
-| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The iX500's Wi-Fi setup session over USB (`SETUP NET CMD`): read requests, the reply header, the network list, the settings INI, decoding its secrets, and the join (`0x1006`); `USBScanner.readNetworkSetup` and `reapplyNetwork` send it |
+| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The Wi-Fi setup session over USB (`SETUP NET CMD`, iX500 and iX100): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, and the join (`0x1006`, its result code); `USBScanner.readNetworkSetup`, `reapplyNetwork` and `joinNetwork` send it |
 | `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
 | `Sources/CScanSnipDriverKit/` | C client for the iPadOS driver (IOKit has no Swift module on iOS) and the selector contract the driver includes |
 | `Drivers/ScanSnipUSBDriver/` | The DriverKit driver extension for M-series iPads (C++ `.iig`/`.cpp`, personality, entitlements, Settings bundle); built and embedded by the demo's `ScanSnipDemoUSB` target |
@@ -85,6 +88,12 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 - **Mobile registrations skip the host table.** The ScanSnap iOS app registers with reserve mode 1 (body
   offset 4) and a zero host ID, and the scanner checks only the password (`Registrant.mobile`). Reserve mode
   0 without pairing gets −6. Checked on the iX100 (firmware 0V00) and the iX500 (0U00, 2026-11-30).
+- **The Scan button reaches a mobile registration** (iX500 and iX100, 2026-11-30): register with a notification
+  port (any port), keep heartbeats going, and the scanner sends event `0x01` to it; `WiFiScanner.standby(scanOnButton:)`
+  then scans on the same registration. An iX100 in Cloud mode sends the press to the registered host, not the cloud,
+  and feeds over Wi-Fi. The notice is the same for a press and a 3-second hold: read the hardware status after
+  it (byte 4 `21`, `VENS.scanButton`) and scan the iX500 with `PageSize.longPage`, or a receipt over 373 mm is cut. Holding it makes the scanner busy (−4) for everyone else; on iOS it works only
+  while the app runs.
 - **Register before any other control command, and always end a job.** The iX100 closes a status request
   sent before registering. A job released without `D6` leaves it answering −4 (busy) to everyone until it is
   power-cycled.
@@ -174,6 +183,16 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   with the iX500 key (each `SecKeyHex` is the PBKDF2 pre-shared key of its `SecKey`), so the result is secret:
   print shapes, never values (`scansnip usb wifi` does; only `--reveal` prints passwords, for the user to run).
   `PwdCode` is the password Wi-Fi registration takes (checked on the iX500, 2026-11-30).
+- **Resetting the iX500's Wi-Fi** (Home's Wi-Fi tool, Maintenance > Initialize, USB only; captured 2026-11-30):
+  `SETUP NET CMD` `0x1008`, after `0xF003` runs `erase_token` on the scanner (never send `0xF003` another path).
+  Name and password go back to `iX500-<serial>` and the serial's last four, the network and host table are
+  emptied, but `WifiMode` stays 0, so the scanner shows an orange light and starts no network of its own. Its own
+  access point's passphrase (`[ap] SecKey`) is the whole serial.
+- **iX100 Direct Connect needs only the serial** (2026-11-30): hold Scan and open the feed guide (Wi-Fi switch
+  on) and the scanner runs its own network `iX100-<serial>` until turned off; its passphrase is the whole serial
+  (`[ap] SecKey`, the same on the iX500), and `scansnip discover` and `info` worked there with the factory
+  password. Home's Direct Connect choice over USB (`SETUP NET CMD` `0x1013`) left it on the home network. No
+  such mode is documented for the iX500.
 - **The iX100 hands out the same setup over Wi-Fi** (checked 2026-11-30, firmware 0V00): control command `0x40`
   carries the `SETUP NET CMD` reads (`VENS.WiFiTool`, `WiFiScanner.readNetworkSetup`, `scansnip wifi-setup`), with no
   START or END, to any client registered with the scanner's password (the factory one by default). The settings

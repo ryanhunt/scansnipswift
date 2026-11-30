@@ -533,6 +533,115 @@ where over USB paper commands answer 3/80/33 during the wait, even inside a `SET
 Not tried: `0x05` (read a file by path) and `0x09`, writes, the host table over Wi-Fi (no Wi-Fi command for it is
 known), and `0x40` on the iX500 (open-scansnap's notes say ScanSnap Home's network setup calls do nothing on it).
 
+## Wi-Fi setup over USB, from ScanSnap Home (2026-11-30)
+
+One USB capture of ScanSnap Home for Windows (firmware 0V00), the user choosing the scanner's own access point
+(Direct Connect) in Home's Wi-Fi settings. The session has the iX500's framing (docs/PROTOCOL-iX500-WiFi.md, "Over
+USB: Wi-Fi setup and pairing"), with opcodes the iX500 captures did not have. Values were compared, not read.
+
+Sequence: MODE SELECT page `2C` `07` and `3A` `c0 11`, TEST UNIT READY, `SETUP NET START`, `0x0A` (`02.0…`),
+SEND DIAGNOSTIC `GET FIRMVERSION ` (32 bytes back: `0V00` then `ff`), `DEBUG,E2T,RED  W`, `0x05` (the same
+`eeprom_info.ini`), then:
+
+| Opcode | Payload | Reply data |
+|---|---|---|
+| `0x0104` | none | u32: 0, before and after `0x1013`; meaning unknown |
+| `0x01`, `0x02`, `0x07`, `0x09` | as on the iX500 | as on the iX500 (the network state showed the scanner joined at 2.412 GHz) |
+| `0x0B` | none; data length 3916 (`0xF4C`) | The saved networks: SSID, `MIX`, `AUTO`, the encoded key as digits, … (layout not worked out) |
+| `0x0103` | none | u32: 2, the same as `[system] WifiMode` |
+| `0x1013` | none; data length 0 | Busy about 4 s, then done, result 0. Probably the mode change; what it did is in the note below |
+| `0x0102` | none; data length 712 (`0x2C8`) | The access point's settings: its SSID, `WPA2`, `AES`, the encoded key, addresses, lease 24 (`[ap]`'s values) |
+
+Then `SETUP NET END` twice (both answered `00`) and Home's find sequence, including `END WAITING SCAN` and page
+`2C` `05`, `00`, `01`, `06`.
+
+**Pairing works on the iX100 too:** inside the session Home read an empty host table (`GET HOSTID LEN` 8), sent
+`CLR HOSTID ADATA` (answered **`80 00`**, where the iX500 answers `00 00`), then `REG HOSTID DATA ` with its host
+ID (answered `00 00`); the table then held that host (length 24).
+
+**The settings file was the same before and after `0x1013`**: `WifiMode` 2, the home network still in `[wlan]`.
+`[ap]`: `Essid` is the scanner's name (`iX100-<serial>`), `WPA2`/`AES`, `SecKey` decodes to the **whole
+serial** (as on the iX500), `WpsState` 1, `SecKeyDisp` 1, `ApChannel` 0, `HiddenSsid` 0, netmask
+`255.255.255.0`, `DhcpSvrMode` 1, lease 24. `PwdCode` is the factory password (the serial's last four). So anyone
+who has the serial has the access point's passphrase and the scanner's password.
+
+The scanner stayed on the home network after `0x1013` (Wi-Fi light solid blue, no `iX100-…` network), so Home's
+choice did not start the access point; with `WifiMode` 2 (automatic) the scanner starts it only when it cannot
+find its network at power-on.
+
+**Direct Connect with no computer, checked 2026-11-30 (firmware 0V00).** PFU's documented button gesture: with
+the Wi-Fi switch on and the feed guide closed, hold the Scan button and open the feed guide. The Wi-Fi light
+flashed green, then turned orange, and `iX100-<serial>` appeared. It lasts until the scanner is turned off. A Mac
+joined it with the serial as the passphrase and got an address from the scanner's DHCP server; then, with no
+USB and nothing else configured, `scansnip discover` found it by broadcast (the scanner at its own address on
+that network) and `scansnip info` registered with the factory password worked out from the discovery name and
+read the firmware, battery and page counts. So **knowing the serial is enough to scan with an iX100**: the
+passphrase and the password both come from it. Whether a scan over Direct Connect works was not tried.
+
+**Our own read over USB (2026-11-30, firmware 0V00, `scansnip usb wifi --networks`).** After the scanner had been
+restarted with its cable unplugged, the reads worked as on the iX500: version `02.02`, the settings file (sections
+as over Wi-Fi: `WifiMode` 2, `[wlan]` `MIX`/`AUTO` with a key whose `SecKeyHex` is its pre-shared key, `[ap]` likewise), on its network, six networks seen (`WPA2`/`AES` and `OPEN`/`NONE`), one computer
+paired. Two earlier tries failed on the first command (`0x10000003`, then `0xE00002ED`) and the scanner dropped off
+USB until that restart.
+
+**Joining from this package.** `joinNetwork` and `reapplyNetwork` take `WifiMode` 2 as well as 0, and send the authentication and cipher the scanner saved (`MIX`/`AUTO` here) rather than the seen network's
+`WPA2`/`AES`. The iX500 saved exactly the words its join carried, so the iX100's `MIX`/`AUTO` probably came from the
+join that set it up; no join to an iX100 has been captured, so that is an inference. With nothing saved (after
+Initialize) the join carries the network's own words.
+
+**Re-applying on the iX100, checked 2026-11-30 (firmware 0V00, `scansnip usb wifi --model ix100 --reapply`).** The
+join carried `[wlan]` as saved (`MIX`/`AUTO`) with `WifiMode` 2, was answered busy for about 7 s, then done with
+result 0. The whole session took 13.3 s; the scanner was on its network before and after, the settings file came
+back unchanged and the one paired computer stayed. Afterwards it answered discovery at the same address (state
+`00800001`) and `scansnip info` registered over Wi-Fi. So the iX100 takes a `MIX`/`AUTO` join in automatic mode.
+A join to a new network with a typed passphrase (`--join`) has not yet run on it.
+
+## The Scan button over Wi-Fi (2026-11-30)
+
+Firmware 0V00, on USB power from the Mac with nothing using the USB side, in **Cloud mode** (USB hardware status:
+waiting to scan for ScanSnap Cloud). `scansnip listen --port 0` (`WiFiScanner.standby`) made a mobile registration
+naming a free UDP port (53743, then 65213 on a second run) and held it with heartbeats every 5 s. While the iX500
+was held the same way by the same Mac on 55265:
+
+- A press with no sheet in flashed the button blue, and the notice reached the named port from the scanner's
+  address: event `00 00 00 01`, bytes 12–15 zero, counter 2, the iX500's layout. Any port works: the scanner
+  sends to the one the registration names.
+- With `--scan` (colour, 150 dpi) and a marked slip loaded, the press (counter 3) started the usual one-sheet job
+  on the same registration, and the page came back over Wi-Fi 3.9 s later: an 854 × 615 JPEG, cropped. Nothing
+  went to the cloud. So a Wi-Fi registration takes the button from Cloud mode, and over Wi-Fi the Cloud wait does
+  not block feeding, as it does over USB (3/80/33).
+- Discovery read state `00800007` before the first registration and `00800001` after each release.
+
+- **On battery** (USB unplugged, 100%), a third run: the press (counter 4) scanned the marked slip as before (851 ×
+  612, 3.9 s after the press). The session stood by, and a **second press** in the same session (counter 5) scanned
+  again with no new registration; Ctrl-C released it. The scanner was in Cloud mode throughout (the user saw it
+  set); discovery showed `00800007` before registering, as in the runs on USB power.
+
+**A long receipt stops with a jam** (same day, on battery at 90%, byte 18 of the hardware status `5a`). A receipt
+longer than 37 cm, loaded and started with the button (colour, 150 dpi, the automatic block with its 895 mm window):
+the read answered CHECK CONDITION 3/80/01 (jam, or a page longer than the maximum) 11.4 s after the press, with no
+image; the job ended and the session stood by. The button did not flash when held and the hardware status after the
+notice read byte 4 `01`, with no hold bit, so the iX100 has no long-press mode (PFU's help gives the hold for the
+iX500 only, and long pages up to 863 mm for both). The time fits the 360 mm custom-size limit, so the iX100 most
+likely takes long pages only when the host asks for them with some byte of the parameter block other than the window
+height, which the iOS app's captures never showed: capture the app scanning a long strip to find it. PFU's iX100
+specifications (PFU Australia's product page, read 2026-11-30) agree: 216 × 360 mm at most for a normal scan, long
+paper up to 863 mm, available in every quality mode except Excellent; no button is mentioned. The scan above used
+fixed colour at 150 dpi, a block the app was never captured sending. Tried next with the captured automatic block
+(automatic colour and resolution, byte for byte the app's): the same 3/80/01 11.4 s after the press, no image. So the
+hardware status after this notice read byte 7 `5e` (`00` before).
+
+**The iOS app jams the same way** (capture, same evening): scanning the same receipt, the app sent `D8`, the
+128-byte `D4` block for automatic colour at 200 dpi (byte for byte the block this package builds for those settings,
+window 895 mm), `D5`, `E0`, then one read of 0x40000; the read answered CHECK CONDITION 8.6 s later, sense 3/80/01,
+and the app reported a paper jam, then sent `D8` and, 18 s later, `D6`. So there is no hidden long-page byte or
+command: the same settings ask for long pages, and the iX100 stopped this receipt itself, while the iX500 scanned
+the same receipt whole (500 mm, docs/PROTOCOL-iX500-WiFi.md). Thermal receipts can be lighter than the specification's
+52 g/m². Whether a long sheet of ordinary paper gets past 360 mm on the iX100 is not yet checked. Hardware status
+straight after the notice: `00 00 80 00 01 01 20 00 … c0 80 5a`.
+
+Not yet checked: what the button does in Cloud mode with no registration held (presumably the cloud, as before).
+
 ## What ScanSnap Manager's files say
 
 Facts read on 2026-11-29 from ScanSnap Manager 7.2.70 for Mac and its Wi-Fi setup tool, for interoperability:

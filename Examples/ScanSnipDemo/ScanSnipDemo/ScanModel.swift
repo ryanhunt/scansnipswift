@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import Security
 import ScanSnipProtocol
 import ScanSnipScanner
 import ScanSnipUSB
@@ -11,7 +12,7 @@ import UniformTypeIdentifiers
 ///
 /// Launch arguments (handy from `xcrun devicectl device process launch ... -- <args>`):
 /// `-scannerHost 192.0.2.20` sets the address, `-forgetScanner YES` forgets the remembered scanner,
-/// `-autoScan YES` starts a scan at launch, `-autoUSB info` or `-autoUSB scan` runs a USB check at launch (the
+/// `-autoScan YES` starts a scan at launch, `-autoStandby YES` waits for the scanner's Scan button at launch, `-autoUSB info` or `-autoUSB scan` runs a USB check at launch (the
 /// ScanSnipDemoUSB variant on an M-series iPad), with `-usbColor color|gray|bw` and `-usbResolution 300`. The log is also written to Documents/scansnip-log.txt.
 @MainActor
 final class ScanModel: ObservableObject {
@@ -27,9 +28,20 @@ final class ScanModel: ObservableObject {
     /// The address to try first; filled in from the remembered scanner, and editable.
     @Published var host: String
     @Published var colorMode: VENS.IX100ScanParameters.ColorMode = .automatic
+    /// The scanner's password, if it is not the factory one (a renamed scanner hides its serial, so the factory
+    /// password cannot be worked out). Kept in the keychain, never logged.
+    @Published var password: String = Keychain.password ?? "" {
+        didSet { Keychain.password = password.isEmpty ? nil : password }
+    }
     @Published private(set) var log: [String] = []
     @Published private(set) var pages: [ScannedPage] = []
     @Published private(set) var busy = false
+    /// Holding the scanner and waiting for its Scan button (`standBy()`).
+    @Published private(set) var standingBy = false
+    /// A scan started by the button is running.
+    private var buttonScanRunning = false
+    /// Pages saved across button scans, so file names do not repeat.
+    private var savedPages = 0
 
     private var scanTask: Task<Void, Never>?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
@@ -88,6 +100,12 @@ final class ScanModel: ObservableObject {
     /// hand and stops (`stopAfterCurrentSheet`); only with 5 s left does it cancel outright.
     private func enteredBackground() {
         write("Went to the background")
+        // A suspended app hears no button and sends no heartbeats: release the scanner now, unless a sheet is being
+        // scanned, which the background time below finishes first.
+        if standingBy, !buttonScanRunning {
+            write("Standing by needs the app on screen: releasing the scanner")
+            return stop()
+        }
         guard busy, backgroundTask == .invalid else { return }
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Finish the scan") { [weak self] in
             MainActor.assumeIsolated {
@@ -129,6 +147,27 @@ final class ScanModel: ObservableObject {
     }
 
     var autoScan: Bool { UserDefaults.standard.bool(forKey: "autoScan") }
+    var autoStandby: Bool { UserDefaults.standard.bool(forKey: "autoStandby") }
+
+    /// Holds the scanner as ScanSnap Home does and scans whenever its Scan button is pressed (`WiFiScanner.standby`).
+    /// The iX100 scans with the colour mode chosen here; the iX500 in colour at 300 dpi, both sides, and as a long
+    /// page (up to 863 mm) when the button is held for 3 s. Other devices find the scanner busy meanwhile.
+    func standBy() {
+        guard !busy else { return }
+        let host = host.trimmingCharacters(in: .whitespaces)
+        busy = true
+        standingBy = true
+        UIApplication.shared.isIdleTimerDisabled = true
+        let mode = colorMode
+        scanTask = Task {
+            await runStandby(host: host, mode: mode)
+            busy = false
+            standingBy = false
+            buttonScanRunning = false
+            UIApplication.shared.isIdleTimerDisabled = false
+            endBackgroundTask()
+        }
+    }
 
     func scan() {
         guard !busy else { return }
@@ -164,7 +203,8 @@ final class ScanModel: ObservableObject {
                 remembered = scanner.remembered
                 self.host = scanner.host
                 let client = WiFiScanner(transport: NetworkTransport(host: scanner.host), scanner: scanner,
-                                         configuration: .init(clientMAC: clientMAC))
+                                         configuration: .init(clientMAC: clientMAC,
+                                                              password: password.isEmpty ? nil : password))
                 let info = try await client.readInfo()
                 if let inquiry = info.inquiry { write("\(inquiry.product), firmware \(inquiry.revision)") }
                 if let status = info.status {
@@ -188,7 +228,7 @@ final class ScanModel: ObservableObject {
                 let found = try await BroadcastBrowser().browse(timeout: .seconds(8))
                 if found.isEmpty { write("No scanner answered") }
                 for scanner in found { write("Found \(scanner.announcement.model) at \(scanner.host) \(how(scanner))") }
-                if let first = found.first(where: { $0.model == .iX100 }) {
+                if let first = found.first(where: { $0.model != nil }) {
                     remembered = first.remembered
                     host = first.host
                 }
@@ -207,8 +247,8 @@ final class ScanModel: ObservableObject {
         }
     }
 
-    private func run(host: String, mode: VENS.IX100ScanParameters.ColorMode) async {
-        // The typed address first (with the remembered name if it is the same scanner), then a search.
+    /// The typed address first (with the remembered name if it is the same scanner), then a search.
+    private func find(host: String) async -> DiscoveredScanner? {
         let saved = remembered
         let start = host.isEmpty ? saved : RememberedScanner(host: host, name: saved?.host == host ? saved?.name : nil)
         write(start == nil ? "Searching the local network for a scanner" : "Looking at \(host), then on the local network")
@@ -219,20 +259,91 @@ final class ScanModel: ObservableObject {
             scanner = try await ScannerDiscovery.locate(
                 remembered: start, addressTimeout: .seconds(6), browseTimeout: .seconds(10),
                 transport: { NetworkTransport(host: $0, connectTimeout: .seconds(60)) })
+        } catch is CancellationError {
+            write("Stopped")
+            return nil
         } catch {
-            return write("Not found: \(error)")
+            write("Not found: \(error)")
+            return nil
         }
         remembered = scanner.remembered
         self.host = scanner.host
-        let announcement = scanner.announcement
-        write("Found \(announcement.model) at \(scanner.host) \(how(scanner)); "
+        write("Found \(scanner.announcement.model) at \(scanner.host) \(how(scanner)); "
               + "this device is \(scanner.localIPv4.map(String.init).joined(separator: "."))")
+        return scanner
+    }
+
+    private func runStandby(host: String, mode: VENS.IX100ScanParameters.ColorMode) async {
+        guard let scanner = await find(host: host) else { return }
+        let settings: WiFiScanner.ButtonScan
+        switch scanner.model {
+        case .iX100: settings = .iX100(.init(colorMode: mode))
+        case .iX500: settings = .iX500(.init(resolution: 300))
+        default: return write("This scanner is not supported.")
+        }
+        var configuration = WiFiScanner.Configuration(clientMAC: clientMAC, password: password.isEmpty ? nil : password)
+        configuration.onProgress = { [weak self] event in
+            Task { @MainActor in self?.write("  · \(ScanModel.describe(event))") }
+        }
+        let client = WiFiScanner(transport: NetworkTransport(host: scanner.host, connectTimeout: .seconds(60)),
+                                 scanner: scanner, configuration: configuration)
+        activeClient = client
+        defer { activeClient = nil }
+        do {
+            // Port 0: any free port; the registration tells the scanner which.
+            for try await event in await client.standby(scanOnButton: settings, noticePort: 0) {
+                switch event {
+                case .listening:
+                    write("Standing by: put a sheet in and press the scanner's Scan button"
+                          + (scanner.model == .iX500 ? " (hold it 3 s for a long page)" : ""))
+                case .notice(let notice, _):
+                    if notice.event != .scanButton { write("  · scanner notice: \(notice.event)") }
+                case .hardwareStatus:
+                    break
+                case .registeredAgain:
+                    write("The scanner was turned on again: registered again")
+                case .scanStarted(let longPage):
+                    buttonScanRunning = true
+                    write(longPage ? "Scan button held: scanning a long page" : "Scan button pressed: scanning")
+                case .page(let page):
+                    keep(page)
+                case .scanEnded(let error):
+                    buttonScanRunning = false
+                    write((error.map { "Scan ended: \($0)" } ?? "Scan done") + ". Standing by for the next press.")
+                    if UIApplication.shared.applicationState == .background {
+                        write("In the background: releasing the scanner")
+                        scanTask?.cancel()
+                    }
+                }
+            }
+        } catch {
+            write("Standing by ended: \(error)")
+        }
+        await client.waitUntilIdle()
+        write("Scanner released")
+    }
+
+    /// Shows a Wi-Fi page and saves it to Documents.
+    private func keep(_ page: WiFiScanner.Page) {
+        savedPages += 1
+        let image = UIImage(data: page.data)
+        let size = image.map { "\(Int($0.size.width * $0.scale))×\(Int($0.size.height * $0.scale))" } ?? "?"
+        let side = page.side == .back ? "-back" : ""
+        let name = String(format: "page-%03d%@.%@", savedPages, side, page.format == .tiff ? "tif" : "jpg")
+        try? page.data.write(to: URL.documentsDirectory.appending(path: name))
+        pages.append(ScannedPage(index: savedPages - 1, format: page.format == .tiff ? "TIFF" : "JPEG", image: image,
+                                 byteCount: page.data.count))
+        write("Page \(savedPages): \(page.format == .tiff ? "TIFF" : "JPEG"), \(page.data.count) bytes, \(size)")
+    }
+
+    private func run(host: String, mode: VENS.IX100ScanParameters.ColorMode) async {
+        guard let scanner = await find(host: host) else { return }
         let transport = NetworkTransport(host: scanner.host, connectTimeout: .seconds(60))
         guard scanner.model?.wiFi == .vens, scanner.model == .iX100 else {
             return write("Only the iX100 is supported so far.")
         }
 
-        var configuration = WiFiScanner.Configuration(clientMAC: clientMAC)
+        var configuration = WiFiScanner.Configuration(clientMAC: clientMAC, password: password.isEmpty ? nil : password)
         configuration.nextSheetTimeout = .seconds(15)
         configuration.onProgress = { [weak self] event in
             Task { @MainActor in self?.write("  · \(ScanModel.describe(event))") }
@@ -438,6 +549,30 @@ final class ScanModel: ObservableObject {
             handle.seekToEndOfFile()
             handle.write(Data((stamped + "\n").utf8))
             try? handle.close()
+        }
+    }
+}
+
+/// The scanner's password in the keychain (one generic-password item for this app).
+enum Keychain {
+    private static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "scansnip-scanner-password"]
+    }
+
+    static var password: String? {
+        get {
+            var result: AnyObject?
+            let lookup = query.merging([kSecReturnData as String: true]) { $1 }
+            guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess, let data = result as? Data
+            else { return nil }
+            return String(data: data, encoding: .utf8)
+        }
+        set {
+            SecItemDelete(query as CFDictionary)
+            guard let newValue else { return }
+            let item = query.merging([kSecValueData as String: Data(newValue.utf8),
+                                      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]) { $1 }
+            SecItemAdd(item as CFDictionary, nil)
         }
     }
 }

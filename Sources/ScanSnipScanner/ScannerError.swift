@@ -34,6 +34,10 @@ public enum ScannerError: Error, Sendable, Equatable {
     case unexpectedReply(String)
     /// A Wi-Fi setup change was not made, before anything was written (the reason is given).
     case setupRefused(String)
+    /// The scanner could not join the network it was given: `result` is the join's result code
+    /// (`FujitsuUSB.NetworkSetup.joinFailedResult` for a wrong passphrase). The scanner saves the key it was given
+    /// even so; `restored` says whether the network it had before was joined again.
+    case networkJoinFailed(result: UInt32, restored: Bool)
 }
 
 /// Runs a wire-format call, turning its `VENSError` into `ScannerError.protocolError`.
