@@ -100,4 +100,38 @@ import Testing
         #expect(settings.sections.count == 1)
         #expect(settings.value("PwdMode", in: "conn") == "1")
     }
+
+    @Test func replyLengthsAreHomes() {
+        // From the captures: 36, 24, 4100, 580 and 1948 bytes asked.
+        #expect([Setup.Opcode.version, .settingsLength, .settings, .networkState, .networks].map(\.replyLength)
+            == [36, 24, 4100, 580, 1948])
+    }
+
+    @Test func hostTable() {
+        #expect(Setup.getHostIDLength == Array("GET HOSTID LEN  ".utf8) && Setup.getHostIDData.count == 16)
+        #expect(Setup.hostTableLength([0x00, 0x18, 0x00, 0x00]) == 24)
+        #expect(Setup.hostTableLength([0x00, 0x18]) == nil)
+    }
+
+    @Test func decodeSecret() {
+        // Key characters 'a' (97) and 'Q' (81): 'a' is 97 + 97 + 11 = 205, 'b' 81 + 98 + 11 = 190;
+        // '1' is 97 + 49 + 11 = 157, '2' 81 + 50 + 11 = 142.
+        #expect(Setup.decodeSecret("205190") == "ab")
+        #expect(Setup.decodeSecret("157142") == "12")
+        #expect(Setup.decodeSecret("20519") == nil)   // not whole groups
+        #expect(Setup.decodeSecret("2a5190") == nil)  // not digits
+        #expect(Setup.decodeSecret("011") == nil)     // 11 - 97 - 11 is below zero
+        // 180 - 11 - k is printable for every key character k ('A' = 65 to 'z' = 122 gives 104 down to 47), so only
+        // the length limits these: 64 characters decode, 65 are longer than the key.
+        #expect(Setup.decodeSecret(String(repeating: "180", count: 64))?.count == 64)
+        #expect(Setup.decodeSecret(String(repeating: "180", count: 65)) == nil)
+    }
+
+    @Test func settingsSecrets() {
+        let settings = Setup.Settings(text: "[conn]\nPwdMode=1\nPwdCode=157142\n[ap]\nSecKey=\n")
+        #expect(settings.secret("PwdCode", in: "conn") == "12")
+        #expect(settings.secret("SecKey", in: "ap") == nil)
+        #expect(settings.secret("PwdMode", in: "conn") == nil)
+        #expect(settings.secret("PwdCode", in: "ap") == nil)
+    }
 }

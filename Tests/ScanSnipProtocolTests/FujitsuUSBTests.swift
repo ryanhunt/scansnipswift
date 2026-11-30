@@ -61,6 +61,10 @@ import Testing
         #expect(Array(data[16...]) == [0x00, 0x96, 0x00, 0x96, 0x00, 0x00, 0x27, 0xD1, 0x00, 0x00, 0x41, 0xA2, 0x05,
                                        0, 0, 0])
         #expect(FujitsuUSB.Command.sendDiagnostic(length: 32) == [0x1D, 0, 0, 0, 0x20, 0])
+        // 4116 = 16 × 256 + 20 and 4100 = 16 × 256 + 4: the lengths ScanSnap Home sent as 10 14 and 10 04.
+        #expect(FujitsuUSB.Command.sendDiagnostic(length: 4116) == [0x1D, 0, 0, 0x10, 0x14, 0])
+        #expect(FujitsuUSB.Command.receiveDiagnostic(length: 4100) == [0x1C, 0, 0, 0x10, 0x04, 0])
+        #expect(FujitsuUSB.Command.receiveDiagnostic(length: 1) == [0x1C, 0, 0, 0, 1, 0])
     }
 
     @Test func windowData() {

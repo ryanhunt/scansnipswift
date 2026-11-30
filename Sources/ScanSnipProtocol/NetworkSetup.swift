@@ -2,8 +2,9 @@ extension FujitsuUSB {
     /// The Wi-Fi setup session over USB, read-only parts: SEND DIAGNOSTIC `SETUP NET START `, then
     /// `SETUP NET CMD   ` commands each followed by RECEIVE DIAGNOSTIC (polled while the scanner is busy), then
     /// `SETUP NET END   `. Layouts from USB captures of ScanSnap Home for Windows setting up an iX500 (firmware
-    /// 0U00, 2026-11-29); docs/PROTOCOL-iX500-WiFi.md, "Over USB: Wi-Fi setup and pairing". Not yet sent by this
-    /// package. Only reads are here: the join (`0x1006`) and other writes can cut the scanner off its network.
+    /// 0U00, 2026-11-29); docs/PROTOCOL-iX500-WiFi.md, "Over USB: Wi-Fi setup and pairing". `USBScanner`'s
+    /// `readNetworkSetup(listNetworks:)` sends them. Only reads are here: the join (`0x1006`) and other writes can
+    /// cut the scanner off its network.
     public enum NetworkSetup {
         /// SEND DIAGNOSTIC data that opens the session (answered by 1 byte, `00`).
         public static let start: [UInt8] = Array("SETUP NET START ".utf8)
@@ -26,6 +27,51 @@ extension FujitsuUSB {
             case networkState = 0x07
             /// The networks the scanner sees: up to 32 entries, 1928 bytes.
             case networks = 0x06
+
+            /// The RECEIVE DIAGNOSTIC length ScanSnap Home asks for this opcode's reply, header included (4100 for
+            /// the settings file whatever its length).
+            public var replyLength: Int {
+                switch self {
+                case .version: 36
+                case .settingsLength: 24
+                case .settings: 4100
+                case .networkState: 580
+                case .networks: 1948
+                }
+            }
+        }
+
+        /// SEND DIAGNOSTIC data asking the length of the host table (answered by 4 bytes, big-endian: 24).
+        public static let getHostIDLength: [UInt8] = Array("GET HOSTID LEN  ".utf8)
+        /// SEND DIAGNOSTIC data asking the host table itself (24 bytes with one host).
+        public static let getHostIDData: [UInt8] = Array("GET HOSTID DATA ".utf8)
+
+        /// The host table's length from the `getHostIDLength` answer: big-endian u16, then two zero bytes (`00 18
+        /// 00 00` is 24). Nil if the answer is not 4 bytes.
+        public static func hostTableLength(_ answer: [UInt8]) -> Int? {
+            answer.count == 4 ? Int(answer[0]) << 8 | Int(answer[1]) : nil
+        }
+
+        /// The key the iX500 encodes secrets with: the Wi-Fi key in the join, and `SecKey`, `SecKeyHex` and
+        /// `PwdCode` in the settings file. From thomergil/open-scansnap's notes (MIT); checked against a real
+        /// passphrase (2026-11-30).
+        static let secretKey: [UInt8] = Array("aQweSrTywuIoppAsFdfGuhjkslZxCcvBAnmqNweRstyuNiopaAsdPfghajKlPzxc".utf8)
+
+        /// Decodes a secret: three decimal digits per character, each `key[i] + character + 11`, the `i`th
+        /// character using `secretKey[i]` (the registration password's scheme with a longer key). Nil unless every
+        /// group is three digits and gives printable ASCII. The result is a password: never log it.
+        public static func decodeSecret(_ digits: String) -> String? {
+            let bytes = Array(digits.utf8)
+            guard bytes.count % 3 == 0, bytes.count / 3 <= secretKey.count,
+                  bytes.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }) else { return nil }
+            var characters: [UInt8] = []
+            for (index, start) in stride(from: 0, to: bytes.count, by: 3).enumerated() {
+                let value = bytes[start..<start + 3].reduce(0) { $0 * 10 + Int($1 - UInt8(ascii: "0")) }
+                let character = value - Int(secretKey[index]) - 11
+                guard (0x20...0x7E).contains(character) else { return nil }
+                characters.append(UInt8(character))
+            }
+            return String(decoding: characters, as: UTF8.self)
         }
 
         /// The SEND DIAGNOSTIC data of a read: `commandName`, then the header with no payload: big-endian 16 at 0
@@ -157,6 +203,14 @@ extension FujitsuUSB {
             /// The value of `key` in the first section named `section`, if both exist.
             public func value(_ key: String, in section: String) -> String? {
                 sections.first { $0.name == section }?.entries.first { $0.key == key }?.value
+            }
+
+            /// An encoded value decoded (`decodeSecret`): `PwdCode` in `conn` is the scanner's password (the one Wi-Fi
+            /// registration asks for), `SecKey` in `ap` the key of its own access point and in `wlan` the key of the
+            /// network it joins. Nil if the key is missing, empty or not encoded. Never log the result.
+            public func secret(_ key: String, in section: String) -> String? {
+                guard let digits = value(key, in: section), !digits.isEmpty else { return nil }
+                return NetworkSetup.decodeSecret(digits)
             }
         }
 
