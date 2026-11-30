@@ -276,5 +276,44 @@ actor SimulatedSetupScanner: SCSIChannel {
         #expect(await device.joins.isEmpty)
         #expect(await device.sent.last == "SETUP NET END   ")
     }
-}
 
+    /// The iX100's settings as read on 2026-11-30, with synthetic values: automatic mode, `MIX`/`AUTO` saved.
+    static let iX100Settings = "[system]\nScannerName=Bag\nWifiMode=2\n[conn]\nPwdMode=1\nPwdCode=157142\n"
+        + "[wlan]\nEssid=Net-A\nMode=Managed\nApAuth=MIX\nApCiphers=AUTO\nSecKey=205190\n"
+
+    @Test func reappliesTheIX100sNetworkAsSaved() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setSettings(Self.iX100Settings)
+        _ = try await USBScanner(channel: device).reapplyNetwork()
+        #expect(await device.joins == [FujitsuUSB.NetworkSetup.joinPayload(ssid: "Net-A", authentication: "MIX",
+                                                                            cipher: "AUTO", encodedKey: "205190")])
+    }
+
+    @Test func joinsAnIX100InTheWordsItSaves() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setSettings(Self.iX100Settings)
+        _ = try await USBScanner(channel: device).joinNetwork(ssid: "Net-A", passphrase: "12345678")
+        // The simulator sees Net-A as WPA2/AES; the join carries MIX/AUTO, as the iX100 saved them.
+        #expect(await device.joins == [FujitsuUSB.NetworkSetup.joinPayload(
+            ssid: "Net-A", authentication: "MIX", cipher: "AUTO", encodedKey: "157142181164147179150188")])
+    }
+
+    @Test func joinsWithTheNetworksWordsWhenNothingIsSaved() async throws {
+        let device = SimulatedSetupScanner()
+        // An iX100 just after Initialize: automatic mode, no network saved.
+        await device.setSettings("[system]\nWifiMode=2\n[wlan]\nEssid=\nApAuth=\nApCiphers=\nSecKey=\n")
+        _ = try await USBScanner(channel: device).joinNetwork(ssid: "Net-A", passphrase: "12345678")
+        #expect(await device.joins == [FujitsuUSB.NetworkSetup.joinPayload(
+            ssid: "Net-A", authentication: "WPA2", cipher: "AES", encodedKey: "157142181164147179150188")])
+    }
+
+    @Test func refusesToJoinInAccessPointMode() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setSettings(Self.iX100Settings.replacingOccurrences(of: "WifiMode=2", with: "WifiMode=1"))
+        await #expect(throws: ScannerError.self) {
+            try await USBScanner(channel: device).joinNetwork(ssid: "Net-A", passphrase: "12345678")
+        }
+        #expect(await device.joins.isEmpty)
+        #expect(await device.sent.last == "SETUP NET END   ")
+    }
+}

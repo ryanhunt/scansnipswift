@@ -22,12 +22,12 @@ let usage = """
                                                     --resolution 150|200|300|600, --out, --next-sheet, --trace,
                                                     --front-only to drop the iX500's backs, --sheets n)
            scansnip usb wifi [--networks] [--reveal]
-                                                    read an iX500's Wi-Fi setup over USB, changing nothing
+                                                    read the Wi-Fi setup over USB, changing nothing
                                                     (--networks also lists the networks it sees; --reveal prints
                                                     the scanner's password and access-point key)
-           scansnip usb wifi --reapply              join the network the iX500 is already set up for again (a
+           scansnip usb wifi --reapply              join the network it is already set up for again (a
                                                     write; the scanner leaves Wi-Fi for a few seconds)
-           scansnip usb wifi --join <network>       join the iX500 to a WPA2/AES network it sees, asking for the
+           scansnip usb wifi --join <network>       join a WPA2/AES network the scanner sees, asking for the
                                                     passphrase without echo (a write); after a wrong passphrase it
                                                     rejoins the network it had before
            scansnip usb recover                     get a scanner left mid-command answering again: drop what is

@@ -578,6 +578,24 @@ that network) and `scansnip info` registered with the factory password worked ou
 read the firmware, battery and page counts. So **knowing the serial is enough to scan with an iX100**: the
 passphrase and the password both come from it. Whether a scan over Direct Connect works was not tried.
 
+**Our own read over USB (2026-11-30, firmware 0V00, `scansnip usb wifi --networks`).** After the scanner had been
+restarted with its cable unplugged, the reads worked as on the iX500: version `02.02`, the settings file (sections
+as over Wi-Fi: `WifiMode` 2, `[wlan]` `MIX`/`AUTO` with a key whose `SecKeyHex` is its pre-shared key, `[ap]` likewise), on its network, six networks seen (`WPA2`/`AES` and `OPEN`/`NONE`), one computer
+paired. Two earlier tries failed on the first command (`0x10000003`, then `0xE00002ED`) and the scanner dropped off
+USB until that restart.
+
+**Joining from this package.** `joinNetwork` and `reapplyNetwork` take `WifiMode` 2 as well as 0, and send the authentication and cipher the scanner saved (`MIX`/`AUTO` here) rather than the seen network's
+`WPA2`/`AES`. The iX500 saved exactly the words its join carried, so the iX100's `MIX`/`AUTO` probably came from the
+join that set it up; no join to an iX100 has been captured, so that is an inference. With nothing saved (after
+Initialize) the join carries the network's own words.
+
+**Re-applying on the iX100, checked 2026-11-30 (firmware 0V00, `scansnip usb wifi --model ix100 --reapply`).** The
+join carried `[wlan]` as saved (`MIX`/`AUTO`) with `WifiMode` 2, was answered busy for about 7 s, then done with
+result 0. The whole session took 13.3 s; the scanner was on its network before and after, the settings file came
+back unchanged and the one paired computer stayed. Afterwards it answered discovery at the same address (state
+`00800001`) and `scansnip info` registered over Wi-Fi. So the iX100 takes a `MIX`/`AUTO` join in automatic mode.
+A join to a new network with a typed passphrase (`--join`) has not yet run on it.
+
 ## The Scan button over Wi-Fi (2026-11-30)
 
 Firmware 0V00, on USB power from the Mac with nothing using the USB side, in **Cloud mode** (USB hardware status:

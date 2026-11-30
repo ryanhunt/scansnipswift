@@ -238,5 +238,23 @@ import Testing
             == Setup.joinPayload(ssid: "Net-A", authentication: "WPA2", cipher: "AES", encodedKey: "205190"))
         #expect(Setup.Settings(text: "[wlan]\nEssid=Net-A\nApAuth=WPA2\nApCiphers=AES\n").rejoinPayload == nil)
     }
-}
 
+    @Test func joinsNetworksInModesZeroAndTwo() {
+        #expect(Setup.Settings(text: "[system]\nWifiMode=0\n").joinsNetworks)
+        #expect(Setup.Settings(text: "[system]\nWifiMode=2\n").joinsNetworks)
+        #expect(!Setup.Settings(text: "[system]\nWifiMode=1\n").joinsNetworks)
+        #expect(!Setup.Settings(text: "[system]\nWifiMode=\n").joinsNetworks)
+        #expect(!Setup.Settings(text: "[wlan]\nWifiMode=0\n").joinsNetworks)
+    }
+
+    @Test func savedSecurityIsAPairAJoinCarried() {
+        func saved(_ auth: String, _ cipher: String) -> [String]? {
+            Setup.Settings(text: "[wlan]\nApAuth=\(auth)\nApCiphers=\(cipher)\n").savedSecurity.map { [$0.0, $0.1] }
+        }
+        #expect(saved("WPA2", "AES") == ["WPA2", "AES"])
+        #expect(saved("MIX", "AUTO") == ["MIX", "AUTO"])
+        #expect(saved("MIX", "AES") == nil)
+        #expect(saved("WPA", "TKIP") == nil)
+        #expect(saved("", "") == nil)
+    }
+}

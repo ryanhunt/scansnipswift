@@ -121,16 +121,17 @@ Scan button sends to the cloud again (both checked on an iX100, 2026-11-29). If 
 with `SCSISense.PaperProblem.heldByCloudOrMobile`. ScanSnap Home's background helper holds the USB connection
 while it runs, so quit ScanSnap Home first.
 
-`readNetworkSetup(listNetworks:)` reads an iX500's Wi-Fi setup over USB and changes nothing: the settings file
+`readNetworkSetup(listNetworks:)` reads the Wi-Fi setup over USB and changes nothing: the settings file
 (`settings`, sections of `key=value`), whether the scanner is on its network, the networks it sees and how many
 computers are paired. The scanner's password (`password`) and its Wi-Fi keys (`settings.secret("SecKey", in:
 "wlan")`, `"ap"` for its own access point) come back decoded, so treat the result as secret and never log it.
-Checked on an iX500 (2026-11-30); not yet on the iX100 over USB. `reapplyNetwork()` joins the network the iX500 is already
-set up for again, the one write so far (only a WPA2/AES network; the scanner leaves Wi-Fi for a few seconds):
-checked on an iX500, which came back on Wi-Fi with its settings unchanged.
+Checked on an iX500 and an iX100 (2026-11-30). `reapplyNetwork()` joins the network the scanner is already set up for
+again, the one write so far (only a network saved as WPA2/AES, or MIX/AUTO as the iX100 saves it; the scanner leaves
+Wi-Fi for a few seconds): checked on an iX500 and an iX100, which each came back on Wi-Fi with their settings unchanged.
 
-`joinNetwork(ssid:passphrase:)` joins the iX500 to a WPA2/AES network it can see, as ScanSnap Home's Wi-Fi settings
-do (not yet run on hardware). It refuses a passphrase that cannot be WPA2 (8 to 63 printable characters) before
+`joinNetwork(ssid:passphrase:)` joins the scanner to a WPA2/AES network it can see, as ScanSnap Home's Wi-Fi settings
+do (not yet run on hardware). It takes `WifiMode` 0 (the iX500) or 2 (automatic, the iX100), and the join carries the
+authentication and cipher the scanner saved for its network (`MIX`/`AUTO` on the iX100), else the network's own. It refuses a passphrase that cannot be WPA2 (8 to 63 printable characters) before
 writing. A wrong passphrase is answered after about 13 s with a failure code, and the scanner keeps the wrong key in
 place of the one that worked (seen in a capture of ScanSnap Home, 2026-11-30). `joinNetwork` then re-sends the join
 of the network the scanner had before and throws `ScannerError.networkJoinFailed(result:restored:)`, which says

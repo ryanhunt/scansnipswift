@@ -166,6 +166,9 @@ extension FujitsuUSB {
         public static let joinOpcode: UInt32 = 0x1006
         /// The RECEIVE DIAGNOSTIC length ScanSnap Home asks for the join's reply: the header alone.
         public static let joinReplyLength = 20
+        /// The authentication and cipher pairs a scanner has saved after a join: `WPA2`/`AES` on the iX500, `MIX`/`AUTO`
+        /// on the iX100. Only these are re-sent.
+        public static let joinedSecurities: [(String, String)] = [("WPA2", "AES"), ("MIX", "AUTO")]
         /// The join's payload length.
         public static let joinPayloadLength = 248
         /// The join's result (`Reply.result`) when the scanner could not join: seen with a wrong passphrase, after
@@ -274,6 +277,31 @@ extension FujitsuUSB {
                         quality: Int(readLittleEndian(entry, at: 56)))
                 }
             }
+
+            /// The network in `networks` that `name` names: one with exactly that name, else the only name that
+            /// differs from it just in the style of its apostrophes and quotes. An iPhone's hotspot is named after the
+            /// device, whose name has a curly apostrophe (`’`), but the iX500 listed `Bruce Wayne's BatPhone` with a
+            /// straight one (`27`, 2026-11-30), so a name copied from the phone would not match exactly. Join with
+            /// the returned network's `ssid`, the scanner's own bytes. Nil if none matches, or if several different
+            /// names match loosely. (Swift's `==` already treats composed and decomposed accents as equal.)
+            public static func named(_ name: String, in networks: [Network]) -> Network? {
+                if let exact = networks.first(where: { $0.ssid == name }) { return exact }
+                let wanted = plainQuotes(name)
+                let loose = networks.filter { plainQuotes($0.ssid) == wanted }
+                guard let first = loose.first, loose.allSatisfy({ $0.ssid == first.ssid }) else { return nil }
+                return first
+            }
+
+            /// `text` with typographic apostrophes and quotes made ASCII: `‘ ’ ‚ ‛ ′ ʼ` become `'`, `“ ” „ ‟ ″` become `"`.
+            static func plainQuotes(_ text: String) -> String {
+                String(text.map { character -> Character in
+                    switch character {
+                    case "\u{2018}", "\u{2019}", "\u{201A}", "\u{201B}", "\u{2032}", "\u{02BC}": "'"
+                    case "\u{201C}", "\u{201D}", "\u{201E}", "\u{201F}", "\u{2033}": "\""
+                    default: character
+                    }
+                })
+            }
         }
 
         /// The settings file (the `settings` reply): INI text in sections such as `[system]`, `[conn]`, `[wlan]`
@@ -332,6 +360,24 @@ extension FujitsuUSB {
                 }
                 return NetworkSetup.joinPayload(ssid: ssid, authentication: authentication, cipher: cipher,
                                                 encodedKey: key)
+            }
+
+            /// Whether `[system] WifiMode` lets a join through: 0 (join a network: the iX500 in every capture) or 2
+            /// (automatic: join the saved network, else start the scanner's own access point; the iX100). Any other
+            /// value, or none, is refused.
+            public var joinsNetworks: Bool {
+                ["0", "2"].contains(value("WifiMode", in: "system") ?? "")
+            }
+
+            /// `[wlan]`'s authentication and cipher when they are a pair a join is known to carry: `WPA2`/`AES` (the
+            /// iX500, saved exactly as its join sent them) or `MIX`/`AUTO` (what the iX100 saved, 2026-11-30). Nil
+            /// when the section is empty, as after Initialize, or holds anything else.
+            public var savedSecurity: (authentication: String, cipher: String)? {
+                guard let authentication = value("ApAuth", in: "wlan"), let cipher = value("ApCiphers", in: "wlan"),
+                      NetworkSetup.joinedSecurities.contains(where: { $0 == (authentication, cipher) }) else {
+                    return nil
+                }
+                return (authentication, cipher)
             }
 
             /// An encoded value decoded (`decodeSecret`): `PwdCode` in `conn` is the scanner's password (the one Wi-Fi
