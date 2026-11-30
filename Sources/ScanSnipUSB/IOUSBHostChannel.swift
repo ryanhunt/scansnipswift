@@ -137,7 +137,7 @@ public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable
             try bulkIn.__sendIORequest(with: data, bytesTransferred: &received, completionTimeout: timeout)
         } catch {
             try? bulkIn.clearStall()
-            throw ScannerError.network("USB read: \(error.localizedDescription) (\(String(format: "0x%08x", UInt32(truncatingIfNeeded: (error as NSError).code))))")
+            throw ScannerError.network("USB read of \(length) bytes: \(error.localizedDescription) (\(String(format: "0x%08x", UInt32(truncatingIfNeeded: (error as NSError).code))))")
         }
         return Array(UnsafeBufferPointer(start: data.bytes.assumingMemoryBound(to: UInt8.self), count: received))
     }

@@ -1,6 +1,7 @@
 import Foundation
 import ScanSnipProtocol
 import ScanSnipScanner
+import ScanSnipUSB
 
 /// Wraps a transport and prints every frame's shape: commands, reply sizes, statuses and the first data bytes.
 /// Registration bodies (which carry the encoded password) and image data are not printed.
@@ -101,5 +102,38 @@ final class Counter: @unchecked Sendable {
         defer { lock.unlock() }
         value += 1
         return value
+    }
+}
+
+/// Wraps a USB channel and prints every command: its CDB, the bytes sent and asked for, how long it took, then the
+/// status and bytes read, or the error. Small replies (INQUIRY, hardware status, sense, sizes) show their first
+/// bytes; RECEIVE DIAGNOSTIC replies (the Wi-Fi setup, which holds the scanner's secrets) and image data do not.
+struct TracingSCSIChannel: SCSIChannel {
+    let base: any SCSIChannel
+    let start = Date()
+
+    func run(_ cdb: [UInt8], output: [UInt8], inputLength: Int, timeout: Duration) async throws -> SCSIResult {
+        let began = Date()
+        let head = hex(cdb) + " out \(output.count) in \(inputLength)"
+        do {
+            let result = try await base.run(cdb, output: output, inputLength: inputLength, timeout: timeout)
+            var line = head + " -> status " + String(format: "%02x", result.status.scsiStatus) + ", \(result.data.count) bytes"
+            if inputLength <= 0x90, cdb.first != 0x1C, !result.data.isEmpty { line += ": " + hex(result.data.prefix(32)) }
+            trace(line + String(format: " (%.2f s)", Date().timeIntervalSince(began)))
+            return result
+        } catch {
+            trace(head + " -> \(error)" + String(format: " (%.2f s)", Date().timeIntervalSince(began)))
+            throw error
+        }
+    }
+
+    func close() async { await base.close() }
+
+    private func hex(_ bytes: some Sequence<UInt8>) -> String {
+        bytes.map { String(format: "%02x", $0) }.joined(separator: " ")
+    }
+
+    private func trace(_ line: String) {
+        print(String(format: "  [%7.2f] ", Date().timeIntervalSince(start)) + line)
     }
 }
