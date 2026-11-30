@@ -586,5 +586,24 @@ rounds, 32 bytes), in both `[wlan]` and `[ap]`. That checks the decoding without
 any program that can open the scanner over USB can read the key of the network it joins and the key of its own
 access point. `PwdCode` (`[conn]`, the scanner's password) decodes to printable text too. On this scanner it is
 not the factory password (the serial's last four; `[ap]`'s `Essid` is the model and serial, like the scanner's
-Wi-Fi name); whether it is the password a Wi-Fi registration takes is not yet checked. `ScannerName` held a
-name chosen by the user, not the serial.
+Wi-Fi name); it is the password a Wi-Fi registration takes (next section). `ScannerName` held a name chosen by
+the user, not the serial.
+
+### Over Wi-Fi: the decoded password signs in
+
+Checked on the same iX500 (firmware 0U00, 2026-11-30). After ScanSnap Home's setup renamed it, discovery announced
+the new name, so the factory password could not be derived from it, and a mobile registration with the serial's
+last four had been refused with −3 (wrong password). `PwdCode` from the settings file, decoded with the iX500 key
+(`FujitsuUSB.NetworkSetup.decodeSecret`), was **accepted**: a mobile registration (reserve mode 1, zero host ID,
+a made-up locally administered MAC; `Registrant.mobile`), then INQUIRY and the page counters on the scan channel,
+then release (`scansnip info` with `--password`). The password was decoded in memory from Home's USB captures and
+never written down.
+
+So:
+
+- `[conn] PwdCode` is the scanner's Wi-Fi password, and a USB read of the settings file (`USBScanner.readNetworkSetup`)
+  gives an app what it needs to sign in to an iX500 whose password was changed.
+- The iX500 accepts a mobile registration as the iX100 does (docs/PROTOCOL-iX100-WiFi.md, "Registration"); until
+  now that had been checked on the iX100 only.
+- The USB cable stayed plugged into this Mac, with no program holding the interface: discovery showed state 1
+  (not 2), and the registration was accepted.

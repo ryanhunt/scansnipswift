@@ -58,6 +58,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipProtocol/VENSiX100.swift` | iX100 scan settings, the sheet-loaded bit, joining multi-read pages |
 | `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs, window data (colour or grey) and the limits page (`VitalProductData`) |
 | `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
+| `Sources/ScanSnipProtocol/VENSWiFiTool.swift` | Control command `0x40`: the same setup reads over Wi-Fi (iX100), request and reply framing |
 | `Sources/ScanSnipProtocol/NetworkSetup.swift` | The iX500's Wi-Fi setup session over USB (`SETUP NET CMD`), reads only: requests, the reply header, the network list, the settings INI, decoding its secrets; `USBScanner.readNetworkSetup` sends it |
 | `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
 | `Sources/CScanSnipDriverKit/` | C client for the iPadOS driver (IOKit has no Swift module on iOS) and the selector contract the driver includes |
@@ -78,7 +79,8 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   Mac is its `en1` (else `en0`) MAC shifted left 16 bits (`VENS.hostID(mac:)`).
 - **Mobile registrations skip the host table.** The ScanSnap iOS app registers with reserve mode 1 (body
   offset 4) and a zero host ID, and the scanner checks only the password (`Registrant.mobile`). Reserve mode
-  0 without pairing gets −6. Checked on the iX100 (firmware 0V00); not yet on the iX500.
+  0 without pairing gets −6. Checked on the iX100 (firmware 0V00) and the iX500 (0U00, 2026-11-30, with the
+  password decoded from its settings file: a renamed iX500 no longer announces its serial).
 - **Register before any other control command, and always end a job.** The iX100 closes a status request
   sent before registering. A job released without `D6` leaves it answering −4 (busy) to everyone until it is
   power-cycled.
@@ -162,6 +164,11 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   `SETUP NET START` right after TEST UNIT READY. The settings file's `SecKey`s, `SecKeyHex`s and `PwdCode` decode
   with the iX500 key (each `SecKeyHex` is the PBKDF2 pre-shared key of its `SecKey`), so the result is secret:
   print shapes, never values (`scansnip usb wifi` does; only `--reveal` prints passwords, for the user to run).
+  `PwdCode` is the password Wi-Fi registration takes (checked on the iX500, 2026-11-30).
+- **The iX100 hands out the same setup over Wi-Fi** (checked 2026-11-30, firmware 0V00): control command `0x40`
+  carries the `SETUP NET CMD` reads (`VENS.WiFiTool`, `WiFiScanner.readNetworkSetup`, `scansnip wifi-setup`), with no
+  START or END, to any client registered with the scanner's password (the factory one by default). The settings
+  file holds the home network's key: anyone who can read the serial's last four can learn it.
 - **Capturing the iOS app:** with the iPhone on USB, `rvictl -s <UDID>` (UDID from `xcrun devicectl list
   devices`) adds interface `rvi0`; the user runs `sudo tcpdump -i rvi0 -s 0 -w captures/<name>.pcap` (BPF
   needs root, and commands typed into a new Terminal-panel tab can be lost while fish starts). Scan a sheet

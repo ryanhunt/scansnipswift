@@ -105,6 +105,39 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         await #expect(throws: ScannerError.noSheet) { try await collect(wifi.scan()) }
     }
 
+    @Test func readNetworkSetupReadsOverControlCommand0x40AndReleases() async throws {
+        let scanner = SimulatedScanner()
+        let wifi = try await client(scanner)
+        let reading = try await wifi.readNetworkSetup(listNetworks: true)
+        #expect(reading.version == "02.02")
+        #expect(reading.settings.value("ScannerName", in: "system") == "test")
+        #expect(reading.isJoined)
+        #expect(reading.networks == [.init(ssid: "home", authentication: "WPA2", cipher: "AES", signalDBm: -60, quality: 2)])
+        #expect(await scanner.events == ["register", "status", "wifi-tool 0A", "wifi-tool 01", "wifi-tool 02",
+                                         "wifi-tool 07", "wifi-tool 06", "release"])
+        // Without listNetworks the scanner is not asked to look for networks.
+        let again = try await wifi.readNetworkSetup()
+        let later = await scanner.events.dropFirst(8)
+        #expect(again.networks == nil && !later.contains("wifi-tool 06"))
+    }
+
+    @Test func readNetworkSetupStopsAtAnAnswerOfUnknownShapeAndReleases() async throws {
+        let scanner = SimulatedScanner()
+        await scanner.setBusyWiFiTool(true)
+        let wifi = try await client(scanner)
+        await #expect(throws: ScannerError.unexpectedReply("Wi-Fi setup a")) { try await wifi.readNetworkSetup() }
+        // Asked once, not repeated.
+        #expect(await scanner.events == ["register", "status", "wifi-tool 0A", "release"])
+    }
+
+    @Test func readNetworkSetupIsForTheIX100() async throws {
+        let scanner = SimulatedScanner()
+        await scanner.setModel("ScanSnap iX500")
+        let wifi = try await client(scanner, password: "2345")
+        await #expect(throws: ScannerError.unsupportedModel("ScanSnap iX500")) { try await wifi.readNetworkSetup() }
+        #expect(await scanner.events.isEmpty)
+    }
+
     @Test func aScanReportsTheBatteryWhenItRegisters() async throws {
         let scanner = SimulatedScanner(sheets: [jpeg])
         await scanner.setBattery(42)

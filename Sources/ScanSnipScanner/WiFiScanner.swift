@@ -201,6 +201,80 @@ public actor WiFiScanner {
         return Info(status: lastStatus, inquiry: inquiry, counters: counters)
     }
 
+    /// What `readNetworkSetup(listNetworks:)` reads. `settings` holds the scanner's password and Wi-Fi keys
+    /// (encoded): never log it.
+    public struct NetworkSetupReading: Sendable, Equatable {
+        /// The setup version (`02.02` on the iX100 and the iX500).
+        public let version: String
+        /// The settings file (`FujitsuUSB.NetworkSetup.Settings`).
+        public let settings: FujitsuUSB.NetworkSetup.Settings
+        /// The 560-byte network state (docs/PROTOCOL-iX500-WiFi.md, `0x07`).
+        public let networkState: [UInt8]
+        /// The networks the scanner sees, when asked for.
+        public let networks: [FujitsuUSB.NetworkSetup.Network]?
+
+        /// Whether the scanner is on its network (byte 116 of the network state is 1).
+        public var isJoined: Bool { networkState.count > 116 && networkState[116] == 1 }
+    }
+
+    /// Reads the scanner's Wi-Fi setup over Wi-Fi with control command 0x40 (`VENS.WiFiTool`) and changes nothing:
+    /// registers, then reads the setup version, the settings file, the network state and, with `listNetworks`, the
+    /// networks it sees, then releases it. The same reads as `USBScanner.readNetworkSetup` over USB, without the host
+    /// table. Not while a scan runs. Checked on an iX100 only (firmware 0V00, 2026-11-30).
+    public func readNetworkSetup(listNetworks: Bool = false) async throws -> NetworkSetupReading {
+        guard !scanning else { throw ScannerError.alreadyScanning }
+        scanning = true
+        defer {
+            scanning = false
+            let waiters = idleWaiters
+            idleWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
+        guard scanner.model == .iX100 else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
+        guard let password = configuration.password ?? scanner.announcement.factoryPassword else {
+            throw ScannerError.passwordRequired
+        }
+        typealias Setup = FujitsuUSB.NetworkSetup
+        var failure: Error?
+        var reading: NetworkSetupReading?
+        do {
+            try await register(password: password)
+            let version = try await setupRead(.version, dataLength: 16).text
+            guard let length = try await setupRead(.settingsLength, dataLength: 0).settingsLength,
+                  length <= VENS.WiFiTool.blockLength - 16 else {
+                throw ScannerError.unexpectedReply("settings length")
+            }
+            let settings = Setup.Settings(data: try await setupRead(.settings, dataLength: length).data)
+            let state = try await setupRead(.networkState, dataLength: 560).data
+            var networks: [Setup.Network]?
+            if listNetworks {
+                guard let list = Setup.Network.list(from: try await setupRead(.networks, dataLength: 1928).data) else {
+                    throw ScannerError.unexpectedReply("networks")
+                }
+                networks = list
+            }
+            reading = NetworkSetupReading(version: version, settings: settings, networkState: state, networks: networks)
+        } catch {
+            failure = error
+        }
+        await Task { await self.finishSession() }.value
+        if let failure { throw failure }
+        guard let reading else { throw ScannerError.unexpectedReply("Wi-Fi setup") }
+        return reading
+    }
+
+    /// One Wi-Fi setup read over control command 0x40. A reply that is not the opcode's, or not in the known shape
+    /// (a busy answer has not been seen over Wi-Fi), is an error: the read is not repeated.
+    private func setupRead(_ opcode: FujitsuUSB.NetworkSetup.Opcode, dataLength: Int) async throws
+        -> FujitsuUSB.NetworkSetup.Reply {
+        let name = "Wi-Fi setup \(String(opcode.rawValue, radix: 16))"
+        let frame = try await control(.wifiTool, body: VENS.WiFiTool.request(opcode, dataLength: dataLength))
+        guard let reply = VENS.WiFiTool.reply(frame), !reply.isBusy, reply.opcode == opcode.rawValue else {
+            throw ScannerError.unexpectedReply(name)
+        }
+        return reply
+    }
+
     // MARK: Session
 
     private func session(_ parameters: VENS.IX100ScanParameters,

@@ -5,7 +5,9 @@ list of SCSI commands with `scansnip decode-usb`. This is how to find commands n
 the one ScanSnap Home sends to switch an iX100 out of ScanSnap Cloud mode, or a new model's scan sequence.
 
 **Captures hold private data.** They contain the scanner's serial number (in device ID and VPD replies), any
-passwords and Wi-Fi keys sent during setup, and the images of whatever was scanned. Keep them in `captures/`
+passwords and Wi-Fi keys sent during setup, and the images of whatever was scanned. A capture of the Wi-Fi setup
+also holds the settings file, whose `PwdCode` decodes to the password that signs in to the scanner over Wi-Fi
+(checked on an iX500, 2026-11-30). Keep them in `captures/`
 (ignored by git), scan a blank sheet with a pen mark rather than a document, and never commit or attach a
 capture. Commit the facts you learn from it.
 
