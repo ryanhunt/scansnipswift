@@ -35,9 +35,10 @@ it. `USBScanner` runs on that channel unchanged.
 >
 > **The iX500** (2026-11-30, same iPad, driver version 31): the driver matched it, info answered
 > (INQUIRY, limits and hardware status in 852 ms), and a slip scanned both sides at 150 dpi (two 1304 × 712 JPEGs,
-> 1.3 MB, in 2.6 s), upright, with the job ended cleanly once the feeder was empty.
+> 1.3 MB, in 2.6 s), upright, with the job ended cleanly once the feeder was empty. At 300 dpi a slip came as two
+> 2608 × 1432 JPEGs (7.4 MB, read in 2 s), exactly twice the 150 dpi size.
 >
-> **Not yet checked on hardware:** deliberately unplugging mid-scan, a device reset, the iX500 at other resolutions or
+> **Not yet checked on hardware:** deliberately unplugging mid-scan, a device reset, the iX500 at 200 or 600 dpi or
 > with several sheets, and macOS (it builds there,
 > but `IOUSBHostChannel` needs no driver).
 
