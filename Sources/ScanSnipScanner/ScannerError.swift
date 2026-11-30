@@ -29,7 +29,8 @@ public enum ScannerError: Error, Sendable, Equatable {
     case unexpectedStatus(String, UInt32)
     /// The scanner's bytes do not follow the wire format.
     case protocolError(VENSError)
-    /// A USB diagnostic command answered with something other than what its layout allows (the command is named).
+    /// A USB diagnostic command or a Wi-Fi setup read answered with something other than what its layout allows
+    /// (the command is named).
     case unexpectedReply(String)
     /// A Wi-Fi setup change was not made, before anything was written (the reason is given).
     case setupRefused(String)

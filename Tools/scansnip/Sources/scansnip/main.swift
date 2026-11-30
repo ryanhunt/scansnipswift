@@ -21,6 +21,9 @@ let usage = """
                                                     the scanner's password and access-point key)
            scansnip usb wifi --reapply              join the network the iX500 is already set up for again (a
                                                     write; the scanner leaves Wi-Fi for a few seconds)
+           scansnip wifi-setup [<scanner address>] [--networks] [--password <password>]
+                                                    read an iX100's Wi-Fi setup over Wi-Fi (control command 0x40),
+                                                    changing nothing; secrets shown as their length only
            scansnip decode-usb <capture> [--bytes n]  the scanner commands in a USB capture (pcap or pcapng from
                                                     USBPcap on Windows or usbmon on Linux)
 
@@ -122,20 +125,22 @@ func remember(_ scanner: DiscoveredScanner) {
     try? JSONEncoder().encode(scanner.remembered).write(to: memoryFile)
 }
 
-/// Prints what `readNetworkSetup` read without the secrets: names, keys and addresses are shown as their length,
-/// except values that only name a mode. `reveal` adds the scanner's password and access-point key.
-func printNetworkSetup(_ reading: USBScanner.NetworkSetupReading, reveal: Bool) {
+/// Prints what a `readNetworkSetup` (over USB or Wi-Fi) read without the secrets: names, keys and addresses are shown
+/// as their length, except values that only name a mode. `pairedHosts` is the host table's count (USB only); `reveal`
+/// adds the scanner's password and access-point key.
+func printNetworkSetup(version: String, settings: FujitsuUSB.NetworkSetup.Settings, isJoined: Bool,
+                       networks: [FujitsuUSB.NetworkSetup.Network]?, pairedHosts: String?, reveal: Bool) {
     let shown: Set<String> = ["WifiMode", "PwdMode", "PwdDisp", "ReadyNotificationPort", "Mode", "ApAuth", "ApCiphers",
                               "EapMode", "Phase2Auth", "CaCertAuth", "DhcpMode", "IPv6DhcpMode", "DnsMode",
                               "HttpProxyMode", "CloudAccessMode", "WpsState", "ApChannel", "HiddenSsid", "DhcpSvrMode",
                               "DhcpLease"]
     let encoded: Set<String> = ["PwdCode", "SecKey", "SecKeyHex"]
-    print("setup version: \(reading.version)")
-    for section in reading.settings.sections {
+    print("setup version: \(version)")
+    for section in settings.sections {
         let entries = section.entries.map { entry in
             if entry.value.isEmpty { return "\(entry.key)=" }
             if shown.contains(entry.key) { return "\(entry.key)=\(entry.value)" }
-            if encoded.contains(entry.key), let secret = reading.settings.secret(entry.key, in: section.name) {
+            if encoded.contains(entry.key), let secret = settings.secret(entry.key, in: section.name) {
                 return "\(entry.key)=<encoded, \(secret.count) characters>"
             }
             return "\(entry.key)=<\(entry.value.count) characters>"
@@ -143,9 +148,10 @@ func printNetworkSetup(_ reading: USBScanner.NetworkSetupReading, reveal: Bool) 
         print("[\(section.name)] " + entries.joined(separator: ", "))
     }
     // The access point is named after the model and serial number, as the scanner's Wi-Fi name is.
-    let apName = reading.settings.value("Essid", in: "ap") ?? ""
+    let apName = settings.value("Essid", in: "ap") ?? ""
     let serial = apName.hasPrefix("iX") && apName.contains("-") ? apName.split(separator: "-").last.map(String.init) : nil
-    if let password = reading.password {
+    let password = settings.secret("PwdCode", in: "conn")
+    if let password {
         let factory = serial.map { password == String($0.suffix(4)) }
         print("scanner password: \(password.count) characters"
               + (factory.map { $0 ? ", the factory password (the serial's last four)" : ", not the factory password" } ?? ""))
@@ -155,9 +161,9 @@ func printNetworkSetup(_ reading: USBScanner.NetworkSetupReading, reveal: Bool) 
     // A WPA2 pre-shared key is PBKDF2-HMAC-SHA1 of the passphrase, salted with the SSID, 4096 rounds, 32 bytes: if
     // SecKeyHex is that of SecKey, both decoded right.
     for section in ["wlan", "ap"] {
-        guard let key = reading.settings.secret("SecKey", in: section),
-              let hex = reading.settings.secret("SecKeyHex", in: section),
-              let ssid = reading.settings.value("Essid", in: section) else { continue }
+        guard let key = settings.secret("SecKey", in: section),
+              let hex = settings.secret("SecKeyHex", in: section),
+              let ssid = settings.value("Essid", in: section) else { continue }
         var derived = [UInt8](repeating: 0, count: 32)
         let salt = Array(ssid.utf8)
         CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), key, key.utf8.count, salt, salt.count,
@@ -165,16 +171,16 @@ func printNetworkSetup(_ reading: USBScanner.NetworkSetupReading, reveal: Bool) 
         let matches = derived.map { String(format: "%02x", $0) }.joined() == hex.lowercased()
         print("[\(section)] key: \(key.count) characters; SecKeyHex is its pre-shared key: \(matches ? "yes" : "no")")
     }
-    print("on its network: \(reading.isJoined ? "yes" : "no")")
-    if let networks = reading.networks {
+    print("on its network: \(isJoined ? "yes" : "no")")
+    if let networks {
         print("networks seen: \(networks.count)" + (networks.isEmpty ? "" : "; " + networks.map {
             "\($0.authentication)/\($0.cipher) \($0.signalDBm) dBm"
         }.joined(separator: ", ")))
     }
-    print("computers paired for Wi-Fi: " + (reading.hostCount.map(String.init) ?? "unknown"))
+    if let pairedHosts { print("computers paired for Wi-Fi: \(pairedHosts)") }
     if reveal {
-        print("scanner password (Wi-Fi registration): \(reading.password ?? "not found")")
-        print("access-point key ([ap] SecKey): \(reading.settings.secret("SecKey", in: "ap") ?? "not set")")
+        print("scanner password (Wi-Fi registration): \(password ?? "not found")")
+        print("access-point key ([ap] SecKey): \(settings.secret("SecKey", in: "ap") ?? "not set")")
     }
 }
 
@@ -211,7 +217,9 @@ do {
                 throw error
             }
             await channel.close()
-            printNetworkSetup(reading, reveal: arguments.contains("--reveal"))
+            printNetworkSetup(version: reading.version, settings: reading.settings, isJoined: reading.isJoined,
+                              networks: reading.networks, pairedHosts: reading.hostCount.map(String.init) ?? "unknown",
+                              reveal: arguments.contains("--reveal"))
             break
         }
         guard givenHost == "scan" else {
@@ -289,6 +297,20 @@ do {
         for (index, exchange) in exchanges.enumerated() {
             print(String(format: "%4d ", index + 1) + Transcript.describe(exchange, bytesShown: bytes))
         }
+
+    case "wifi-setup":
+        let scanner = if let host = givenHost {
+            try await ScannerDiscovery.find(using: makeTransport(host))
+        } else {
+            try await ScannerDiscovery.locate(remembered: rememberedScanner())
+        }
+        print(describe(scanner))
+        let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
+                                 configuration: .init(clientMAC: WiFiScanner.Configuration.randomClientMAC(),
+                                                      password: option("--password", in: arguments)))
+        let reading = try await client.readNetworkSetup(listNetworks: arguments.contains("--networks"))
+        printNetworkSetup(version: reading.version, settings: reading.settings, isJoined: reading.isJoined,
+                          networks: reading.networks, pairedHosts: nil, reveal: false)
 
     case "info":
         let scanner = if let host = givenHost {

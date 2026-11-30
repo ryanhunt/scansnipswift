@@ -51,6 +51,9 @@ public enum VENS {
         /// Read a status word (3 observed on mains power; meaning unknown). The iX100 follows it with
         /// `02 00 80 64` (the last byte is probably the battery level in percent; unconfirmed).
         case status = 0x30
+        /// A Wi-Fi setup command (ScanSnap Manager's EXEC WIFI TOOL CMD): the body is `WiFiTool.request`, the
+        /// reply is read by `WiFiTool.reply`. Send after registering.
+        case wifiTool = 0x40
     }
 
     /// A frame from this host: `u32 length | VENS | u32 command | u32 0 | 6 B MAC | 10 B zero | body`.
