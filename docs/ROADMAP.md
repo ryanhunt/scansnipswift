@@ -97,9 +97,8 @@ In rough order of what an app needs most.
    - joining another network (the passphrase encoded with the iX500 key), with a way back over USB if the join
      fails;
    - pairing a Mac without ScanSnap Home: `USBScanner.readHostTable()` and `replaceHosts(with:)` (`CLR`, then `REG`
-     for each) exist. `REG` without `CLR` is refused on the iX500 (`ff 00`, table unchanged; 2026-11-30), so a
-     computer cannot be added beside the paired one. Open: whether `CLR` and two `REG`s hold two computers (room
-     for 31 is a guess). Then registering over Wi-Fi as a paired host (`VENS.hostID`);
+     for each) exist. the iX500 holds one paired computer: `REG` without `CLR`, and a second `REG` after
+     one, are refused (`ff 00`, table unchanged; 2026-11-30). Pairing a Mac therefore unpairs the other. Then registering over Wi-Fi as a paired host (`VENS.hostID`);
    - not done yet: the iX100's setup over USB, and 0x40 on the iX500; an iPhone setting up an iX100 through its own
      network, iOS having no USB;
    - still to capture: the ScanSnap iOS app's setup and the Mac Wi-Fi tool, changing the mode (`WifiMode`, the

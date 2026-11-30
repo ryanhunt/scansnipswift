@@ -109,8 +109,8 @@ extension FujitsuUSB {
 
         /// The host table as `GET HOSTID DATA ` answers it: byte 0 the number of hosts, 8 bytes in all before the
         /// first host, then 16 bytes a host (the 8-byte host ID, then 8 zero bytes), as the iX500 answered with one
-        /// host (2026-11-29). Where a second host goes is not yet checked on hardware. Host IDs come from a
-        /// computer's hardware address: never log them.
+        /// host (2026-11-29). The iX500 refuses a second host (2026-11-30), so the layout of two is a guess. Host
+        /// IDs come from a computer's hardware address: never log them.
         public struct HostTable: Sendable, Equatable {
             /// The table as read.
             public let data: [UInt8]

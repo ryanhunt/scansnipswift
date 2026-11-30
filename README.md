@@ -187,8 +187,8 @@ Things worth knowing (details in [docs/PROTOCOL-iX500-WiFi.md](docs/PROTOCOL-iX5
   no host ID (`Registrant.mobile`), and the scanner checks only the password. Checked on the iX100 from a
   Mac and an iPhone, and on the iX500 from a Mac (2026-11-30).
 - **Paired hosts are set up over USB.** Only USB commands add a computer to the iX500's host table, and
-  pairing removes every other computer: the iX500 refuses `REG HOSTID DATA` unless `CLR HOSTID ADATA` comes first
-  (answered `ff 00`, table unchanged; 2026-11-30). `USBScanner.readHostTable()` reads it and
+  pairing removes every other computer: the iX500 holds one paired computer. It refuses `REG HOSTID DATA` unless `CLR
+  HOSTID ADATA` comes first, and refuses a second `REG` after one (answered `ff 00`, table unchanged; 2026-11-30). `USBScanner.readHostTable()` reads it and
   `replaceHosts(with:)` writes it as ScanSnap Home does. None of this is needed to scan with this package, which
   registers with the scanner's password. ScanSnap Home's host ID for a Mac is its `en1` MAC shifted left 16
   bits (`VENS.hostID(mac:)`).

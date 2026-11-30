@@ -306,7 +306,8 @@ public actor USBScanner {
 
     /// Replaces the iX500's host table with `hostIDs`, as ScanSnap Home pairs (`CLR HOSTID ADATA`, then `REG HOSTID
     /// DATA ` for each), reading the table before and after, in one setup session. Every computer not in `hostIDs`
-    /// is unpaired.
+    /// is unpaired. The iX500 (firmware 0U00) holds one: a second `REG` is answered `ff 00` (2026-11-30), so with more
+    /// than one host ID this throws `ScannerError.unexpectedReply` after writing the first.
     public func replaceHosts(with hostIDs: [[UInt8]]) async throws -> HostTableChange {
         precondition(hostIDs.allSatisfy { $0.count == 8 }, "A host ID is 8 bytes")
         return try await inSetupSession {

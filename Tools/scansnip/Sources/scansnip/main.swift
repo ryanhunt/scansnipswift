@@ -27,6 +27,9 @@ let usage = """
                                                     write a made-up host (02:53:53:00:00:01) without clearing the
                                                     table, read it, then write the table back as it was (a write;
                                                     --backup saves the table first, which holds host IDs)
+           scansnip usb hosts --try-two [--backup <file>]
+                                                    as --try-add, but as ScanSnap Home pairs: CLR, then REG of
+                                                    each original host and the made-up one
            scansnip wifi-setup [<scanner address>] [--networks] [--password <password>]
                                                     read an iX100's Wi-Fi setup over Wi-Fi (control command 0x40),
                                                     changing nothing; secrets shown as their length only
@@ -207,12 +210,12 @@ func describeHosts(_ table: FujitsuUSB.NetworkSetup.HostTable, originals: [[UInt
 
 /// `usb hosts`: reads the host table, and with `tryAdd` writes a made-up host without clearing it, reads it, then
 /// writes the original table back (CLR, then REG of each original) unless it came back unchanged.
-func hostTableCommand(_ scanner: USBScanner, tryAdd: Bool, backup: String?) async throws {
+func hostTableCommand(_ scanner: USBScanner, tryAdd: Bool, tryTwo: Bool, backup: String?) async throws {
     let test = VENS.hostID(mac: [0x02, 0x53, 0x53, 0x00, 0x00, 0x01])
     let before = try await scanner.readHostTable()
     let originals = before.hostIDs ?? []
     print("host table: " + describeHosts(before, originals: originals, test: test))
-    guard tryAdd else { return }
+    guard tryAdd || tryTwo else { return }
     guard before.hostIDs != nil else { fail("the table is not in the layout seen with one host; not writing") }
     guard !before.contains(test) else { fail("the made-up host is already in the table; not writing") }
     if let backup {
@@ -222,7 +225,7 @@ func hostTableCommand(_ scanner: USBScanner, tryAdd: Bool, backup: String?) asyn
     }
     let added: USBScanner.HostTableChange
     do {
-        added = try await scanner.addHost(test)
+        added = tryTwo ? try await scanner.replaceHosts(with: originals + [test]) : try await scanner.addHost(test)
     } catch {
         print("the write failed (\(error)); writing the original table back")
         let restored = try await scanner.replaceHosts(with: originals)
@@ -231,7 +234,7 @@ func hostTableCommand(_ scanner: USBScanner, tryAdd: Bool, backup: String?) asyn
         print("restored: " + (restored.after == before ? "yes" : "NO: " + describeHosts(restored.after, originals: originals, test: test)))
         throw error
     }
-    print("after REG without CLR: " + describeHosts(added.after, originals: originals, test: test))
+    print((tryTwo ? "after CLR and a REG for each: " : "after REG without CLR: ") + describeHosts(added.after, originals: originals, test: test))
     print("originals all still there: " + (originals.allSatisfy(added.after.contains) ? "yes" : "no")
           + "; made-up host there: " + (added.after.contains(test) ? "yes" : "no"))
     guard added.after != before else { return print("the table did not change; nothing to restore") }
@@ -273,7 +276,7 @@ do {
         if givenHost == "hosts" {
             do {
                 try await hostTableCommand(USBScanner(channel: channel), tryAdd: arguments.contains("--try-add"),
-                                           backup: option("--backup", in: arguments))
+                                           tryTwo: arguments.contains("--try-two"), backup: option("--backup", in: arguments))
             } catch {
                 await channel.close()
                 throw error
