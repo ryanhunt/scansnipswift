@@ -13,7 +13,7 @@ top.
 > and an iPad (the demo app), including in the background; and the iX100 over USB from a Mac (`ScanSnipUSB`,
 > colour, grey, black and white) and from an M1 iPad Pro through the driver extension (colour, grey, black and white); and
 > the iX500 over USB from a Mac (both sides, colour JPEG at 150, 200, 300 and 600 dpi, grey, black and white) and from
-> the iPad through the driver extension (both sides at 150 dpi), and over Wi-Fi (both sides at 150 dpi). The maintainer tests with a
+> the iPad through the driver extension (both sides at 150 and 300 dpi), and over Wi-Fi (both sides at 150 dpi). The maintainer tests with a
 > **ScanSnap iX500** and a **ScanSnap iX100**, so those are the only models this package aims to support.
 > Other models may be added by people who own them. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -21,7 +21,7 @@ top.
 
 | Model | USB | Wi-Fi | Notes |
 |---|---|---|---|
-| iX500 (the iX500 EE is not yet checked on hardware) | scans both sides with `USBScanner` (macOS; iPadOS through `Drivers/ScanSnipUSBDriver`, checked at 150 dpi; colour pages are the scanner's JPEGs) | scans both sides with `WiFiScanner.scan(_:includeBacks:)` (checked at 150 dpi; other resolutions not yet) | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
+| iX500 (the iX500 EE is not yet checked on hardware) | scans both sides with `USBScanner` (macOS; iPadOS through `Drivers/ScanSnipUSBDriver`, checked at 150 and 300 dpi; colour pages are the scanner's JPEGs) | scans both sides with `WiFiScanner.scan(_:includeBacks:)` (checked at 150 dpi; other resolutions not yet) | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
 | iX100 | scans with `USBScanner` (macOS; iPadOS on M-series iPads through `Drivers/ScanSnipUSBDriver`; ends ScanSnap Cloud's wait first) | scans with `WiFiScanner` (checked from a Mac, an iPhone and an iPad) | One sheet at a time, single-sided, battery. [Notes](docs/PROTOCOL-iX100-WiFi.md). |
 
 ## Packages
@@ -151,7 +151,7 @@ the scan then fails with a "dropped off USB" error and the next one works. An ap
 refusing commands until its leftover data was read, so `DriverKitChannel` now reads and drops that before its first
 command; checked on the iPad after kills at the start of a page read and 3 s into a 600 dpi page. The driver matches the
 iX500 too: on the same iPad on 2026-11-30 (driver version 31), info answered and a sheet scanned both sides at 150 dpi
-(two 1304 × 712 JPEGs in 2.6 s). Other resolutions, several sheets and drop-offs are not yet checked with the iX500
+(two 1304 × 712 JPEGs in 2.6 s) and at 300 dpi (two 2608 × 1432 JPEGs, 7.4 MB). 200 and 600 dpi, several sheets and drop-offs are not yet checked with the iX500
 on the iPad.
 
 The protocol layer underneath builds and parses packets without opening sockets:

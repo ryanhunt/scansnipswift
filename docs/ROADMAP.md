@@ -67,8 +67,8 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
    sides, the scanner's JPEG, 150, 200, 300 and 600 dpi, grey and black and white made on the device, nine sheets
    in one job; not yet checked: the iX100 since the scan starts with INQUIRY). Next: what Home sends to stop partway through a stack (we halt and cancel, which ejects the sheet
    the scanner had started to pick); the scanner's own grey (its limits page claims it; Home never uses it). On the
-   iPad the driver matches it (2026-11-30, iPad Pro M1, iPadOS 27.2.1): info and both sides at 150 dpi; other
-   resolutions and several sheets there not yet checked.
+   iPad the driver matches it (2026-11-30, iPad Pro M1, iPadOS 27.2.1): info and both sides at 150 and 300 dpi; 200
+   and 600 dpi and several sheets there not yet checked.
 5. **iX100 over USB [HW]:** done on macOS (`USBScanner`), checked 2026-11-29: colour, grey and black and white
    at 150 dpi, colour at 200, 300 and 600 dpi, three sheets fed one after another in one job, the scanner's own
    grey mode (a third of colour's data; black and white is made from it on the device), and reading the
