@@ -55,6 +55,37 @@
 				<string>ScanSnipUSBUserClient</string>
 			</dict>
 		</dict>
+		<key>ScanSnapIX500</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleIdentifierKernel</key>
+			<string>com.apple.kpi.iokit</string>
+			<key>IOClass</key>
+			<string>IOUserService</string>
+			<key>IOProviderClass</key>
+			<string>IOUSBHostInterface</string>
+			<key>IOUserClass</key>
+			<string>ScanSnipUSBDriver</string>
+			<key>IOUserServerName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<!-- the iX500's one interface: 0x04C5 = 1221, 0x132B = 4907 -->
+			<key>idVendor</key>
+			<integer>1221</integer>
+			<key>idProduct</key>
+			<integer>4907</integer>
+			<key>bConfigurationValue</key>
+			<integer>1</integer>
+			<key>bInterfaceNumber</key>
+			<integer>0</integer>
+			<key>UserClientProperties</key>
+			<dict>
+				<key>IOClass</key>
+				<string>IOUserUserClient</string>
+				<key>IOUserClass</key>
+				<string>ScanSnipUSBUserClient</string>
+			</dict>
+		</dict>
 	</dict>
 </dict>
 </plist>

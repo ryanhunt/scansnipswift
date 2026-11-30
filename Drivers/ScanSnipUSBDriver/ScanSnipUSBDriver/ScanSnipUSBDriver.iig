@@ -1,5 +1,5 @@
-// The ScanSnip USB driver extension: claims the ScanSnap iX100's one interface (VID 0x04C5, PID 0x13F4) and does
-// bulk transfers for the app through ScanSnipUSBUserClient. See ../README.md.
+// The ScanSnip USB driver extension: claims the one interface of a ScanSnap iX100 (VID 0x04C5, PID 0x13F4) or iX500
+// (PID 0x132B) and does bulk transfers for the app through ScanSnipUSBUserClient. See ../README.md.
 //
 // Adapted from ryanhunt/phastphotoswift (MIT), Drivers/PhastPhotoUSBDriver at f3f95d9.
 
