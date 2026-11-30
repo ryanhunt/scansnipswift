@@ -21,6 +21,15 @@ let usage = """
                                                     the scanner's password and access-point key)
            scansnip usb wifi --reapply              join the network the iX500 is already set up for again (a
                                                     write; the scanner leaves Wi-Fi for a few seconds)
+           scansnip usb hosts                       read the iX500's host table (computers paired for Wi-Fi);
+                                                    counts only, never the host IDs
+           scansnip usb hosts --try-add [--backup <file>]
+                                                    write a made-up host (02:53:53:00:00:01) without clearing the
+                                                    table, read it, then write the table back as it was (a write;
+                                                    --backup saves the table first, which holds host IDs)
+           scansnip usb hosts --try-two [--backup <file>]
+                                                    as --try-add, but as ScanSnap Home pairs: CLR, then REG of
+                                                    each original host and the made-up one
            scansnip wifi-setup [<scanner address>] [--networks] [--password <password>]
                                                     read an iX100's Wi-Fi setup over Wi-Fi (control command 0x40),
                                                     changing nothing; secrets shown as their length only
@@ -188,6 +197,52 @@ func printNetworkSetup(version: String, settings: FujitsuUSB.NetworkSetup.Settin
     }
 }
 
+/// The host table's shape, without its host IDs: its length, its count and what each host is.
+func describeHosts(_ table: FujitsuUSB.NetworkSetup.HostTable, originals: [[UInt8]], test: [UInt8]) -> String {
+    var text = "\(table.data.count) bytes, count \(table.count.map(String.init) ?? "none")"
+    guard let ids = table.hostIDs else { return text + ", not the layout seen with one host" }
+    text += ids.isEmpty ? ", no hosts" : ": " + ids.map { id in
+        if id == test { return "the made-up host" }
+        return originals.firstIndex(of: id).map { "original host \($0 + 1)" } ?? "another host"
+    }.joined(separator: ", ")
+    return text
+}
+
+/// `usb hosts`: reads the host table, and with `tryAdd` writes a made-up host without clearing it, reads it, then
+/// writes the original table back (CLR, then REG of each original) unless it came back unchanged.
+func hostTableCommand(_ scanner: USBScanner, tryAdd: Bool, tryTwo: Bool, backup: String?) async throws {
+    let test = VENS.hostID(mac: [0x02, 0x53, 0x53, 0x00, 0x00, 0x01])
+    let before = try await scanner.readHostTable()
+    let originals = before.hostIDs ?? []
+    print("host table: " + describeHosts(before, originals: originals, test: test))
+    guard tryAdd || tryTwo else { return }
+    guard before.hostIDs != nil else { fail("the table is not in the layout seen with one host; not writing") }
+    guard !before.contains(test) else { fail("the made-up host is already in the table; not writing") }
+    if let backup {
+        guard FileManager.default.createFile(atPath: backup, contents: Data(before.data),
+                                             attributes: [.posixPermissions: 0o600]) else { fail("cannot write \(backup)") }
+        print("saved the table to \(backup)")
+    }
+    let added: USBScanner.HostTableChange
+    do {
+        added = tryTwo ? try await scanner.replaceHosts(with: originals + [test]) : try await scanner.addHost(test)
+    } catch {
+        print("the write failed (\(error)); writing the original table back")
+        let restored = try await scanner.replaceHosts(with: originals)
+        print("table after the failed write: " + describeHosts(restored.before, originals: originals, test: test)
+              + (restored.before == before ? " (unchanged)" : " (changed)"))
+        print("restored: " + (restored.after == before ? "yes" : "NO: " + describeHosts(restored.after, originals: originals, test: test)))
+        throw error
+    }
+    print((tryTwo ? "after CLR and a REG for each: " : "after REG without CLR: ") + describeHosts(added.after, originals: originals, test: test))
+    print("originals all still there: " + (originals.allSatisfy(added.after.contains) ? "yes" : "no")
+          + "; made-up host there: " + (added.after.contains(test) ? "yes" : "no"))
+    guard added.after != before else { return print("the table did not change; nothing to restore") }
+    let restored = try await scanner.replaceHosts(with: originals)
+    print("restored with CLR and REG: " + (restored.after == before ? "yes, byte for byte"
+          : "NO: " + describeHosts(restored.after, originals: originals, test: test)))
+}
+
 do {
     switch verb {
     case "usb":
@@ -218,6 +273,17 @@ do {
                  + ScanSnapModel.all.map { $0.name.lowercased() }.joined(separator: "|") + " or --location <location>")
         }
         let channel = try IOUSBHostChannel.open(productIDs: productIDs, locationID: locationID)
+        if givenHost == "hosts" {
+            do {
+                try await hostTableCommand(USBScanner(channel: channel), tryAdd: arguments.contains("--try-add"),
+                                           tryTwo: arguments.contains("--try-two"), backup: option("--backup", in: arguments))
+            } catch {
+                await channel.close()
+                throw error
+            }
+            await channel.close()
+            break
+        }
         if givenHost == "wifi", arguments.contains("--reapply") {
             let clock = ContinuousClock()
             let started = clock.now
