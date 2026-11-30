@@ -65,7 +65,7 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
    are GPL-derived. Hardware JPEG gives one stream per side on the iX500. **Done for the iX500 [HW]**
    (2026-11-30, firmware 0U00, from a Mac): `USBScanner` runs ScanSnap Home's sequence from USB captures (both
    sides, the scanner's JPEG, 150, 200, 300 and 600 dpi, grey and black and white made on the device, nine sheets
-   in one job; not yet checked: the iX100 since the scan starts with INQUIRY). Next: what Home sends to stop partway through a stack (we halt and cancel, which ejects the sheet
+   in one job; the iX100 since the scan starts with INQUIRY: its colour scans failed on 2026-11-30, item 5). Next: what Home sends to stop partway through a stack (we halt and cancel, which ejects the sheet
    the scanner had started to pick); the scanner's own grey (its limits page claims it; Home never uses it). On the
    iPad the driver matches it (2026-11-30, iPad Pro M1, iPadOS 27.2.1): info and both sides at 150 and 300 dpi; 200
    and 600 dpi and several sheets there not yet checked.
@@ -80,6 +80,10 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
    hub? a USB log with `log collect --device`), and resuming a scan across a drop-off.
    Done: ending ScanSnap Cloud's wait before a scan and restarting it after (from USB captures of ScanSnap Home
    starting and quitting; checked on hardware 2026-11-29).
+   **Failing on main (50e49f7), 2026-11-30:** two colour scans at 150 dpi from the Mac failed inside the first
+   page's READ, battery 100%: first `0xe00002ed` (not responding) with the scanner dropping off USB, then
+   `0xe00002e8` (overrun) with it still on USB. No cause found; suspects in docs/PROTOCOL-iX100-WiFi.md ("Two
+   failed reads"). Grey and black and white were not tried. Next: find out why before more scans.
 6. **Pairing and Wi-Fi setup [HW]:** over USB, SEND DIAGNOSTIC with 16-byte ASCII commands (`CLR HOSTID
    ADATA`, `REG HOSTID DATA `, `SETUP NET …`), per open-scansnap's notes; over Wi-Fi, control command 0x40
    carries the same setup commands (ScanSnap Manager has parallel USB and network versions of each). Pairing

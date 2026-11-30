@@ -104,6 +104,7 @@ setvbuf(stdout, nil, _IOLBF, 0)
 var arguments = Array(CommandLine.arguments.dropFirst())
 guard !arguments.isEmpty else { print(usage); exit(2) }
 let verb = arguments.removeFirst()
+if ["help", "--help", "-h"].contains(verb) || arguments.contains("--help") || arguments.contains("-h") { print(usage); exit(0) }
 let givenHost = arguments.first.flatMap { $0.hasPrefix("--") ? nil : $0 }
 if givenHost != nil { arguments.removeFirst() }
 let dumpDirectory = option("--dump", in: arguments).map { URL(fileURLWithPath: $0) }
