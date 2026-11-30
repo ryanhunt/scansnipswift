@@ -192,7 +192,7 @@ public actor USBScanner {
         if scanning { stopRequested = true }
     }
 
-    /// Returns once no scan is running.
+    /// Returns once no scan (or other call: a read, recovery or setup session) is running.
     public func waitUntilIdle() async {
         guard scanning else { return }
         await withCheckedContinuation { idleWaiters.append($0) }
@@ -200,9 +200,10 @@ public actor USBScanner {
 
     /// Reads INQUIRY, the scanner's limits and the hardware status. Not during a scan.
     public func readInfo() async throws -> Info {
-        guard !scanning else { throw ScannerError.alreadyScanning }
-        try await wake()
-        return try await identify()
+        try await exclusively {
+            try await self.wake()
+            return try await self.identify()
+        }
     }
 
     /// INQUIRY, the limits page and the hardware status, on a scanner already awake.
@@ -232,11 +233,12 @@ public actor USBScanner {
     /// sense. It cannot help a scanner that has stopped answering altogether: turn that one off and on (or
     /// `DriverKitChannel.resetDevice()` on an iPad). Not during a scan.
     public func recover() async throws -> Recovery {
-        guard !scanning else { throw ScannerError.alreadyScanning }
-        let dropped = await channel.flush()
-        try await wake()
-        let sense = try? await requestSense()
-        return Recovery(bytesDropped: dropped, pendingSense: sense, info: try await identify())
+        try await exclusively {
+            let dropped = await self.channel.flush()
+            try await self.wake()
+            let sense = try? await self.requestSense()
+            return Recovery(bytesDropped: dropped, pendingSense: sense, info: try await self.identify())
+        }
     }
 
     // MARK: Wi-Fi setup (iX500)
@@ -332,7 +334,8 @@ public actor USBScanner {
     /// network it had before, built from the settings file read first (as `reapplyNetwork()` does), and throws
     /// `ScannerError.networkJoinFailed` saying whether that worked. Checked on an iX500 (2026-11-30): its own
     /// network, another, an iPhone's hotspot, and a wrong passphrase followed by a successful rejoin. Not yet run on
-    /// the iX100.
+    /// the iX100. A join that gets no result (it times out, or USB fails) also re-sends the previous network's
+    /// join, then throws its own error; that path has not been seen on hardware.
     ///
     /// `ssid` is matched with `Network.named`, which ignores the style of apostrophes and quotes, and the join
     /// carries the name as the scanner listed it.
@@ -372,13 +375,22 @@ public actor USBScanner {
                                                   cipher: security.cipher, encodedKey: encodedKey) else {
                 throw ScannerError.setupRefused("the network's name is too long")
             }
-            let result = try await self.join(payload)
+            // The scanner saves the key it is given before it knows whether it works, so whenever the join is not
+            // known to have worked (a failure result, or no result: a timeout or USB error), the network it had
+            // before is joined again.
+            func restore() async -> Bool {
+                guard let previous = before.settings.rejoinPayload, previous != payload else { return false }
+                return (try? await self.join(previous)) == 0
+            }
+            let result: UInt32
+            do {
+                result = try await self.join(payload)
+            } catch {
+                _ = await restore()
+                throw error
+            }
             guard result == 0 else {
-                var restored = false
-                if let previous = before.settings.rejoinPayload, previous != payload {
-                    restored = (try? await self.join(previous)) == 0
-                }
-                throw ScannerError.networkJoinFailed(result: result, restored: restored)
+                throw ScannerError.networkJoinFailed(result: result, restored: await restore())
             }
             return NetworkJoining(before: before, after: try await self.readSetup(listNetworks: false))
         }
@@ -452,18 +464,20 @@ public actor USBScanner {
     }
 
     /// `SETUP NET START`, then `body`, then `SETUP NET END`, which is sent even when `body` throws.
+    /// Held as a scan holds the scanner, so nothing else is sent during the session.
     private func inSetupSession<T: Sendable>(_ body: () async throws -> T) async throws -> T {
-        guard !scanning else { throw ScannerError.alreadyScanning }
-        try await wake()
-        let started = try await diagnostic("SETUP NET START", FujitsuUSB.NetworkSetup.start, replyLength: 1)
-        guard started == [0] else { throw ScannerError.unexpectedReply("SETUP NET START") }
-        do {
-            let result = try await body()
-            try await endNetworkSetup()
-            return result
-        } catch {
-            try? await endNetworkSetup()
-            throw error
+        try await exclusively {
+            try await self.wake()
+            let started = try await self.diagnostic("SETUP NET START", FujitsuUSB.NetworkSetup.start, replyLength: 1)
+            guard started == [0] else { throw ScannerError.unexpectedReply("SETUP NET START") }
+            do {
+                let result = try await body()
+                try await self.endNetworkSetup()
+                return result
+            } catch {
+                try? await self.endNetworkSetup()
+                throw error
+            }
         }
     }
 
@@ -566,6 +580,19 @@ public actor USBScanner {
             continuation.finish(throwing: error)
         }
         await resumeCloudWaiting()
+        becomeIdle()
+    }
+
+    /// Runs `body` with the scanner held as a scan holds it, so no scan, read or setup session interleaves with it
+    /// (a setup command can wait about 13 s on a busy scanner); `ScannerError.alreadyScanning` if one is running.
+    private func exclusively<T: Sendable>(_ body: () async throws -> T) async throws -> T {
+        guard !scanning else { throw ScannerError.alreadyScanning }
+        scanning = true
+        defer { becomeIdle() }
+        return try await body()
+    }
+
+    private func becomeIdle() {
         scanning = false
         let waiters = idleWaiters
         idleWaiters = []

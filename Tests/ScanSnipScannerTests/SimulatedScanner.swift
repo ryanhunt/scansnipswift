@@ -18,6 +18,9 @@ actor SimulatedScanner {
     private(set) var events: [String] = []
     private(set) var statusPolls = 0
     private(set) var scanConnections = 0
+    /// Scan connections opened while another was still open (the real scanners serve one at a time).
+    private(set) var overlappingScanConnections = 0
+    private var openScanStreams: [SimulatedStream] = []
     private(set) var datagramSockets = 0
     private(set) var heartbeats = 0
     private(set) var registeredMAC: [UInt8]?
@@ -174,7 +177,12 @@ actor SimulatedScanner {
     // MARK: Connections
 
     func accept(_ stream: SimulatedStream) {
-        if stream.port == VENS.scanPort { scanConnections += 1 }
+        if stream.port == VENS.scanPort {
+            scanConnections += 1
+            openScanStreams.removeAll { $0.isClosed }
+            if !openScanStreams.isEmpty { overlappingScanConnections += 1 }
+            openScanStreams.append(stream)
+        }
         stream.inbound.append(VENS.bigEndian(UInt32(16)) + VENS.magic + [UInt8](repeating: 0, count: 8))
     }
 

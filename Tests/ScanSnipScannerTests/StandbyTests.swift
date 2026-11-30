@@ -28,6 +28,8 @@ private actor Recorder {
         switch event {
         case .listening(let port): lines.append("listening \(port)")
         case .notice(let notice, _): lines.append("notice \(notice.event) \(notice.counter)")
+        case .noticeFromAnotherAddress(let notice, let sender):
+            lines.append("notice \(notice.event) \(notice.counter) from \(sender.map(String.init).joined(separator: "."))")
         case .hardwareStatus: lines.append("hardware status")
         case .registeredAgain: lines.append("registered again")
         case .scanStarted(let longPage): lines.append(longPage ? "long scan started" : "scan started")
@@ -63,15 +65,15 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
         try await waitFor(recorder, line: "listening 61000")
         // The registration names the port the listener got.
         #expect(await scanner.notificationPort == 61000)
-        await scanner.sendNotice(0x01, from: [192, 0, 2, 99])  // not the scanner: ignored
+        await scanner.sendNotice(0x01, from: [192, 0, 2, 99])  // not the scanner: reported once, not acted on
         await scanner.sendNotice(0x01)
         await scanner.sendNotice(0x10)
         try await waitFor(recorder, line: "notice lidClosed 3")
         task.cancel()
         _ = await task.result
         await client.waitUntilIdle()
-        #expect(await recorder.lines == ["listening 61000", "notice scanButton 2", "hardware status",
-                                         "notice lidClosed 3"])
+        #expect(await recorder.lines == ["listening 61000", "notice scanButton 1 from 192.0.2.99",
+                                         "notice scanButton 2", "hardware status", "notice lidClosed 3"])
         #expect(await scanner.events == ["register", "status", "release"])
         #expect(await scanner.registeredMAC == nil)
     }
@@ -139,6 +141,70 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
         _ = await task.result
         await client.waitUntilIdle()
         #expect(await scanner.events == ["register", "status", "register", "status", "release"])
+    }
+
+    @Test func aStopWhileTheStatusIsReadFeedsNoSheet() async throws {
+        let scanner = SimulatedScanner()
+        let client = try await standbyClient(scanner)
+        let recorder = Recorder()
+        let task = record(await client.standby(scanOnButton: .iX100(.init()), noticePort: 0), into: recorder)
+        try await waitFor(recorder, line: "listening 61000")
+        await scanner.loadSheet(jpeg)
+        await scanner.holdNextStatus()
+        await scanner.sendNotice(0x01)
+        for _ in 0..<400 where !(await scanner.isHoldingStatus) { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await scanner.isHoldingStatus)
+        // Stopped while the status read waits: the read is cancelled, and no scan follows it.
+        task.cancel()
+        _ = await task.result
+        await client.waitUntilIdle()
+        await scanner.releaseStatus()
+        #expect(await scanner.scanConnections == 1)
+        #expect(await scanner.sheets.count == 1)
+        #expect(!(await scanner.events.contains("E0")))
+        #expect(await scanner.events.last == "release")
+    }
+
+    @Test func theStatusConnectionIsClosedBeforeTheScanOpensItsOwn() async throws {
+        let scanner = SimulatedScanner()
+        let client = try await standbyClient(scanner)
+        let recorder = Recorder()
+        let task = record(await client.standby(scanOnButton: .iX100(.init()), noticePort: 0), into: recorder)
+        try await waitFor(recorder, line: "listening 61000")
+        // The close used to race the next connection: several presses catch it.
+        for press in 0..<10 {
+            await scanner.loadSheet(jpeg)
+            await scanner.sendNotice(0x01)
+            for _ in 0..<400 where await recorder.lines.filter({ $0 == "scan ended" }).count <= press {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        task.cancel()
+        _ = await task.result
+        await client.waitUntilIdle()
+        #expect(await recorder.lines.filter { $0 == "scan ended" }.count == 10)
+        // Each press: the status connection, the sheet's, and one waiting for a next sheet.
+        #expect(await scanner.scanConnections == 30)
+        #expect(await scanner.overlappingScanConnections == 0)
+    }
+
+    @Test func reportsANoticeFromANewAddress() async throws {
+        let scanner = SimulatedScanner()
+        let client = try await standbyClient(scanner)
+        let recorder = Recorder()
+        let task = record(await client.standby(noticePort: 0), into: recorder)
+        try await waitFor(recorder, line: "listening 61000")
+        // Turned off and on with a new DHCP lease: the lid-opened notice comes from an address standby does not
+        // know. It is reported once, and the registration is not touched.
+        await scanner.powerCycle()
+        await scanner.sendNotice(0x21, from: [192, 0, 2, 21])
+        try await waitFor(recorder, line: "notice lidOpened 1 from 192.0.2.21")
+        task.cancel()
+        _ = await task.result
+        await client.waitUntilIdle()
+        #expect(await recorder.lines == ["listening 61000", "notice lidOpened 1 from 192.0.2.21"])
+        // No registration again (the release goes to the old registration, which the scanner has dropped).
+        #expect(await scanner.events == ["register", "status"])
     }
 
     @Test func refusesWhileAScanRuns() async throws {

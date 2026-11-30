@@ -37,10 +37,16 @@ actor SimulatedSetupScanner: SCSIChannel {
     /// `0x1000` (2026-11-30).
     private var joinResults: [UInt32] = []
     func setJoinResults(_ results: [UInt32]) { joinResults = results }
+    /// Joins whose first reply read fails with a USB error, as a dropped transfer would (not seen on hardware).
+    private var joinsLost = 0
+    private var failNextReply = false
+    func setJoinsLost(_ count: Int) { joinsLost = count }
     private var pending: [UInt8] = []
     private var busyLeft = 0
     /// The 16-character name of each SEND DIAGNOSTIC, and the opcode for setup commands.
     private(set) var sent: [String] = []
+
+    func setBusyReplies(_ count: Int) { busyReplies = count }
 
     func setFaults(echoWrongOpcode: Bool) { self.echoWrongOpcode = echoWrongOpcode }
 
@@ -72,6 +78,10 @@ actor SimulatedSetupScanner: SCSIChannel {
                 if opcode == 0x1006 {
                     joins.append(Array(output[36...]))
                     if !joinResults.isEmpty { result = joinResults.removeFirst() }
+                    if joinsLost > 0 {
+                        joinsLost -= 1
+                        failNextReply = true
+                    }
                 }
                 pending = reply(opcode, result: result)
                 busyLeft = busyReplies
@@ -80,6 +90,10 @@ actor SimulatedSetupScanner: SCSIChannel {
             }
             sent.append(name)
         case 0x1C:
+            if failNextReply {
+                failNextReply = false
+                throw ScannerError.network("USB read: timed out")
+            }
             var data = pending
             if busyLeft > 0 {
                 busyLeft -= 1
@@ -188,6 +202,41 @@ actor SimulatedSetupScanner: SCSIChannel {
         #expect(joins.last == FujitsuUSB.NetworkSetup.joinPayload(ssid: "Net-A", authentication: "WPA2",
                                                                   cipher: "AES", encodedKey: "205190"))
         #expect(await device.sent == Self.readsThenJoin + ["SETUP NET CMD   1006", "SETUP NET END   "])
+    }
+
+    @Test func aJoinWithNoAnswerAlsoRejoinsTheNetworkItHadBefore() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setJoinsLost(1)
+        await #expect(throws: ScannerError.network("USB read: timed out")) {
+            try await USBScanner(channel: device).joinNetwork(ssid: "Net-A", passphrase: "another-passphrase")
+        }
+        let joins = await device.joins
+        #expect(joins.count == 2)
+        #expect(joins.last == FujitsuUSB.NetworkSetup.joinPayload(ssid: "Net-A", authentication: "WPA2",
+                                                                  cipher: "AES", encodedKey: "205190"))
+        #expect(await device.sent == Self.readsThenJoin + ["SETUP NET CMD   1006", "SETUP NET END   "])
+    }
+
+    @Test func nothingElseRunsDuringASetupSession() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setBusyReplies(2)
+        let scanner = USBScanner(channel: device, configuration: quickConfiguration())
+        let reading = Task { try await scanner.readNetworkSetup() }
+        for _ in 0..<400 where !(await device.sent.contains("SETUP NET START ")) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        // The session waits on busy replies (half a second each): nothing else may be sent meanwhile.
+        await #expect(throws: ScannerError.alreadyScanning) { try await scanner.readInfo() }
+        await #expect(throws: ScannerError.alreadyScanning) { try await scanner.recover() }
+        await #expect(throws: ScannerError.alreadyScanning) { try await scanner.readHostTable() }
+        await #expect(throws: ScannerError.alreadyScanning) {
+            for try await _ in await scanner.scan() {}
+        }
+        await scanner.waitUntilIdle()
+        // waitUntilIdle returned once the session ended.
+        #expect(await device.sent.last == "SETUP NET END   ")
+        _ = try await reading.value
+        #expect(await device.sent.filter { $0 == "SETUP NET START " }.count == 1)
     }
 
     @Test func aWrongPassphraseWithNothingToGoBackToSaysSo() async throws {

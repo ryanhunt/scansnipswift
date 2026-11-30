@@ -351,6 +351,11 @@ public actor WiFiScanner {
         case listening(port: UInt16)
         /// A notice from the scanner, once (it sends each three times), with its bytes for diagnosis.
         case notice(VENS.Notice, bytes: [UInt8])
+        /// A notice from an address other than the scanner's, once, and not acted on. Either another scanner
+        /// (the lid-opened notice is broadcast), or this one with a new address: a scanner turned off and on can
+        /// get a new DHCP lease, and its notices then never reach this standby. If it is this scanner, stop
+        /// standing by and find it again (`ScannerDiscovery.locate` with its remembered name).
+        case noticeFromAnotherAddress(VENS.Notice, sender: [UInt8])
         /// The 32-byte hardware status (`C2`), read straight after a Scan-button notice, before any scan.
         case hardwareStatus([UInt8])
         /// Registered again after the scanner announced it was turned on (the lid-opened notice).
@@ -441,8 +446,19 @@ public actor WiFiScanner {
             continuation.yield(.listening(port: listener.port))
             // Each notice comes three times with the same counter (and the lid-opened one to two ports).
             var last: (event: ArraySlice<UInt8>, counter: UInt8)?
+            var lastElsewhere: (sender: [UInt8], event: ArraySlice<UInt8>, counter: UInt8)?
             for await (bytes, sender) in datagrams {
-                guard sender == scanner.announcement.ipAddress, let notice = VENS.Notice(bytes) else { continue }
+                guard let notice = VENS.Notice(bytes) else { continue }
+                guard sender == scanner.announcement.ipAddress else {
+                    // Another scanner, or this one at a new address (a new DHCP lease after it was turned off),
+                    // which this standby cannot follow: reported, not acted on.
+                    let key = (sender: sender, event: bytes[8..<12], counter: notice.counter)
+                    if let lastElsewhere, lastElsewhere.sender == key.sender, lastElsewhere.event == key.event,
+                       lastElsewhere.counter == key.counter { continue }
+                    lastElsewhere = key
+                    continuation.yield(.noticeFromAnotherAddress(notice, sender: sender))
+                    continue
+                }
                 let key = (event: bytes[8..<12], counter: notice.counter)
                 if let last, last.event == key.event, last.counter == key.counter { continue }
                 last = key
@@ -451,6 +467,8 @@ public actor WiFiScanner {
                 case .scanButton:
                     // The notice is the same for a press and a hold: the hardware status tells them apart.
                     let status = try? await readHardwareStatus()
+                    // A stop while the status was read must not feed a sheet (the `try?` hides its cancellation).
+                    try Task.checkCancellation()
                     if let status { continuation.yield(.hardwareStatus(status)) }
                     if let job {
                         let held = status.flatMap(VENS.scanButton) == .held
@@ -478,11 +496,18 @@ public actor WiFiScanner {
         if let failure, !(failure is CancellationError) { throw failure }
     }
 
-    /// One hardware status read on a scan connection of its own, closed straight after.
+    /// One hardware status read on a scan connection of its own, closed (and awaited) before this returns, so a
+    /// scan started next never has two scan connections open.
     private func readHardwareStatus() async throws -> [UInt8] {
         let stream = try await openScanChannel()
-        defer { Task { await stream.close() } }
-        let reply = try await command(stream, VENS.Command.hardwareStatus, inputLength: 0x20)
+        let reply: VENS.SCSIReply
+        do {
+            reply = try await command(stream, VENS.Command.hardwareStatus, inputLength: 0x20)
+        } catch {
+            await stream.close()
+            throw error
+        }
+        await stream.close()
         guard reply.isGood else { throw ScannerError.unexpectedStatus("HardwareStatus", reply.status) }
         return reply.data
     }
