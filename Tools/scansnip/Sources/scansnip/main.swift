@@ -272,7 +272,8 @@ do {
             fail("\(candidates.count) ScanSnaps match; pick one with --model "
                  + ScanSnapModel.all.map { $0.name.lowercased() }.joined(separator: "|") + " or --location <location>")
         }
-        let channel = try IOUSBHostChannel.open(productIDs: productIDs, locationID: locationID)
+        let usbChannel = try IOUSBHostChannel.open(productIDs: productIDs, locationID: locationID)
+        let channel: any SCSIChannel = tracing ? TracingSCSIChannel(base: usbChannel) : usbChannel
         if givenHost == "hosts" {
             do {
                 try await hostTableCommand(USBScanner(channel: channel), tryAdd: arguments.contains("--try-add"),

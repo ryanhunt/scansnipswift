@@ -42,7 +42,7 @@ Tools/scansnip/.build/debug/scansnip decode-usb captures/<file>.pcapng   # comma
 cd Examples/ScanSnipDemo && xcodegen generate && xcodebuild -project ScanSnipDemo.xcodeproj -target ScanSnipUSBDriver -sdk driverkit build CODE_SIGNING_ALLOWED=NO   # the iPad driver, unsigned
 ```
 
-`--trace` prints each command and the shape of each reply; `--dump` also saves raw image reads. For the demo
+`--trace` prints each command and the shape of each reply (Wi-Fi frames, or USB commands with their status); `--dump` also saves raw image reads. For the demo
 app: `cd Examples/ScanSnipDemo && xcodegen generate`, build with `-allowProvisioningUpdates`, install with
 `xcrun devicectl device install app`, launch with `... process launch <bundle id> -- -scannerHost <ip>
 -autoScan YES`, and read its log with `devicectl device copy from --domain-type appDataContainer --source
@@ -146,6 +146,8 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   does `USBScanner`: two windows, `READ` with the side in byte 5, no feeder select or lamp. Each JPEG's frame
   header gives the window's length; the 16-byte page size read after the sheet gives the real one
   (`FujitsuUSB.settingJPEGHeight`). Over USB pages come upright, not rotated as over Wi-Fi.
+- **An iX100 that fails a USB read mid-page can stay stuck** (2026-11-30, cause unknown) until restarted with its cable
+  unplugged; closing the feed guide was not enough. Run scans with `--trace`, which prints every USB command.
 - **iX500: never leave a job open with paper in the feeder** (2026-11-30). The scanner starts picking the next
   sheet while it reads one; a scan that stopped without ending the job was followed by a jam on the next scan (Scan
   button flashing orange; open the ADF, remove it, power-cycle). Halt and cancel instead, which ejects the sheet

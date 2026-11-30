@@ -11,7 +11,7 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 |---|---|---|
 | Wi-Fi, Mac | both sides at 150 dpi (2026-11-30) | automatic, colour, grey, black and white; pages larger than one read (2026-11-27) |
 | Wi-Fi, iPhone and iPad | not yet checked | scans, including in the background (2026-11-27 to 29) |
-| USB, Mac | both sides, 150 to 600 dpi, grey and black and white made on the device, nine sheets in one job (2026-11-30) | **failing on main** (see "Broken"); worked on 2026-11-29 |
+| USB, Mac | both sides, 150 to 600 dpi, grey and black and white made on the device, nine sheets in one job (2026-11-30) | colour, grey and black and white at 150 dpi, and a scan after a halt and cancel with a sheet loaded (2026-11-30, rechecked on main) |
 | USB, iPad (driver) | both sides at 150 and 300 dpi (2026-11-30) | colour, grey, black and white at 150 dpi, colour at 300 and 600 dpi, three sheets in one job (2026-11-29) |
 | Wi-Fi setup | read over USB; re-apply the current network over USB (2026-11-30) | read over Wi-Fi with control command 0x40 (2026-11-30) |
 
@@ -50,7 +50,11 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
     sheets in one job, the scanner's own grey (a third of colour's data; black and white is made from it on the
     device), the limits page (`readInfo().limits`), and ending ScanSnap Cloud's wait before a scan and restarting
     it after (from USB captures of ScanSnap Home starting and quitting). A stop with a sheet loaded halts and
-    cancels, leaving the sheet in place (2026-11-30).
+    cancels, leaving the sheet in place (2026-11-30). Rechecked on main (2026-11-30, `scansnip usb … --trace`, which
+    prints every USB command): colour, grey and black and white at 150 dpi, and a scan after that stop. Earlier the
+    same day the iX100 got stuck mid-scan twice (`0xe00002ed` and dropping off USB, then `0xe00002e8`, then every
+    write timing out); a full restart with the cable unplugged cleared it, and the cause is unknown
+    (docs/PROTOCOL-iX100-WiFi.md, "Two failed reads on main").
   - `scansnip usb --model`/`--location` pick a scanner when several are plugged in (the scanners give no USB
     serial number).
 - **USB on iPadOS [HW]** (`Drivers/ScanSnipUSBDriver`, `DriverKitChannel`; M-series iPads only, iPad Pro M1,
@@ -66,21 +70,12 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 - **Tools and CI:** the `scansnip` tool for hardware checks, `scansnip decode-usb` for USB captures; CI runs
   `swift test` on macOS and an iOS Simulator build.
 
-## Broken
-
-- **iX100 colour over USB from a Mac fails on main** (2026-11-30, battery 100%): two scans at 150 dpi failed
-  after the Cloud wait ended and the sheet loaded, first with `0xe00002ed` (not responding) and the scanner dropping off USB, then
-  with `0xe00002e8` (overrun) and the scanner still on USB. The sheet passed through; which command failed (the
-  feed, SCAN, the pixel size read or an image read) is not known yet. The only command added before the feed since
-  the 2026-11-29 checks that worked is INQUIRY (#25). No cause found yet; suspects are in docs/PROTOCOL-iX100-WiFi.md ("Two failed reads on main").
-  Grey and black and white were not tried. Under investigation.
-
 ## Next
 
 In rough order of what an app needs most.
 
-1. **Fix the iX100 USB read** (above) **[HW]**, then recheck colour, grey and black and white on the Mac, and the
-   iX100 on the iPad.
+1. **The iX100 getting stuck on USB [HW]** (see Done): catch it with `--trace` if it happens again; recheck the
+   iX100 on the iPad on main.
 2. **The Scan button [HW]:** UDP notices over Wi-Fi (`VENS.Notice`), hardware-status polling over USB (byte 4,
    mask 0x21 on the iX500, per Scan), so pressing the button starts a scan in the app.
 3. **Shipping on iOS:**
