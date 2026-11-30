@@ -59,6 +59,8 @@ let usage = """
       --front-only                     iX500: drop the backs (it reads both sides anyway)
       --keep-blank                     iX100: turn the scanner's blank-page removal off, so blank sheets
                                        come back as pages (it is on by default, as in ScanSnap's apps)
+      --remove-blank                   iX500 over Wi-Fi: have the scanner drop blank sides, such as a
+                                       receipt's back (off by default, as ScanSnap Home sends it)
       --paper auto|a4|long             (default auto, up to 14.7 in; long: iX500, up to 863 mm. With listen
                                        --scan, holding the Scan button 3 s scans an iX500 as long)
       --out <directory>                where pages go (default: the current directory)
@@ -138,7 +140,8 @@ func writePNG(_ page: USBScanner.Page, to url: URL, provenance: ScanProvenance?)
     guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
 }
 
-/// The `scan` options (`--color`, `--resolution`, `--paper`, `--front-only`, `--keep-blank`) for this scanner's model.
+/// The `scan` options (`--color`, `--resolution`, `--paper`, `--front-only`, `--keep-blank`, `--remove-blank`) for this
+/// scanner's model.
 @MainActor func scanSettings(for scanner: DiscoveredScanner) -> WiFiScanner.ButtonScan {
     if scanner.model == .iX500 {
         // The iX500 scans colour, both sides; --resolution is a number here, and --front-only drops backs.
@@ -146,8 +149,9 @@ func writePNG(_ page: USBScanner.Page, to url: URL, provenance: ScanProvenance?)
         var duplex = VENS.ScanParameters(resolution: dpi)
         guard duplex.isValid else { fail("--resolution is 150, 200, 300 or 600 on the iX500") }
         if arguments.contains("--keep-blank") {
-            fail("--keep-blank is for the iX100 only; the iX500 sends every side (ScanSnap Home drops blank ones on the computer)")
+            fail("the iX500 keeps blank sides unless --remove-blank is given")
         }
+        duplex.removesBlankPages = arguments.contains("--remove-blank")
         if let color = option("--color", in: arguments), color != "color" {
             fail("the iX500 scans colour only over Wi-Fi; make grey or black and white from the pages")
         }
@@ -182,7 +186,10 @@ func writePNG(_ page: USBScanner.Page, to url: URL, provenance: ScanProvenance?)
     case let other: fail("unknown paper size \(other)")
     }
     if arguments.contains("--front-only") { fail("--front-only is for the iX500 only") }
-    parameters.removesBlankPages = !arguments.contains("--keep-blank")
+    if arguments.contains("--keep-blank") && arguments.contains("--remove-blank") {
+        fail("--keep-blank and --remove-blank contradict each other")
+    }
+    parameters.removesBlankPages = !arguments.contains("--keep-blank")  // --remove-blank is the iX100's default
     return .iX100(parameters)
 }
 

@@ -194,7 +194,8 @@ captures; the rest follows ScanSnap Home's iX500 code.
 | 2, 3 | 1 for automatic page size (and long page), else 0 |
 | 4 | multifeed detection: 0 off, 0xd0 ultrasonic |
 | 6 | 0xc1 |
-| 7 to 9, 11, 12 | 0x80 |
+| 7, 9, 11, 12 | 0x80 |
+| 8 | 0x80; 0xe0 makes the scanner drop blank sides (scansnipswift, 2026-11-30) |
 | 10 | 0x90 at 300 dpi, else 0x80 |
 | 13 | 0x80 at 600 dpi, else 0 |
 | 31 | 0x30 |
@@ -219,7 +220,8 @@ captures; the rest follows ScanSnap Home's iX500 code.
 
 Color mode is not a scanner parameter: the iX500 returns color JPEGs and ScanSnap Home converts to gray
 or black and white on the host, as it also crops, deskews and drops blank pages. (scansnipswift confirmed the
-blank pages over USB on 2026-11-30: see "Blank pages are removed on the computer".)
+blank pages over USB on 2026-11-30, and found that over Wi-Fi the scanner can drop them itself: see "Blank
+pages: on the computer over USB, on the scanner over Wi-Fi".)
 
 ## Device info (read-only)
 
@@ -761,17 +763,27 @@ page came back whole at 150 dpi, 1304 × 2952 (500 mm) on both sides, 5.8 s afte
 the automatic window (373 mm) would not have held it. Not yet checked: what the iX500 does with a page longer than
 the automatic window when the button is only pressed, and pages near 863 mm.
 
-### Blank pages are removed on the computer (2026-11-30)
+### Blank pages: on the computer over USB, on the scanner over Wi-Fi (2026-11-30)
 
 Two USB captures of ScanSnap Home for Windows and the iX500 (firmware 0U00), each scanning one completely blank
 sheet, both sides, with the same profile: the first with "Remove blank pages" on, the second with it off. Leaving
 out hardware-status polls, the `F1 10` waits and the reads, Home sent the same 22 commands with the same data in
 both, byte for byte: the MODE SELECT pages (`2C`, `3A`, `3C`, `38`, `39`, `34`, `35`), `SET PRE READMODE`, SET
 WINDOW, the gamma and JPEG tables, OBJECT POSITION, SCAN and the next sheet's SET WINDOW and feed. Both times the
-scanner sent both sides in full (reads of the front and the back, about 1 MB in all). So the iX500 has no
-blank-page setting that Home uses over USB, and Home drops the blank sides on the computer, as ScanSnack's notes
-say. An app that wants a receipt's blank back dropped must judge it itself, or use `includeBacks: false` when
-every back is blank.
+scanner sent both sides in full (reads of the front and the back, about 1 MB in all). So Home uses no
+blank-page setting over USB and drops the blank sides on the computer, as ScanSnack's notes say. Over USB an app
+that wants a receipt's blank back dropped must judge it itself, or use `includeBacks: false` when every back is
+blank.
 
-Not yet checked: whether the iX500 over Wi-Fi honours the iX100's blank-page byte (`D4` byte 8, `E0`; the iX500's
-blocks send `80`). ScanSnap Home's Wi-Fi scans of the iX500 have not been captured with the setting changed.
+**Over Wi-Fi the scanner can do it** (same evening, firmware 0U00, 150 dpi, automatic page size, a mobile
+registration from a Mac). With `D4` parameter byte 8 set to the iX100's blank-page value `E0` (a local build), one
+completely blank slip was fed and measured (image information: 1304 × 696, a 4.6 in slip), but both side reads
+came back with only the chunk header (`00 00`, then `01 00`) and end-of-medium sense, residual `0x2FFFD5` of the
+`0x300000` asked for, as the iX100 answers a sheet it drops. The image information and `D6` then worked as usual.
+The same slip with the usual `80` came back as two pages, 1304 × 696 each. So the iX500's Wi-Fi firmware accepts
+the iX100's setting, though ScanSnap Home does not send it over USB. `VENS.ScanParameters.removesBlankPages` sets
+it (off by default) and `scansnip scan --remove-blank` asks for it.
+
+Not yet checked: a sheet with print on one side only (the case that matters for receipts: whether the marked
+side comes back and the blank one is dropped), how faint a mark survives, and what ScanSnap Home or the iOS app
+send over Wi-Fi (not captured). Over USB there is no known equivalent; the `D4` block is Wi-Fi only.

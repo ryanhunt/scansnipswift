@@ -59,8 +59,9 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
     serial number).
 - **Blank-page removal** (2026-11-30, from captures): the iX100 does it on the scanner, `D4` byte 8 `E0` on and
   `80` off (`IX100ScanParameters.removesBlankPages`, default on; `scansnip scan --keep-blank`, which returned a blank
-  sheet as a page from the Mac). The iX500 over USB does not: ScanSnap Home sends the same commands either way
-  and drops blank sides on the computer.
+  sheet as a page from the Mac). ScanSnap Home does not use it for the iX500 over USB (same commands either
+  way; it drops blank sides on the computer), but the iX500 over Wi-Fi honours the same byte: `E0` dropped both
+  sides of a blank slip (`ScanParameters.removesBlankPages`, off by default; `scansnip scan --remove-blank`).
 - **USB on iPadOS [HW]** (`Drivers/ScanSnipUSBDriver`, `DriverKitChannel`; M-series iPads only, iPad Pro M1,
   iPadOS 27.2.1): the driver matches both models, frames commands as on the Mac, and recovers from an app killed
   mid-page by draining the leftovers (2026-11-29 and 30).
@@ -133,7 +134,8 @@ In rough order of what an app needs most.
      line art;
    - why the iX100 drops off the iPad's USB by itself (a powered hub? a USB log with `log collect --device`), and
      resuming a scan across a drop-off;
-   - blank-page removal: try the iX100's `D4` byte 8 `E0` on the iX500 over Wi-Fi [HW];
+   - blank-page removal on the iX500 over Wi-Fi: a slip printed on one side only (front kept, back dropped?),
+     and faint marks [HW];
    - a `status` command in `scansnip`.
 
 ## Later
@@ -141,8 +143,8 @@ In rough order of what an app needs most.
 - **Page finishing** in a separate target: rotate pages loaded upside down (ScanSnack's notes say iX500
   Wi-Fi pages arrive rotated by 180°; ours came upright, so it follows the loading), drop backs for
   single-sided output, blank-page detection, grey and black-and-white conversion, deskew and crop. These are
-  host-side on the iX500: ScanSnap Home sends the same USB commands with blank-page removal on or off
-  (2026-11-30). The iX100 drops blank sheets itself (`IX100ScanParameters.removesBlankPages`).
+  host-side on the iX500 over USB: ScanSnap Home sends the same USB commands with blank-page removal on or off
+  (2026-11-30). Over Wi-Fi both scanners can drop blank pages themselves (`removesBlankPages`).
 - **eSCL/AirScan bridge**, as ScanSnack does (ADR 0001 there), so other apps can scan through this package.
 
 ## Other models

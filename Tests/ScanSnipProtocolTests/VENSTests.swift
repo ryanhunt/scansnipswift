@@ -273,6 +273,16 @@ private func announcement(name: String = "iX500-A0XX012345", hostID: [UInt8] = [
         #expect(VENS.scanButton([0, 0, 0, 0x80]) == nil)
     }
 
+    @Test func blankPageRemoval() {
+        // Off by default, as ScanSnap Home sends it; on sets byte 8 to 0xE0, the iX100's value, and nothing else.
+        #expect(!VENS.ScanParameters().removesBlankPages)
+        let on = VENS.parameterBlock(.init(resolution: 150, removesBlankPages: true))
+        #expect(Array(on[0..<16]) == [0, 3, 1, 1, 0xD0, 0, 0xC1, 0x80, 0xE0, 0x80, 0x80, 0x80, 0x80, 0, 0, 0])
+        let off = VENS.parameterBlock(.init(resolution: 150))
+        #expect(on.indices.filter { on[$0] != off[$0] } == [8])
+        #expect(off[8] == 0x80)
+    }
+
     @Test func parameterBlockVariants() {
         let fixed = VENS.parameterBlock(.init(resolution: 600, pageSize: .letter, detectsDoubleFeed: false))
         #expect(Array(fixed[2...4]) == [0, 0, 0])

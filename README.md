@@ -215,9 +215,10 @@ Things worth knowing (details in [docs/PROTOCOL-iX500-WiFi.md](docs/PROTOCOL-iX5
   16-byte greeting arrives, or the iX100 closes the connection without answering.
 - **Sessions expire.** Send a heartbeat probe (`VENS.heartbeatFlag`) at least every 10 seconds, or the
   scanner drops the session about 40 seconds after registering. `VENS.ControlCommand.release` ends it.
-- **The iX500 always scans colour, both sides.** Grey, single-sided output, cropping and blank-page removal
-  are done on the host: ScanSnap Home sends the same USB commands with "Remove blank pages" on or off, and the
-  scanner returns every side. Pages came upright over Wi-Fi and USB with the sheet loaded top edge first (ScanSnack's
+- **The iX500 always scans colour, both sides.** Grey, single-sided output and cropping are done on the host.
+  So is blank-page removal in ScanSnap Home, which sends the same USB commands with it on or off; over Wi-Fi the
+  scanner can drop blank sides itself (`ScanParameters.removesBlankPages`, off by default; checked with a blank
+  slip, 2026-11-30). Pages came upright over Wi-Fi and USB with the sheet loaded top edge first (ScanSnack's
   notes say rotated by 180° over Wi-Fi). The iX100 does more itself: it crops the page,
   picks the resolution and colour on automatic settings (`VENS.IX100ScanParameters`), and sends black and
   white as a Group 4 TIFF.

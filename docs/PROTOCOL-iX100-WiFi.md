@@ -670,8 +670,11 @@ and with `E0` the same kind of sheet came back empty (residual `0x3FFD5`). So ne
 turns removal on; the two may be one two-bit field (perhaps a sensitivity), but only `00` and `11` have been
 seen from the app.
 
-Not yet checked: whether the iX500 over Wi-Fi honours byte 8 too (its blocks have `80`; ScanSnap Home removes
-the iX500's blank pages on the computer over USB: docs/PROTOCOL-iX500-WiFi.md); and blank pages from the iX100
+The iX500 over Wi-Fi honours `E0` too: it dropped both sides of a blank slip that `80` returned
+(docs/PROTOCOL-iX500-WiFi.md, "Blank pages: on the computer over USB, on the scanner over Wi-Fi"), though ScanSnap Home removes the
+iX500's blank pages on the computer over USB.
+
+Not yet checked: blank pages from the iX100
 over USB, whose commands are Fujitsu's SCSI set, not `D4`.
 
 ## What ScanSnap Manager's files say
