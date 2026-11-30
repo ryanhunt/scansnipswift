@@ -371,12 +371,27 @@ sheet did pass through. No page was saved either time.
    00 01 20 00` (byte 2 bit 7: a sheet loaded). The sheet came out and the button flashed blue, though after an
    error `USBScanner` halts and cancels, which left a loaded sheet in the slot on 2026-11-29 and 2026-11-30.
 
-No cause is known. The image reads (`readImage`, whole-line reads of about 0x3F738 bytes at 150 dpi in colour)
+No cause in the code was found. The image reads (`readImage`, whole-line reads of about 0x3F738 bytes at 150 dpi in colour)
 and `IOUSBHostChannel`'s transfers are unchanged since `83b59b6`, the 2026-11-29 checks that worked. Changes to
 the iX100's USB scan since then, all suspects and none confirmed: the INQUIRY at the start of every scan (#25),
 the hardware-status read before a clean end (#34) and the stop and poll change (#32). #34's own check on
 hardware (2026-11-30, a throwaway program) read iX100 sheets of 634 and 638 lines; how its scans started is not
 recorded. On the iPad the iX100 also drops off USB by itself (`0xE00002ED` among the codes there).
+
+**A restart cleared it** (2026-11-30, the same day). The first attempt after the second failure, with no restart
+in between, timed out on every USB write (`0xe00002d6`, TEST UNIT READY's command block), as in "Stuck after an
+aborted run" above. Closing the feed guide did not turn the scanner off this time: it kept flashing blue and kept
+its registry entry ID. Restarting it with the cable unplugged did (a new registry entry ID). Then `usb info`
+answered, and a traced scan on main (`scansnip usb scan --trace` prints each USB command) read a sheet normally:
+TEST UNIT READY, INQUIRY (96 bytes), hardware status, the Cloud wait ended, the sheet loaded, the setup, feed,
+SCAN, pixel size 1274 × 2100, ten reads of 259,896 bytes, the last ending with end of medium and incorrect length:
+1274 × 637. The job ended with a feed (3/80/03) and the Cloud wait was restored. So the code path, INQUIRY
+included, works; the failures came from the scanner's state, cause unknown. Before the first failure the scanner
+had been used that day over USB (a halt and cancel with a sheet loaded, then a scan reading it) and over Wi-Fi
+(control command 0x40 reads), in an order not recorded; the second failure came after a Wi-Fi registration
+(`scansnip info`, which registers and releases) and a broadcast discovery. Hardware status byte 4 read `80` in
+the `usb info` before each failure and `00` in the one before the scan that worked; whether that means anything
+is not known. If a USB scan fails like this, restart the scanner with its cable unplugged before trying again.
 
 ### What ScanSnap Home sends on finding the scanner (USB capture)
 

@@ -11,7 +11,7 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 |---|---|---|
 | Wi-Fi, Mac | both sides at 150 dpi (2026-11-30) | automatic, colour, grey, black and white; pages larger than one read (2026-11-27) |
 | Wi-Fi, iPhone and iPad | not yet checked | scans, including in the background (2026-11-27 to 29) |
-| USB, Mac | both sides, 150 to 600 dpi, grey and black and white made on the device, nine sheets in one job (2026-11-30) | **failing on main** (see "Broken"); worked on 2026-11-29 |
+| USB, Mac | both sides, 150 to 600 dpi, grey and black and white made on the device, nine sheets in one job (2026-11-30) | colour at 150 dpi on main (2026-11-30, after a restart); the scanner got stuck mid-scan twice before that (see "Broken") |
 | USB, iPad (driver) | both sides at 150 and 300 dpi (2026-11-30) | colour, grey, black and white at 150 dpi, colour at 300 and 600 dpi, three sheets in one job (2026-11-29) |
 | Wi-Fi setup | read over USB; re-apply the current network over USB (2026-11-30) | read over Wi-Fi with control command 0x40 (2026-11-30) |
 
@@ -68,12 +68,15 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 
 ## Broken
 
-- **iX100 colour over USB from a Mac fails on main** (2026-11-30, battery 100%): two scans at 150 dpi failed
-  after the Cloud wait ended and the sheet loaded, first with `0xe00002ed` (not responding) and the scanner dropping off USB, then
-  with `0xe00002e8` (overrun) and the scanner still on USB. The sheet passed through; which command failed (the
-  feed, SCAN, the pixel size read or an image read) is not known yet. The only command added before the feed since
-  the 2026-11-29 checks that worked is INQUIRY (#25). No cause found yet; suspects are in docs/PROTOCOL-iX100-WiFi.md ("Two failed reads on main").
-  Grey and black and white were not tried. Under investigation.
+- **The iX100 over USB from a Mac got stuck mid-scan** (2026-11-30, battery 100%): two colour scans at 150 dpi
+  failed after the Cloud wait ended and the sheet loaded, first with `0xe00002ed` (not responding) and the scanner
+  dropping off USB, then with `0xe00002e8` (overrun) and the scanner still on USB; after that it timed out every
+  USB write. A full restart (cable unplugged; closing the feed guide did not turn it off) cleared it, and the same
+  code on main (plus `--trace`) then scanned normally: 1274 × 637, the 2026-11-29 sequence with INQUIRY in front.
+  So INQUIRY at scan start (#25) is not the cause on its own. What put the scanner in that state is not known: both
+  USB and Wi-Fi (registrations, control command 0x40) had been used on it that day, and the second failure came
+  just after a Wi-Fi registration. Details in docs/PROTOCOL-iX100-WiFi.md ("Two failed reads on main"). Grey and
+  black and white were not rechecked.
 
 ## Next
 
