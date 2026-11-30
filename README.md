@@ -217,7 +217,9 @@ software. It writes them as standard tags (TIFF `Make`, `Model`, `Software`, `Da
 `DateTimeOriginal`, `DateTimeDigitized`, `OffsetTime*`, `PixelX/YDimension`, `UserComment`; XMP `xmp:CreatorTool`,
 `xmp:CreateDate`, `aux:Firmware`, and a one-line `dc:description` when the file has none), so Finder, Preview,
 Photos and `exiftool` show them. The compressed image is copied, not re-encoded (the iX100's Group 4 TIFFs
-included), and tags already in the file are kept. It has the same shape as `ScanProvenance` in phastphotoswift.
+included), and tags already in the file are kept; the file itself is no longer byte for byte the scanner's. An empty
+`ScanProvenance` writes nothing, and in a PDF the app's own `Subject`, `Creator` and `Keywords` are kept (the
+keywords are added to). JPEG, PNG and TIFF only: HEIC is not checked. It has the same shape as `ScanProvenance` in phastphotoswift.
 
 ```swift
 import ScanSnipMetadata
@@ -239,7 +241,8 @@ provenance.write(to: pdfDocument, title: "Receipt")
 password, so it is written (EXIF `BodySerialNumber`) only when you set `serialNumber` or pass
 `includingSerialNumber: true`, and never into a PDF or the summary line. Over Wi-Fi it comes from the scanner's
 name, so a renamed scanner has none; the scanners give none over USB. `scansnip scan` and `scansnip usb scan` take
-`--metadata`, and `--metadata-serial` adds the serial.
+`--metadata`, and `--metadata-serial` adds the serial; if writing it fails, the page is saved without it and the
+scan goes on.
 
 Limits of Apple's writers (macOS 27.2): TIFF files get no EXIF `OffsetTime*` or `UserComment` (the offset is still in
 `xmp:CreateDate`, the summary in `ImageDescription`); PNG files get `xmp:CreateDate` without the offset; and PDFKit

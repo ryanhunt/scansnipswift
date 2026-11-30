@@ -124,6 +124,17 @@ func writePNG(_ page: USBScanner.Page, to url: URL, provenance: ScanProvenance?)
     guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
 }
 
+/// `stamp()`'s file, or `original` with a note when writing the scan information fails: a metadata problem must
+/// never stop a scan (on the iX500 that ends the job with paper still feeding).
+func stampedData(_ name: String, original: Data, _ stamp: () throws -> Data) -> Data {
+    do {
+        return try stamp()
+    } catch {
+        print("\(name): could not write the scan information (\(error)); saved without it")
+        return original
+    }
+}
+
 setvbuf(stdout, nil, _IOLBF, 0)
 var arguments = Array(CommandLine.arguments.dropFirst())
 guard !arguments.isEmpty else { print(usage); exit(2) }
@@ -404,7 +415,9 @@ do {
                 let provenance = writesMetadata
                     ? ScanProvenance(page: page, info: info, model: usbModel, software: softwareName) : nil
                 if page.format == .jpeg {
-                    try page.data(stampedWith: provenance).write(to: file)
+                    try stampedData(file.lastPathComponent, original: page.data) {
+                        try page.data(stampedWith: provenance)
+                    }.write(to: file)
                 } else {
                     try writePNG(page, to: file, provenance: provenance)
                 }
@@ -556,7 +569,8 @@ do {
                     ? ScanProvenance(page: page, scanner: scanner, info: info, resolution: pageResolution,
                                      software: softwareName, includingSerialNumber: writesSerial)
                     : nil
-                try page.data(stampedWith: provenance).write(to: directory.appendingPathComponent(name))
+                try stampedData(name, original: page.data) { try page.data(stampedWith: provenance) }
+                    .write(to: directory.appendingPathComponent(name))
                 count += 1
                 print("page \(page.index + 1): \(page.data.count) bytes, \(name). Put in another sheet, or wait to finish.")
             }

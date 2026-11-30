@@ -143,13 +143,15 @@ enum CompressedData {
     /// Every field `full` writes, read back from `data` (`width` x `height` pixels).
     /// ImageIO's TIFF writer drops EXIF `OffsetTime*` and `UserComment`; its PNG writer rewrites `xmp:CreateDate` from
     /// the digitized date, without the offset.
+    /// `turned`: the file's orientation (6, from `Synthetic.existing`) turns it a quarter, so the summary gives the
+    /// size as shown, height first; the pixel-size tags stay the stored image's.
     static func checkAllFields(_ data: Data, width: Int, height: Int, colorMode: String = "color", tiffFile: Bool = false,
-                               pngFile: Bool = false) {
+                               pngFile: Bool = false, turned: Bool = true) {
         let props = properties(data)
         let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
         let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
         let summary = "Scanned on Fujitsu ScanSnap iX500 (firmware 0U00), 2026-11-30 10:15:00 +11:00, 300 dpi, "
-            + "\(colorMode), back side, sheet 2, page 4, \(width) x \(height) px, by scansnip 1.0"
+            + "\(colorMode), back side, sheet 2, page 4, \(turned ? height : width) x \(turned ? width : height) px, by scansnip 1.0"
         #expect(tiff[kCGImagePropertyTIFFMake] as? String == "Fujitsu")
         #expect(tiff[kCGImagePropertyTIFFModel] as? String == "ScanSnap iX500")
         #expect(tiff[kCGImagePropertyTIFFSoftware] as? String == "scansnip 1.0")
@@ -262,14 +264,51 @@ enum CompressedData {
         #expect(Self.xmp(stamped, "dc:description") == "Receipt, March")
     }
 
-    @Test func emptyProvenanceWritesNoScannerTags() throws {
-        let stamped = try ScanProvenance().write(to: Synthetic.encode(Synthetic.colorImage(), as: .jpeg))
-        let props = Self.properties(stamped)
-        let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
-        let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
-        #expect(tiff[kCGImagePropertyTIFFMake] == nil)
-        #expect(exif[kCGImagePropertyExifDateTimeOriginal] == nil)
-        Self.checkExistingTagsKept(stamped)
+    @Test func emptyProvenanceWritesNothing() throws {
+        let original = Synthetic.encode(Synthetic.colorImage(), as: .jpeg)
+        #expect(ScanProvenance().isEmpty)
+        #expect(try ScanProvenance().write(to: original) == original)
+        #expect(!ScanProvenance(software: "x").isEmpty)
+        #expect(!ScanProvenance(pageNumber: 1).isEmpty)
+    }
+
+    /// With no Make, Model or resolution, ImageIO dropped the TIFF tags it was given unless the orientation is restated.
+    @Test(arguments: [UTType.jpeg, .png, .tiff]) func sparseProvenanceKeepsTIFFTags(_ type: UTType) throws {
+        let sparse = ScanProvenance(scannedAt: Self.when, timeZone: Self.sydney, software: "scansnip")
+        let stamped = try sparse.write(to: Synthetic.encode(Synthetic.colorImage(), as: type, properties: [:]))
+        let tiff = Self.properties(stamped)[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+        #expect(tiff[kCGImagePropertyTIFFSoftware] as? String == "scansnip")
+        #expect(tiff[kCGImagePropertyTIFFDateTime] as? String == "2026:11:30 10:15:00")
+        #expect((tiff[kCGImagePropertyTIFFOrientation] as? NSNumber)?.intValue == 1)
+    }
+
+    /// EXIF's UserComment holds ASCII only; the XMP description keeps the text as it is.
+    @Test func userCommentInLatinLetters() throws {
+        let provenance = ScanProvenance(software: "Prüfung 日本")
+        let stamped = try provenance.write(to: Synthetic.encode(Synthetic.colorImage(), as: .jpeg, properties: [:]))
+        let exif = Self.properties(stamped)[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+        let comment = try #require(exif[kCGImagePropertyExifUserComment] as? String)
+        #expect(comment.hasPrefix("Scanned, 40 x 24 px, by Prufung "))
+        #expect(comment.allSatisfy(\.isASCII) && !comment.contains("?"))
+        #expect(Self.xmp(stamped, "dc:description") == "Scanned, 40 x 24 px, by Prüfung 日本")
+    }
+
+    /// EXIF dates are local time and an offset; behind UTC, and half an hour off the hour.
+    @Test(arguments: [("America/New_York", "2026:11:29 18:15:00", "-05:00"), ("Asia/Kolkata", "2026:11:30 04:45:00", "+05:30")])
+    func otherOffsets(_ zone: String, _ date: String, _ offset: String) throws {
+        let provenance = ScanProvenance(scannedAt: Self.when, timeZone: TimeZone(identifier: zone)!)
+        let stamped = try provenance.write(to: Synthetic.encode(Synthetic.colorImage(), as: .jpeg, properties: [:]))
+        let exif = Self.properties(stamped)[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+        #expect(exif[kCGImagePropertyExifDateTimeDigitized] as? String == date)
+        #expect(exif[kCGImagePropertyExifOffsetTimeDigitized] as? String == offset)
+    }
+
+    /// The iX500's limits page goes down to 50 dpi; only exactly 72 is ImageIO's "none given".
+    @Test func lowResolution() throws {
+        let stamped = try ScanProvenance(resolution: 50).write(to: Synthetic.encode(Synthetic.colorImage(), as: .png, properties: [:]))
+        let tiff = Self.properties(stamped)[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+        #expect((tiff[kCGImagePropertyTIFFXResolution] as? NSNumber)?.intValue == 50)
+        #expect(ScanProvenance.facts(of: stamped)?.resolution == 50)
     }
 
     @Test func notAnImage() {
@@ -282,7 +321,7 @@ enum CompressedData {
         let destination = try #require(CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil))
         Self.full.addImage(Synthetic.colorImage(width: 30, height: 20), to: destination)
         #expect(CGImageDestinationFinalize(destination))
-        Self.checkAllFields(out as Data, width: 30, height: 20, pngFile: true)
+        Self.checkAllFields(out as Data, width: 30, height: 20, pngFile: true, turned: false)
     }
 
     @Test func imageFacts() throws {
@@ -298,11 +337,12 @@ enum CompressedData {
 }
 
 @Suite struct ScanProvenancePDFTests {
-    /// A one-page PDF made with CoreGraphics, with a title and keywords already set.
-    static func syntheticPDF() -> Data {
+    /// A one-page PDF made with CoreGraphics, with a title and an author already set, and `extra` info.
+    static func syntheticPDF(_ extra: [CFString: Any] = [:]) -> Data {
         let out = NSMutableData()
         var box = CGRect(x: 0, y: 0, width: 200, height: 100)
-        let info: [CFString: Any] = [kCGPDFContextTitle: "Existing title", kCGPDFContextAuthor: "Existing author"]
+        var info: [CFString: Any] = [kCGPDFContextTitle: "Existing title", kCGPDFContextAuthor: "Existing author"]
+        info.merge(extra) { _, new in new }
         let context = CGContext(consumer: CGDataConsumer(data: out)!, mediaBox: &box, info as CFDictionary)!
         context.beginPDFPage(nil)
         context.fill(CGRect(x: 10, y: 10, width: 50, height: 20))
@@ -349,6 +389,28 @@ enum CompressedData {
         #expect(attributes[PDFDocumentAttribute.titleAttribute] as? String == "Scan")
         #expect(attributes[PDFDocumentAttribute.authorAttribute] as? String == "Existing author")
         #expect(attributes[PDFDocumentAttribute.producerAttribute] as? String == "scansnip 1.0")
+    }
+
+    /// What the app already wrote stays: Subject and Creator are filled only when missing, Keywords are added to.
+    @Test func keepsTheAppsSubjectCreatorAndKeywords() throws {
+        let pdf = Self.syntheticPDF([kCGPDFContextSubject: "March receipts", kCGPDFContextCreator: "MyApp",
+                                     kCGPDFContextKeywords: "receipt, scan"])
+        let document = try #require(PDFDocument(data: try ScanProvenanceTests.full.writePDF(to: pdf)))
+        let attributes = document.documentAttributes ?? [:]
+        #expect(attributes[PDFDocumentAttribute.subjectAttribute] as? String == "March receipts")
+        #expect(attributes[PDFDocumentAttribute.creatorAttribute] as? String == "MyApp")
+        #expect(attributes[PDFDocumentAttribute.keywordsAttribute] as? [String]
+                == ["receipt", "scan", "Fujitsu", "ScanSnap iX500", "color", "300 dpi"])
+    }
+
+    @Test func emptyProvenanceLeavesThePDFAlone() throws {
+        let document = try #require(PDFDocument(data: Self.syntheticPDF()))
+        let before = document.documentAttributes?.count
+        ScanProvenance().write(to: document)
+        #expect(document.documentAttributes?.count == before)
+        #expect(document.documentAttributes?[PDFDocumentAttribute.subjectAttribute] == nil)
+        #expect(ScanProvenance().pdfDocumentInfo().isEmpty)
+        #expect(ScanProvenance().pdfDocumentInfo(title: "Scan").keys.map(\.rawValue) == [PDFDocumentAttribute.titleAttribute.rawValue])
     }
 
     @Test func unreadablePDF() {

@@ -30,11 +30,14 @@ public enum ScanProvenanceError: Error, Equatable, Sendable {
 /// | pixel size | EXIF `PixelXDimension`, `PixelYDimension`, read from the image itself |
 /// | firmware | XMP `aux:Firmware` (Adobe's camera namespace) |
 /// | serial number | EXIF `BodySerialNumber`, only when set: it identifies the scanner (and, on Wi-Fi, its last four characters are the factory password) |
-/// | everything | EXIF `UserComment`, one readable line (``summary(width:height:)``); also XMP `dc:description` when the file has none |
+/// | everything | EXIF `UserComment`, one readable line (``summary(width:height:)``) in ASCII (other letters spelt in Latin, as EXIF has it); also XMP `dc:description`, as written, when the file has none |
 ///
 /// The compressed image data is copied, not re-encoded, and every tag already in the file that this does not set
-/// is kept. Fields left nil are not written. ImageIO also copies the summary into TIFF `ImageDescription`, and the
-/// digitized date into XMP `xmp:ModifyDate`.
+/// is kept, but the file is no longer byte for byte what the scanner sent. Fields left nil are not written, and an
+/// empty provenance writes nothing. The summary gives the size as the image is shown (orientations 5 to 8 swap it);
+/// the pixel-size tags stay the stored image's. TIFF `Orientation` is restated as it was (1 if absent), because
+/// without Make, Model or resolution ImageIO dropped the other TIFF tags. ImageIO also copies the summary into TIFF
+/// `ImageDescription`, and the digitized date into XMP `xmp:ModifyDate` (in EXIF's date format).
 ///
 /// Two limits of ImageIO's writers (macOS 27.2, 2026-11-30): a TIFF file gets no EXIF `OffsetTime*` or `UserComment`
 /// (the offset is still in `xmp:CreateDate`, the summary in `ImageDescription` and `dc:description`); in a PNG
@@ -103,6 +106,13 @@ public struct ScanProvenance: Equatable, Sendable {
         return firmwareVersion.map { "\(name) (firmware \($0))" } ?? name
     }
 
+    /// True when no field is set: such a provenance writes nothing (``write(to:)`` returns the file unchanged).
+    public var isEmpty: Bool {
+        let texts = [make, model, firmwareVersion, serialNumber, colorMode, side, software]
+        let numbers = [resolution, pixelWidth, pixelHeight, sheetNumber, pageNumber]
+        return scannedAt == nil && texts.allSatisfy { ($0 ?? "").isEmpty } && numbers.allSatisfy { $0 == nil }
+    }
+
     /// One readable line with every known field except the serial number: `Scanned on Fujitsu ScanSnap iX500
     /// (firmware 0U00), 2026-11-30 10:15:00 +11:00, 300 dpi, color, back side, sheet 2, page 4, 2480 x 3508 px, by
     /// scansnip`. `width` and `height` default to ``pixelWidth`` and ``pixelHeight``.
@@ -125,11 +135,13 @@ public struct ScanProvenance: Equatable, Sendable {
     // MARK: Images
 
     /// Returns `data` (a JPEG, PNG or TIFF file, the Group 4 TIFFs of the iX100 included) with the provenance
-    /// written in. The compressed image is copied as it is, and the file keeps its other tags.
+    /// written in. The compressed image is copied as it is and the file keeps its other tags, but the file is no
+    /// longer byte for byte what the scanner sent. An empty provenance returns `data` unchanged. HEIC is not checked.
     ///
     /// Only for encoded files: a `USBScanner.Page` in a raw pixel format is not one; encode it with
     /// ``addImage(_:to:properties:)``.
     public func write(to data: Data) throws -> Data {
+        guard !isEmpty else { return data }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
               let type = CGImageSourceGetType(source) else {
             throw ScanProvenanceError.unreadableImage
@@ -139,7 +151,8 @@ public struct ScanProvenance: Equatable, Sendable {
         let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue
         let existing = CGImageSourceCopyMetadataAtIndex(source, 0, nil)
         let hasDescription = existing.flatMap { CGImageMetadataCopyTagWithPath($0, nil, "dc:description" as CFString) } != nil
-        let patch = metadata(width: width, height: height, describing: !hasDescription)
+        let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue
+        let patch = metadata(width: width, height: height, orientation: orientation, describing: !hasDescription)
 
         let out = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(out, type, 1, nil) else {
@@ -161,12 +174,15 @@ public struct ScanProvenance: Equatable, Sendable {
     /// `USBScanner.Page` of raw pixels saved as PNG or TIFF). `properties` are ImageIO's destination options, such as
     /// the compression; the resolution comes from ``resolution``.
     public func addImage(_ image: CGImage, to destination: CGImageDestination, properties: [CFString: Any] = [:]) {
-        let patch = metadata(width: image.width, height: image.height, describing: true)
+        guard !isEmpty else { return CGImageDestinationAddImage(destination, image, properties as CFDictionary) }
+        let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue
+        let patch = metadata(width: image.width, height: image.height, orientation: orientation, describing: true)
         CGImageDestinationAddImageAndMetadata(destination, image, patch, properties as CFDictionary)
     }
 
-    /// The tags as XMP paths, which ImageIO also writes as the matching EXIF and TIFF tags.
-    func metadata(width: Int?, height: Int?, describing: Bool) -> CGMutableImageMetadata {
+    /// The tags as XMP, which ImageIO also writes as the matching EXIF and TIFF tags. `width` and `height` are the
+    /// stored image's; `orientation` is the file's EXIF orientation, if any.
+    func metadata(width: Int?, height: Int?, orientation: Int?, describing: Bool) -> CGMutableImageMetadata {
         let patch = CGImageMetadataCreateMutable()
         func set(_ path: String, _ value: String?) {
             guard let value, !value.isEmpty else { return }
@@ -179,6 +195,9 @@ public struct ScanProvenance: Equatable, Sendable {
             CGImageMetadataSetValueMatchingImageProperty(patch, dictionary, key, value as CFTypeRef)
         }
         let tiff = kCGImagePropertyTIFFDictionary, exif = kCGImagePropertyExifDictionary
+        // With no Make, Model or resolution in the patch, a JPEG or PNG lost every TIFF tag in it (Software,
+        // DateTime; macOS 27.2): restating the orientation keeps them.
+        set(tiff, kCGImagePropertyTIFFOrientation, (orientation ?? 1) as NSNumber)
         set(tiff, kCGImagePropertyTIFFMake, make)
         set(tiff, kCGImagePropertyTIFFModel, model)
         set(tiff, kCGImagePropertyTIFFSoftware, software)
@@ -209,8 +228,12 @@ public struct ScanProvenance: Equatable, Sendable {
             Self.registerAux(patch)
             set("aux:Firmware", firmwareVersion)
         }
-        let line = summary(width: width, height: height)
-        set(exif, kCGImagePropertyExifUserComment, line)
+        // The size as the image is shown: orientations 5 to 8 turn it a quarter.
+        let turned = (5...8).contains(orientation ?? 1)
+        let line = summary(width: turned ? height : width, height: turned ? width : height)
+        // EXIF writes UserComment as ASCII (ü and Japanese came back as ?), so spell it in Latin letters there.
+        set(exif, kCGImagePropertyExifUserComment, line.applyingTransform(StringTransform("Any-Latin; Latin-ASCII"),
+                                                                           reverse: false) ?? line)
         if describing { set("dc:description", line) }
         return patch
     }
