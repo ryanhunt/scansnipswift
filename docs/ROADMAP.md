@@ -69,9 +69,10 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 ## Broken
 
 - **iX100 colour over USB from a Mac fails on main** (2026-11-30, battery 100%): two scans at 150 dpi failed
-  inside the first page's READ, first with `0xe00002ed` (not responding) and the scanner dropping off USB, then
-  with `0xe00002e8` (overrun) and the scanner still on USB. The READ path is unchanged since the 2026-11-29 checks
-  that worked. No cause found yet; suspects are in docs/PROTOCOL-iX100-WiFi.md ("Two failed reads on main").
+  after the Cloud wait ended and the sheet loaded, first with `0xe00002ed` (not responding) and the scanner dropping off USB, then
+  with `0xe00002e8` (overrun) and the scanner still on USB. The sheet passed through; which command failed (the
+  feed, SCAN, the pixel size read or an image read) is not known yet. The only command added before the feed since
+  the 2026-11-29 checks that worked is INQUIRY (#25). No cause found yet; suspects are in docs/PROTOCOL-iX100-WiFi.md ("Two failed reads on main").
   Grey and black and white were not tried. Under investigation.
 
 ## Next
