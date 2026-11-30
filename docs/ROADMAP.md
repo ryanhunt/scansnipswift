@@ -80,8 +80,8 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
    hub? a USB log with `log collect --device`), and resuming a scan across a drop-off.
    Done: ending ScanSnap Cloud's wait before a scan and restarting it after (from USB captures of ScanSnap Home
    starting and quitting; checked on hardware 2026-11-29).
-   **Failing on main (50e49f7), 2026-11-30:** two colour scans at 150 dpi from the Mac failed inside the first
-   page's READ, battery 100%: first `0xe00002ed` (not responding) with the scanner dropping off USB, then
+   **Failing on main (50e49f7), 2026-11-30:** two colour scans at 150 dpi from the Mac failed after the first
+   sheet's feed began (feed, SCAN or a READ), battery 100%: first `0xe00002ed` (not responding) with the scanner dropping off USB, then
    `0xe00002e8` (overrun) with it still on USB. No cause found; suspects in docs/PROTOCOL-iX100-WiFi.md ("Two
    failed reads"). Grey and black and white were not tried. Next: find out why before more scans.
 6. **Pairing and Wi-Fi setup [HW]:** over USB, SEND DIAGNOSTIC with 16-byte ASCII commands (`CLR HOSTID
