@@ -686,6 +686,26 @@ Not yet checked on hardware: 200, 300 and 600 dpi; a side larger than one read (
 only the image index is checked); more than 120 sheets (a new job); and whether ending a job with `D6` while the
 scanner has started picking the next sheet leaves that sheet ready, as halting did not over USB.
 
+### Joining with a passphrase, and a wrong one, from this package (2026-11-30)
+
+Same iX500 (firmware 0U00), from a Mac over USB, on the network it was already on (WPA2/AES, an 8-character
+passphrase), the passphrase typed at the terminal (`scansnip usb wifi --join <network> --trace`):
+
+- **The right passphrase** (`USBScanner.joinNetwork`): the reads with `0x06`, then the join, with the passphrase
+  encoded by `NetworkSetup.encodeSecret`; it was answered busy for 3.6 s, then done with result 0. Then the reads again and
+  `SETUP NET END`: 11.0 s in all, the scanner on its network before and after.
+- **A wrong passphrase** (8 or more characters): the join was answered busy for 14 s, then done with **result `0x1000`**, as
+  in Home's capture. `joinNetwork` then sent the join for the network the scanner had before, built from the settings
+  file it had read first (as `reapplyNetwork` does). That join was done in 3.2 s with result 0, and it threw
+  `networkJoinFailed(result: 0x1000, restored: true)`.
+- **Afterwards** a fresh read showed the scanner on its network, `[wlan]`'s key 8 characters with `SecKeyHex` its
+  pre-shared key (so the right key was back), the factory password, no computer paired, and Wi-Fi discovery
+  found it.
+
+**`USBScanner.recover()`** (`scansnip usb recover`) on the same healthy iX500: nothing to drop, REQUEST SENSE all
+zero, then INQUIRY, the limits page and the hardware status as usual. It has not yet been run on a scanner that
+was left stuck mid-read.
+
 ### Writing the host table without clearing it (2026-11-30)
 
 On the iX500 (firmware 0U00), over USB, inside a `SETUP NET START` … `SETUP NET END` session, with one computer in

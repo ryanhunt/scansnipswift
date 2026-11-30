@@ -95,10 +95,12 @@ In rough order of what an app needs most.
    opcodes blind** (the opcode space includes resets and mode changes):
    - joining another network: `USBScanner.joinNetwork(ssid:passphrase:)` and `scansnip usb wifi --join` exist
      (2026-11-30), built from ScanSnap Home's joins; after a wrong passphrase (result `0x1000`, the wrong key saved
-     anyway) it rejoins the network it had before. Still to run on hardware: a join to a second network, a wrong
-     passphrase on purpose, and the rejoin after it;
+     anyway) it rejoins the network it had before. Checked on the iX500 (2026-11-30): the right passphrase joined,
+     and a wrong one answered `0x1000` and was followed by a successful rejoin. Still to run: a join to a different
+     network, and the iX100;
    - `USBScanner.recover()` and `scansnip usb recover` (drop what an earlier session left queued, then identify
-     the scanner; what "Recover USB" in Home amounts to): to run on a scanner left mid-read;
+     the scanner; what "Recover USB" in Home amounts to): run on a healthy iX500 (2026-11-30); still to run on a
+     scanner left stuck mid-read;
    - pairing a Mac without ScanSnap Home: `USBScanner.readHostTable()` and `replaceHosts(with:)` (`CLR`, then `REG`
      for each) exist. the iX500 holds one paired computer: `REG` without `CLR`, and a second `REG` after
      one, are refused (`ff 00`, table unchanged; 2026-11-30). Pairing a Mac therefore unpairs the other. Then registering over Wi-Fi as a paired host (`VENS.hostID`);
