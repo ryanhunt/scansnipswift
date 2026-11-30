@@ -306,6 +306,9 @@ final class ScanModel: ObservableObject {
                           + (scanner.model == .iX500 ? " (hold it 3 s for a long page)" : ""))
                 case .notice(let notice, _):
                     if notice.event != .scanButton { write("  · scanner notice: \(notice.event)") }
+                case .noticeFromAnotherAddress(let notice, _):
+                    write("  · \(notice.event) from another address: if this scanner was turned off and on, it may "
+                          + "have a new address; stop and find it again")
                 case .hardwareStatus:
                     break
                 case .registeredAgain:

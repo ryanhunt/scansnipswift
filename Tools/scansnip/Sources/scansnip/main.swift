@@ -652,6 +652,10 @@ do {
                     let shown = notice.event == .lidOpened ? bytes[8..<20] : bytes[8...]
                     let hex = shown.map { String(format: "%02x", $0) }.joined(separator: " ")
                     stamped("notice \(notice.event), counter \(notice.counter): \(hex)")
+                case .noticeFromAnotherAddress(let notice, let sender):
+                    stamped("notice \(notice.event) from \(sender.map(String.init).joined(separator: ".")), not the "
+                            + "scanner's address: another scanner, or this one with a new address (then stop and "
+                            + "run again)")
                 case .hardwareStatus(let status):
                     stamped("hardware status: " + status.map { String(format: "%02x", $0) }.joined(separator: " "))
                 case .registeredAgain:

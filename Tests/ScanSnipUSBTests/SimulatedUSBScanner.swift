@@ -50,6 +50,11 @@ actor SimulatedUSBScanner: SCSIChannel {
         cloudWaitCanEnd = canEnd
     }
 
+    /// Sense left pending, as by a command an earlier session cut short; REQUEST SENSE returns it once.
+    func setPendingSense(_ sense: [UInt8]) {
+        pendingSense = sense
+    }
+
     func holdNextStatus() {
         holdStatus = true
     }
