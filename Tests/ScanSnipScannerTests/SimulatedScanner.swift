@@ -65,6 +65,11 @@ actor SimulatedScanner {
     /// Answer 0x40 in the USB busy reply's shape (`01`, then zeros), which has not been seen over Wi-Fi.
     var busyWiFiTool = false
     private var lateReply: (() -> Void)?
+    /// Hold the next iX100 hardware status poll until `releaseStatus()`, so a test can act while the client
+    /// waits on it.
+    private var holdStatus = false
+    private var heldStatus: (() -> Void)?
+    var isHoldingStatus: Bool { heldStatus != nil }
 
     /// Reads left while the next sheet touches the slot but is not loaded yet.
     private var touchingReads = 3
@@ -108,6 +113,24 @@ actor SimulatedScanner {
             lateReply = nil
             late()
         }
+    }
+
+    func holdNextStatus() {
+        holdStatus = true
+    }
+
+    /// Answers a poll held by `holdNextStatus()`, with the sensor as it is now.
+    func releaseStatus() {
+        if let held = heldStatus {
+            heldStatus = nil
+            held()
+        }
+    }
+
+    /// Puts a sheet in that is already loaded: the next poll reads it ready.
+    func loadSheet(_ image: [UInt8]) {
+        sheets.append(image)
+        touchingReads = 0
     }
 
     func setBattery(_ percent: UInt8) {
@@ -292,13 +315,21 @@ actor SimulatedScanner {
             reply(2, [index, 0] + (back ? duplexImages.back : duplexImages.front))
         case 0xC2:
             statusPolls += 1
-            var status = [UInt8](repeating: 0, count: 32)
-            switch sensor() {
-            case .empty: status[3] = 0x80
-            case .touching: break
-            case .loaded: status[2] = 0x80
+            let answer = {
+                var status = [UInt8](repeating: 0, count: 32)
+                switch self.sensor() {
+                case .empty: status[3] = 0x80
+                case .touching: break
+                case .loaded: status[2] = 0x80
+                }
+                reply(0, status)
             }
-            reply(0, status)
+            if holdStatus {
+                holdStatus = false
+                heldStatus = answer
+            } else {
+                answer()
+            }
         case 0xE0:
             events.append("E0")
             guard !sheets.isEmpty else { return checkCondition(key: 3, code: 0x80, qualifier: 3) }

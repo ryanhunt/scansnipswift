@@ -91,6 +91,34 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         #expect(await scanner.events.last == "release")
     }
 
+    @Test func aStopWhileWaitingWinsOverASheetLoadedInTheSamePoll() async throws {
+        let scanner = SimulatedScanner(sheets: [jpeg])
+        var configuration = configuration()
+        configuration.nextSheetTimeout = .seconds(5)  // the stop, not the timeout, has to end the wait
+        let transport = SimulatedTransport(scanner: scanner)
+        let found = try await ScannerDiscovery.find(using: transport, timeout: .seconds(1), interval: .milliseconds(50))
+        let wifi = WiFiScanner(transport: transport, scanner: found, configuration: configuration)
+        var pages: [WiFiScanner.Page] = []
+        for try await page in await wifi.scan() {
+            pages.append(page)
+            guard pages.count == 1 else { continue }
+            // Hold the client's next poll for a sheet; ask for the stop and load a sheet before it is answered.
+            await scanner.holdNextStatus()
+            for _ in 0..<400 where await !scanner.isHoldingStatus {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(await scanner.isHoldingStatus)
+            await wifi.stopAfterCurrentSheet()
+            await scanner.loadSheet(otherJPEG)
+            await scanner.releaseStatus()
+        }
+        #expect(pages.map(\.data) == [Data(jpeg)])
+        await wifi.waitUntilIdle()
+        #expect(await scanner.events.filter { $0 == "E0" }.count == 1)
+        #expect(await scanner.sheets == [otherJPEG])
+        #expect(await scanner.events.last == "release")
+    }
+
     @Test func readInfoReportsBatteryProductAndCounters() async throws {
         let scanner = SimulatedScanner()
         await scanner.setBattery(6)
