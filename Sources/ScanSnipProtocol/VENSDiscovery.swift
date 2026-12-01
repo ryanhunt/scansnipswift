@@ -85,9 +85,9 @@ extension VENS {
         /// registration (`Registrant.mobile`) holds it, on the iX500 (0U00) and the iX100 (0V00); when nobody does,
         /// `1` on the iX500, and `7` or `1` on an iX100 in ScanSnap Cloud mode; `5` on the iX500 during a Wi-Fi setup
         /// session over USB (a plain USB session left it at `1`). ScanSnack saw `4` while ScanSnap Home, a paired
-        /// host, held an iX500 over Wi-Fi, and `2` while a computer held one over USB. We saw `2` on the iX100
-        /// while ScanSnap Home's `SshResident` held its USB interface (2026-12-01), and a Wi-Fi registration was still
-        /// accepted then.
+        /// host, held an iX500 over Wi-Fi, and `2` while a computer held one over USB. We saw `2` on the iX100 and
+        /// the iX500 while ScanSnap Home's `SshResident` held their USB interface (2026-12-01), and a Wi-Fi registration
+        /// was still accepted then.
         public var holdStatus: UInt8 { UInt8(truncatingIfNeeded: state) }
 
         /// Who holds a scanner over Wi-Fi, as its discovery reply tells.
@@ -113,8 +113,8 @@ extension VENS {
             }
         }
 
-        /// Whether a computer holds the scanner over USB (hold status `2`): seen on the iX100 while ScanSnap Home's
-        /// `SshResident` held its USB interface (2026-12-01), as ScanSnack saw on the iX500. That computer gets the
+        /// Whether a computer holds the scanner over USB (hold status `2`): seen on the iX100 and the iX500 while
+        /// ScanSnap Home's `SshResident` held their USB interface (2026-12-01), as ScanSnack saw on the iX500. That computer gets the
         /// Scan button until a client registers over Wi-Fi, which the scanner still accepts. Not every USB session
         /// sets it: the iX500 read `1` during a plain one and `5` during a Wi-Fi setup session.
         public var isHeldOverUSB: Bool { holdStatus == 2 }

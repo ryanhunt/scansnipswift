@@ -263,8 +263,8 @@ public actor WiFiScanner {
         case nobody
         /// A computer holds the scanner over USB (discovery's hold status `2`, `VENS.Announcement.isHeldOverUSB`),
         /// and gets the presses, but a registration over Wi-Fi was still accepted: a client standing by over Wi-Fi
-        /// takes the presses from it. Checked on the iX100 (0V00) with ScanSnap Home holding it over USB
-        /// (2026-12-01): the press went to Home, then, with `standby` running, to the Wi-Fi client and not Home.
+        /// takes the presses from it. Checked on the iX100 (0V00) and the iX500 (0U00) with ScanSnap Home holding
+        /// each over USB (2026-12-01): a press went to Home, and with `standby` running to the Wi-Fi client, not Home.
         case computerOnUSB
         /// This `WiFiScanner`: a scan, `standby` or `readInfo` is running. While it stands by, presses come here.
         case thisClient

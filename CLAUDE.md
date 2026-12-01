@@ -97,7 +97,8 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   while the app runs.
 - **Discovery names the Wi-Fi holder** (iX500 and iX100, 2026-12-01): the IP at 120 is the holder's from registration
   until release, then 0.0.0.0; the state word's last byte is `03` for a mobile registration (`VENS.Announcement.holder`).
-  The host ID at 124 is no guide. ScanSnap Home holding the iX100's USB showed as `02`, still accepted a Wi-Fi
+  The host ID at 124 is no guide. ScanSnap Home holding the iX100's or iX500's USB showed as `02`
+  (with both plugged in it took only the iX100's), still accepted a Wi-Fi
   registration, and got the button only until a Wi-Fi client stood by, which then got it instead (Home did nothing).
   `WiFiScanner.owner()` settles it by registering and releasing (`.computerOnUSB` for `02`).
 - **Register before any other control command, and always end a job.** The iX100 closes a status request

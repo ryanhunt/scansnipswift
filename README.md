@@ -227,8 +227,8 @@ Things worth knowing (details in [docs/PROTOCOL-iX500-WiFi.md](docs/PROTOCOL-iX5
 - **Who holds it, and so gets the Scan button.** `WiFiScanner.owner()` registers and releases at once: `.nobody`,
   `.thisClient` (scanning or standing by), `.computerOnUSB`, or `.anotherClient(holder)`, where the holder comes from
   discovery (`VENS.Announcement.holder`: its address, and `.mobile` or `.pairedHost`, a computer ScanSnap Home
-  paired). A computer on USB gets the presses only until a client stands by over Wi-Fi, which takes them (iX100 with
-  ScanSnap Home on USB, 2026-12-01). On a Mac, `ScanSnapHome.runningOnThisMac()` says whether ScanSnap Home or its
+  paired). A computer on USB gets the presses only until a client stands by over Wi-Fi, which takes them (iX500 and
+  iX100 with ScanSnap Home on USB, 2026-12-01). On a Mac, `ScanSnapHome.runningOnThisMac()` says whether ScanSnap Home or its
   helper `SshResident` runs here (checked with Home 4.1.0). Checked on both scanners free and held by a mobile
   registration; a holder that is ScanSnap Home over Wi-Fi (`.pairedHost`) is not yet checked. `scansnip owner` runs
   both.

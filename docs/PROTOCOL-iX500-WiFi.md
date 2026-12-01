@@ -857,4 +857,10 @@ a scan. Then, with `scansnip listen` also standing by over Wi-Fi from the same M
 `listen` (event `0x01`; hardware status byte 4 `01`) and Home did nothing. So a Wi-Fi registration takes the button
 from a computer holding the scanner over USB. `owner()` reports that case as `.computerOnUSB` (hold status `2` with a
 registration accepted). After Home and its helpers quit, the state read `00800007` again and `owner()` answered
-"nobody". Not yet checked on the iX500, whose USB Home did not take.
+"nobody".
+
+**The iX500 the same way** (later that day, with the iX100 unplugged from USB: with both plugged in, Home took only the
+iX100's USB and showed "no connection"). `SshResident` took the iX500's USB; discovery read `00000002` with no IP, and
+`owner()` answered `.computerOnUSB`. With `scansnip listen` standing by over Wi-Fi, two presses reached it (counters 2
+and 3) and Home did nothing; after the release (state `00000002` again), a press made Home start a scan. After Home and
+its helpers quit, `00000001` and "nobody".
