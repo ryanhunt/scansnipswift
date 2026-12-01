@@ -68,6 +68,34 @@ private func announcement(name: String = "iX500-A0XX012345", hostID: [UInt8] = [
         #expect(info.factoryPassword == nil)
     }
 
+    @Test func holderFromTheStateAndAddress() throws {
+        // Bytes 36-39 and 120-123 as the scanners sent them on 2026-12-01 (addresses replaced).
+        func holder(state: [UInt8], ip: [UInt8]) throws -> VENS.Announcement {
+            var reply = announcement(hostID: [UInt8](repeating: 0, count: 8))
+            reply.replaceSubrange(36..<40, with: state)
+            reply.replaceSubrange(120..<124, with: ip)
+            return try #require(VENS.Announcement(reply))
+        }
+        // An iX100 held by a mobile registration, and the same iX100 free (in Cloud mode).
+        let held = try holder(state: [0x00, 0x80, 0x00, 0x03], ip: [192, 0, 2, 80])
+        #expect(held.holdStatus == 3)
+        #expect(held.holder == VENS.Announcement.Holder(ipAddress: [192, 0, 2, 80], kind: .mobile))
+        // The iX100 while ScanSnap Home held its USB interface: no Wi-Fi holder, held over USB.
+        let onUSB = try holder(state: [0x00, 0x80, 0x00, 0x02], ip: [0, 0, 0, 0])
+        #expect(onUSB.holder == nil)
+        #expect(onUSB.isHeldOverUSB)
+        #expect(!held.isHeldOverUSB)
+        let free = try holder(state: [0x00, 0x80, 0x00, 0x07], ip: [0, 0, 0, 0])
+        #expect(free.holdStatus == 7)
+        #expect(free.holder == nil)
+        // An iX500 free, and during a Wi-Fi setup session over USB: no address, so no holder named.
+        #expect(try holder(state: [0, 0, 0, 1], ip: [0, 0, 0, 0]).holder == nil)
+        #expect(try holder(state: [0, 0, 0, 5], ip: [0, 0, 0, 0]).holder == nil)
+        // ScanSnack's iX500 held by ScanSnap Home, and a status not yet understood.
+        #expect(try holder(state: [0, 0, 0, 4], ip: [192, 0, 2, 81]).holder?.kind == .pairedHost)
+        #expect(try holder(state: [0, 0, 0, 6], ip: [192, 0, 2, 81]).holder?.kind == .other(6))
+    }
+
     @Test func rejectsShortOrForeignReplies() {
         #expect(VENS.Announcement(Array(announcement().prefix(100))) == nil)
         var iX1500 = announcement()

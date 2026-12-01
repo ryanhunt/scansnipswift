@@ -98,7 +98,14 @@ In rough order of what an app needs most.
    scanner's button" does it (checked on an iPhone 15 Pro with the iX100, 2026-11-30). Rechecked on both after #45's standby fixes (2026-12-01): a button scan, standing by again,
    and the release on Ctrl-C; a stop mid-status-read and a scanner on a new address are simulator-tested only. Still to do: the
    iX100 with long paper: a 37 cm+ receipt jammed (3/80/01) for this package and for the iOS app alike, with the
-   same settings (the iX500 scans it whole); a long sheet of ordinary paper is not yet tried. Over USB, hardware-status polling (byte 4, mask 0x21 on the iX500, per Scan).
+   same settings (the iX500 scans it whole); a long sheet of ordinary paper is not yet tried. Over USB, hardware-status polling (byte 4, mask 0x21 on the iX500, per Scan). Who holds the scanner: `WiFiScanner.owner()`
+   and `ScanSnapHome.runningOnThisMac()` (2026-12-01), checked free and held by a mobile registration on both; ScanSnap Home on the iX500's and
+   iX100's USB (`.computerOnUSB`) checked, and a Wi-Fi standby takes the button from it; a paired holder (state 4) seen on the iX500
+   with this package's own pairing (`USBScanner.pair`), and a mobile standby takes the scanner and the button from it.
+   ScanSnap Home for Windows held it over Wi-Fi (state 4) and lost the
+   button to a mobile standby the same way, taking the scanner back once free. Home for macOS paired but never
+   connected over Wi-Fi (cause unknown). Still to check: how soon Home takes it back, the notice `0x11` a paired client got, the
+   iX100's pairing, and a lapsed reservation.
 3. **Shipping on iOS:**
    - whether a TestFlight or App Store build can broadcast without the multicast entitlement. Apple documents
      that it cannot (Apple DTS: "sending or receiving multicast or broadcast traffic requires the multicast
@@ -120,7 +127,8 @@ In rough order of what an app needs most.
      scanner left stuck mid-read;
    - pairing a Mac without ScanSnap Home: `USBScanner.readHostTable()` and `replaceHosts(with:)` (`CLR`, then `REG`
      for each) exist. the iX500 holds one paired computer: `REG` without `CLR`, and a second `REG` after
-     one, are refused (`ff 00`, table unchanged; 2026-11-30). Pairing a Mac therefore unpairs the other. Then registering over Wi-Fi as a paired host (`VENS.hostID`);
+     one, are refused (`ff 00`, table unchanged; 2026-11-30). Pairing a Mac therefore unpairs the other. `USBScanner.pair(hostID:)` and registering over Wi-Fi as that paired
+     host (`Configuration.pairedHostID`) work on the iX500 (2026-12-01); a mobile registration takes the scanner from it;
    - not done yet: the iX100's setup over USB, and 0x40 on the iX500; an iPhone setting up an iX100 through its own
      network, iOS having no USB;
    - still to capture: the ScanSnap iOS app's setup and the Mac Wi-Fi tool, changing the mode (`WifiMode`, the

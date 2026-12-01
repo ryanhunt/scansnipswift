@@ -12,6 +12,10 @@ let usage = """
     usage: scansnip discover [<scanner address>]
            scansnip scan [<scanner address>] [options]
            scansnip info [<scanner address>]       battery, firmware and page counts
+           scansnip owner [<scanner address>] [--password <password>] [--paired <mac>]
+                                                    who holds the scanner, so gets Scan-button presses: registers
+                                                    and releases at once if it is free; also says whether ScanSnap
+                                                    Home runs on this Mac
            scansnip listen [<scanner address>] [--scan] [--port n] [scan options]
                                                     experimental: hold the scanner as ScanSnap Home does and print
                                                     its notices (Scan button, lid); --scan also scans when the Scan
@@ -36,6 +40,10 @@ let usage = """
                                                     still queued, read pending sense, then identify it (no writes)
            scansnip usb hosts                       read the iX500's host table (computers paired for Wi-Fi);
                                                     counts only, never the host IDs
+           scansnip usb hosts --pair <mac>          pair a device for Wi-Fi as ScanSnap Home does, under host ID
+                                                    VENS.hostID(mac:) (a write: unpairs every other computer); then
+                                                    use --paired <mac> with owner, info, listen or scan
+           scansnip usb hosts --unpair-all          empty the host table (a write; mobile registrations still work)
            scansnip usb hosts --try-add [--backup <file>]
                                                     write a made-up host (02:53:53:00:00:01) without clearing the
                                                     table, read it, then write the table back as it was (a write;
@@ -107,8 +115,10 @@ func describe(_ scanner: DiscoveredScanner) -> String {
     case .broadcast: "by broadcast"
     case .subnetProbe: "by probing the subnet"
     }
+    let lastHost = a.registeredHostIP.allSatisfy { $0 == 0 } ? "none"
+        : a.registeredHostIP.map(String.init).joined(separator: ".")
     return "\(model) at \(ip), found \(how), interface version \(a.interfaceVersion), "
-        + "\(a.hasRegisteredHost ? "a host is registered" : "no host registered"), state "
+        + "\(a.hasRegisteredHost ? "a host ID is on record" : "no host ID on record"), Wi-Fi holder \(lastHost), state "
         + String(format: "%08x", a.state) + "; this Mac is \(local)"
 }
 
@@ -194,9 +204,19 @@ func writePNG(_ page: USBScanner.Page, to url: URL, provenance: ScanProvenance?)
 }
 
 /// A Wi-Fi client configuration from `--password` and `--next-sheet`.
+/// A MAC written `02:53:53:00:00:01`.
+func parseMAC(_ text: String) -> [UInt8] {
+    let bytes = text.split(separator: ":").compactMap { UInt8($0, radix: 16) }
+    guard bytes.count == 6, text.split(separator: ":").count == 6 else { fail("\(text) is not a MAC like 02:53:53:00:00:01") }
+    return bytes
+}
+
+/// With `--paired <mac>`, the client registers as the paired host `VENS.hostID(mac:)`, sending that MAC.
 @MainActor func wifiConfiguration() -> WiFiScanner.Configuration {
-    var configuration = WiFiScanner.Configuration(clientMAC: WiFiScanner.Configuration.randomClientMAC(),
+    let paired = option("--paired", in: arguments).map(parseMAC)
+    var configuration = WiFiScanner.Configuration(clientMAC: paired ?? WiFiScanner.Configuration.randomClientMAC(),
                                                   password: option("--password", in: arguments))
+    configuration.pairedHostID = paired.map(VENS.hostID(mac:))
     if let seconds = option("--next-sheet", in: arguments) {
         guard let value = Double(seconds) else { fail("--next-sheet needs a number of seconds") }
         configuration.nextSheetTimeout = .milliseconds(Int(value * 1000))
@@ -316,11 +336,12 @@ func printNetworkSetup(version: String, settings: FujitsuUSB.NetworkSetup.Settin
 }
 
 /// The host table's shape, without its host IDs: its length, its count and what each host is.
-func describeHosts(_ table: FujitsuUSB.NetworkSetup.HostTable, originals: [[UInt8]], test: [UInt8]) -> String {
+func describeHosts(_ table: FujitsuUSB.NetworkSetup.HostTable, originals: [[UInt8]], test: [UInt8],
+                   testName: String = "the made-up host") -> String {
     var text = "\(table.data.count) bytes, count \(table.count.map(String.init) ?? "none")"
     guard let ids = table.hostIDs else { return text + ", not the layout seen with one host" }
     text += ids.isEmpty ? ", no hosts" : ": " + ids.map { id in
-        if id == test { return "the made-up host" }
+        if id == test { return testName }
         return originals.firstIndex(of: id).map { "original host \($0 + 1)" } ?? "another host"
     }.joined(separator: ", ")
     return text
@@ -328,8 +349,23 @@ func describeHosts(_ table: FujitsuUSB.NetworkSetup.HostTable, originals: [[UInt
 
 /// `usb hosts`: reads the host table, and with `tryAdd` writes a made-up host without clearing it, reads it, then
 /// writes the original table back (CLR, then REG of each original) unless it came back unchanged.
-func hostTableCommand(_ scanner: USBScanner, tryAdd: Bool, tryTwo: Bool, backup: String?) async throws {
+@MainActor func hostTableCommand(_ scanner: USBScanner, tryAdd: Bool, tryTwo: Bool, backup: String?) async throws {
     let test = VENS.hostID(mac: [0x02, 0x53, 0x53, 0x00, 0x00, 0x01])
+    if let mac = option("--pair", in: arguments).map(parseMAC) {
+        let change = try await scanner.pair(hostID: VENS.hostID(mac: mac))
+        let originals = change.before.hostIDs ?? []
+        print("before: " + describeHosts(change.before, originals: originals, test: VENS.hostID(mac: mac), testName: "this device"))
+        print("paired: " + describeHosts(change.after, originals: originals, test: VENS.hostID(mac: mac), testName: "this device")
+              + "; register over Wi-Fi with --paired \(mac.map { String(format: "%02x", $0) }.joined(separator: ":"))")
+        return
+    }
+    if arguments.contains("--unpair-all") {
+        let change = try await scanner.unpairAll()
+        let originals = change.before.hostIDs ?? []
+        print("before: " + describeHosts(change.before, originals: originals, test: test))
+        print("after: " + describeHosts(change.after, originals: originals, test: test))
+        return
+    }
     let before = try await scanner.readHostTable()
     let originals = before.hostIDs ?? []
     print("host table: " + describeHosts(before, originals: originals, test: test))
@@ -601,8 +637,7 @@ do {
         print(describe(scanner))
         remember(scanner)
         let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
-                                 configuration: .init(clientMAC: WiFiScanner.Configuration.randomClientMAC(),
-                                                      password: option("--password", in: arguments)))
+                                 configuration: wifiConfiguration())
         let info = try await client.readInfo()
         if let inquiry = info.inquiry {
             print("product: \(inquiry.vendor) \(inquiry.product), firmware \(inquiry.revision)")
@@ -686,6 +721,41 @@ do {
         interrupt.cancel()
         let count = try result.get()
         print("stopped: \(count) page\(count == 1 ? "" : "s") saved")
+
+    case "owner":
+        let home = ScanSnapHome.runningOnThisMac()
+        print("ScanSnap Home on this Mac: " + (home.isEmpty ? "not running" : "running (\(home.joined(separator: ", ")))"))
+        let scanner = if let host = givenHost {
+            try await ScannerDiscovery.find(using: makeTransport(host))
+        } else {
+            try await ScannerDiscovery.locate(remembered: rememberedScanner())
+        }
+        print(describe(scanner))
+        remember(scanner)
+        let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
+                                 configuration: wifiConfiguration())
+        switch try await client.owner() {
+        case .nobody:
+            print("held by: nobody (registered and released); a Scan-button press reaches no app until one stands by")
+        case .computerOnUSB:
+            print("held by: a computer over USB, which gets Scan-button presses until a client stands by over Wi-Fi "
+                  + "(registering was accepted)")
+        case .thisClient:
+            print("held by: this client")
+        case .anotherClient(let holder):
+            guard let holder else {
+                print("held by: another client that discovery does not name")
+                break
+            }
+            let ip = holder.ipAddress.map(String.init).joined(separator: ".")
+            let here = holder.ipAddress == scanner.localIPv4 ? ", on this Mac" : ""
+            let what = switch holder.kind {
+            case .mobile: "a mobile registration (the ScanSnap app, or an app using this package)"
+            case .pairedHost: "a paired computer: ScanSnap Home"
+            case .other(let status): "hold status \(status), not yet understood"
+            }
+            print("held by: \(ip)\(here), \(what); Scan-button presses go there")
+        }
 
     case "discover":
         if let host = givenHost {

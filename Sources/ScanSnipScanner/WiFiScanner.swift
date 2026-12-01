@@ -26,6 +26,10 @@ public actor WiFiScanner {
         public var clientMAC: [UInt8]
         /// The scanner's password; nil uses the factory password (the last four characters of the serial).
         public var password: String?
+        /// Register as this paired host (`VENS.Registrant.pairedHost`) instead of as a mobile client: the iX500 then
+        /// checks that the ID is in its host table, written over USB (`USBScanner.pair(hostID:)`). Nil, the
+        /// default, registers as the ScanSnap mobile apps do, which needs no pairing and gets the Scan button too.
+        public var pairedHostID: [UInt8]?
         /// How long to wait for a scanner reply.
         public var commandTimeout: Duration = .seconds(15)
         /// How long to wait for a page image (feeding and scanning a sheet takes several seconds).
@@ -219,6 +223,10 @@ public actor WiFiScanner {
 
     private var mac: [UInt8] { configuration.clientMAC }
 
+    private var registrant: VENS.Registrant {
+        configuration.pairedHostID.map { .pairedHost(hostID: $0) } ?? .mobile
+    }
+
     /// The status read when the last scan or `readInfo()` registered (battery level on the iX100).
     public private(set) var lastStatus: VENS.ControlStatus?
 
@@ -254,6 +262,64 @@ public actor WiFiScanner {
         await Task { await self.finishSession() }.value
         if let failure { throw failure }
         return Info(status: lastStatus, inquiry: inquiry, counters: counters)
+    }
+
+    /// Who holds the scanner, as `owner()` finds it. A Scan-button press goes to the holder.
+    public enum Owner: Sendable, Equatable {
+        /// Nobody: a registration was accepted, and released at once. A press now reaches no app until one
+        /// stands by (`standby`).
+        case nobody
+        /// A computer holds the scanner over USB (discovery's hold status `2`, `VENS.Announcement.isHeldOverUSB`),
+        /// and gets the presses, but a registration over Wi-Fi was still accepted: a client standing by over Wi-Fi
+        /// takes the presses from it. Checked on the iX100 (0V00) and the iX500 (0U00) with ScanSnap Home holding
+        /// each over USB (2026-12-01): a press went to Home, and with `standby` running to the Wi-Fi client, not Home.
+        case computerOnUSB
+        /// This `WiFiScanner`: a scan, `standby` or `readInfo` is running. While it stands by, presses come here.
+        case thisClient
+        /// Another client: the registration was refused as busy (-4), or discovery showed a paired host holding
+        /// the scanner. `holder` is who the scanner's discovery reply named, nil if it named none. A holder on this
+        /// device's own address is another app or process here.
+        ///
+        /// A paired host (`.pairedHost`, ScanSnap Home's way in) is not asked: the iX500 gives the scanner to any
+        /// mobile registration while a paired host holds it (2026-12-01), so registering would take it away. A mobile
+        /// holder blocks every registration, paired ones included.
+        case anotherClient(VENS.Announcement.Holder?)
+    }
+
+    /// Finds who holds the scanner: asks for a fresh discovery reply, then registers, which only a free scanner
+    /// accepts, and releases straight away. If discovery shows a paired host holding it, it does not register, as
+    /// that would take the scanner from the paired host. For that moment the scanner is this client's, so another client
+    /// registering then is refused; do not call it in a loop. Needs the password, as a scan does.
+    ///
+    /// Without registering, `DiscoveredScanner.announcement.holder` gives the Wi-Fi holder that discovery saw, but
+    /// a free-looking reply does not prove the scanner is free.
+    public func owner() async throws -> Owner {
+        if scanning { return .thisClient }
+        guard scanner.model != nil else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
+        guard let password = configuration.password ?? scanner.announcement.factoryPassword else {
+            throw ScannerError.passwordRequired
+        }
+        scanning = true
+        defer {
+            scanning = false
+            let waiters = idleWaiters
+            idleWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
+        let fresh = try? await ScannerDiscovery.find(using: transport, timeout: configuration.commandTimeout)
+        if let holder = fresh?.announcement.holder, holder.kind == .pairedHost {
+            return .anotherClient(holder)
+        }
+        do {
+            try await register(password: password)
+        } catch ScannerError.registrationRefused(.busy) {
+            return .anotherClient(fresh?.announcement.holder)
+        } catch {
+            await Task { await self.finishSession() }.value
+            throw error
+        }
+        await Task { await self.finishSession() }.value
+        return fresh?.announcement.isHeldOverUSB == true ? .computerOnUSB : .nobody
     }
 
     /// What `readNetworkSetup(listNetworks:)` reads. `settings` holds the scanner's password and Wi-Fi keys
@@ -585,7 +651,7 @@ public actor WiFiScanner {
     private func register(password: String, notificationPort: UInt16 = VENS.notificationPort) async throws {
         let body = try wire { () throws(VENSError) in
             try VENS.registrationBody(interfaceVersion: scanner.announcement.interfaceVersion,
-                                      hostIP: scanner.localIPv4, password: password, registrant: .mobile,
+                                      hostIP: scanner.localIPv4, password: password, registrant: registrant,
                                       date: Date(), timeZone: .current, notificationPort: notificationPort)
         }
         // Counted as registered from the moment the frame may reach the scanner, so a failure or cancellation

@@ -119,6 +119,13 @@ extension FujitsuUSB {
         /// The RECEIVE DIAGNOSTIC length of the answer to `clearHostIDs` and `registerHostID(_:)`: `00 00`.
         public static let hostCommandReplyLength = 2
 
+        /// Whether the answer to a host-table write means it was done: byte 0 with bit 7 masked off is zero
+        /// (open-scansnap's rule). Seen on the iX500 (0U00): `00 00` done; `80 00` for `CLR` of an already empty
+        /// table, which stayed empty (2026-12-01); `ff 00` for a `REG` refused, the table unchanged (2026-11-30).
+        public static func hostCommandSucceeded(_ answer: [UInt8]) -> Bool {
+            answer.count == hostCommandReplyLength && answer[0] & 0x7F == 0
+        }
+
         /// SEND DIAGNOSTIC data that writes a host ID to the host table: `REG HOSTID DATA `, the 8-byte host ID
         /// (`VENS.hostID(mac:)`), 8 zero bytes; 32 bytes, as ScanSnap Home sends it after `clearHostIDs`.
         public static func registerHostID(_ hostID: [UInt8]) -> [UInt8] {

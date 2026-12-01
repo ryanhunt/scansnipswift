@@ -24,6 +24,9 @@ actor SimulatedScanner {
     private(set) var datagramSockets = 0
     private(set) var heartbeats = 0
     private(set) var registeredMAC: [UInt8]?
+    /// The holder's address and hold status, as the discovery reply gives them (status 3 for a mobile registration).
+    private var holderIP: [UInt8] = [0, 0, 0, 0]
+    private var holderStatus: UInt8 = 3
     /// The notification port the last accepted registration named.
     private(set) var notificationPort: UInt16?
     /// Notice listeners the client has bound, by port.
@@ -39,6 +42,9 @@ actor SimulatedScanner {
     var pagesScanned: UInt32 = 206
     var serial = "A0XX012345"
     var password = "2345"
+    /// The host table: a paired-host registration (reserve mode 0) is accepted only with one of these IDs (else
+    /// -7), and then shows in discovery with hold status 4.
+    var pairedHostIDs: [[UInt8]] = []
     /// Does not answer discovery (switched off, or not at this address).
     var silent = false
     /// Sheets the user will put in, one after another.
@@ -172,6 +178,10 @@ actor SimulatedScanner {
         dropStatus = drop
     }
 
+    func setHeldOverUSB(_ held: Bool) { heldOverUSB = held }
+
+    func setPairedHostIDs(_ ids: [[UInt8]]) { pairedHostIDs = ids }
+
     func setBusyWiFiTool(_ busy: Bool) {
         busyWiFiTool = busy
     }
@@ -219,14 +229,20 @@ actor SimulatedScanner {
             let reserveMode = body.count >= 8 ? body[7] : 0
             let expected = (try? VENS.encodedPassword(password)) ?? []
             let status: Int32
-            if stuck || (registeredMAC != nil && registeredMAC != mac) {
+            // A mobile registration takes the scanner from a paired host (iX500, 2026-12-01).
+            let takesFromPairedHost = reserveMode == 1 && holderStatus == 4
+            if stuck || (registeredMAC != nil && registeredMAC != mac && !takesFromPairedHost) {
                 status = -4
-            } else if reserveMode != 1 {
+            } else if reserveMode == 0, !pairedHostIDs.contains(Array(body[76..<84])) {
+                status = pairedHostIDs.isEmpty ? -6 : -7
+            } else if reserveMode > 1 {
                 status = -6
             } else if Array(body[20..<(20 + expected.count)]) != expected || body[20 + expected.count] != 0 {
                 status = -3
             } else {
                 registeredMAC = mac
+                holderIP = Array(body[12..<16])
+                holderStatus = reserveMode == 0 ? 4 : 3
                 notificationPort = UInt16(body[18]) << 8 | UInt16(body[19])
                 status = 0
             }
@@ -238,6 +254,7 @@ actor SimulatedScanner {
             events.append("release")
             if jobOpen { stuck = true }
             registeredMAC = nil
+            holderIP = [0, 0, 0, 0]
             stream.inbound.append(VENS.bigEndian(UInt32(16)) + VENS.magic + [UInt8](repeating: 0, count: 8))
         case VENS.ControlCommand.status.rawValue:
             events.append("status")
@@ -504,6 +521,7 @@ actor SimulatedScanner {
     /// The scanner was turned off and on: the registration is gone.
     func powerCycle() {
         registeredMAC = nil
+        holderIP = [0, 0, 0, 0]
         notificationPort = nil
     }
 
@@ -523,12 +541,25 @@ actor SimulatedScanner {
         }
     }
 
+    /// Another client holds the scanner: a mobile registration, or a paired host (ScanSnap Home, hold status 4).
+    /// `ip` nil holds it without naming anyone, as a computer on USB does.
+    func holdForAnotherClient(ip: [UInt8]?, pairedHost: Bool = false) {
+        registeredMAC = [0x02, 0x99, 0x99, 0x99, 0x99, 0x99]
+        holderIP = ip ?? [0, 0, 0, 0]
+        holderStatus = ip == nil ? 5 : pairedHost ? 4 : 3
+    }
+
+    /// A computer holds the scanner over USB (hold status 2, no Wi-Fi holder); Wi-Fi registrations are still accepted.
+    var heldOverUSB = false
+
     func announcement() -> [UInt8] {
         var reply = [UInt8](repeating: 0, count: 132)
         reply.replaceSubrange(0..<4, with: VENS.magic)
         reply.replaceSubrange(8..<12, with: [0, 6, 0, 0x30])
         reply.replaceSubrange(16..<20, with: [192, 0, 2, 20])
         reply.replaceSubrange(28..<34, with: [0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE])
+        reply[39] = registeredMAC != nil ? holderStatus : heldOverUSB ? 2 : 1
+        reply.replaceSubrange(120..<124, with: holderIP)
         let name = Array("\(model.split(separator: " ").last ?? "")-\(serial)".utf8)
         reply.replaceSubrange(40..<(40 + name.count), with: name)
         let modelBytes = Array(model.utf8)

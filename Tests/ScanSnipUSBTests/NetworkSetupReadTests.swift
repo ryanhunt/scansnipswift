@@ -346,6 +346,23 @@ actor SimulatedSetupScanner: SCSIChannel {
                                                 "GET HOSTID DATA ", "SETUP NET END   "])
     }
 
+    @Test func pairingLeavesOnlyTheNewDevice() async throws {
+        let device = SimulatedSetupScanner()
+        let change = try await USBScanner(channel: device).pair(hostID: Self.added)
+        #expect(change.before.hostIDs == [Self.original])
+        #expect(change.after.hostIDs == [Self.added])
+        #expect(await device.sent == ["SETUP NET START ", "GET HOSTID LEN  ", "GET HOSTID DATA ", "CLR HOSTID ADATA",
+                                      "REG HOSTID DATA ", "GET HOSTID LEN  ", "GET HOSTID DATA ", "SETUP NET END   "])
+    }
+
+    @Test func unpairingAllClearsWithoutRegistering() async throws {
+        let device = SimulatedSetupScanner()
+        let change = try await USBScanner(channel: device).unpairAll()
+        #expect(change.after.hostIDs == [])
+        #expect(await device.hosts.isEmpty)
+        #expect(!(await device.sent).contains("REG HOSTID DATA "))
+    }
+
     @Test func endsTheSessionWhenAWriteIsRefused() async throws {
         let device = SimulatedSetupScanner()
         await device.setHostBehaviour(refuseRegister: true)

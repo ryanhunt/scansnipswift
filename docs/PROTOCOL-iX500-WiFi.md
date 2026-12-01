@@ -818,3 +818,102 @@ the iX100 over USB.
 A `scansnip scan` killed by `timeout` while it polled for paper (registered, no job started, no release) left the
 iX500 answering −4 (busy) to new registrations for more than four minutes, past the roughly 40 s the iX100 takes to
 drop a reservation; a power-cycle cleared it. Let a scan end by itself (its first-sheet wait is 180 s).
+
+### Discovery names who holds the scanner (2026-12-01)
+
+On the iX500 (firmware 0U00) and the iX100 (0V00), `scansnip discover` before, during and after `scansnip listen`
+held each with a mobile registration from a Mac:
+
+| | iX500 state, holder IP (offset 120) | iX100 state, holder IP |
+|---|---|---|
+| free | `00000001`, 0.0.0.0 | `00800007`, 0.0.0.0 |
+| held by a mobile registration | `00000003`, the Mac's address | `00800003`, the Mac's address |
+| straight after the release | `00000001`, 0.0.0.0 | `00800007`, 0.0.0.0 |
+
+So the last byte of the state word, with the IP at 120, says who holds the scanner over Wi-Fi without registering
+(`VENS.Announcement.holdStatus` and `holder`). The host ID at 124 does not: it stayed zero on the iX500 while it was
+held, and the iX100 showed one on record while free. A second client's registration during the hold got −4.
+ScanSnack's state 4, with the holder's IP, while ScanSnap Home held an iX500 fits a paired host (`Holder.Kind.pairedHost`);
+we have not yet seen it.
+
+During a Wi-Fi setup session over USB (`scansnip usb wifi --networks`, about 5 s) the iX500's state read `00000005`
+with no IP, then `00000001` again; a plain USB session (`scansnip usb recover`) left it at `00000001`. So a computer
+using the scanner over USB need not show in discovery. Not yet known: what the IP shows after a reservation lapses
+without a release, and whether a registration is refused during state 5.
+
+`WiFiScanner.owner()` (`scansnip owner`) reads a fresh discovery reply, then registers and releases at once: it
+answered "nobody" for both scanners while free, and "another client" with the Mac's address and `mobile` while
+`scansnip listen` held the iX500.
+
+**With ScanSnap Home running** (4.1.0 on macOS, same day; the iX500 and the iX100 both on the Mac's USB, the iX500
+paired to no computer): `ScanSnapHome.runningOnThisMac()` found the app and `SshResident`. `SshResident` took the
+iX100's USB interface (IORegistry `UsbExclusiveOwner`), not the iX500's, and Home showed "no connection". Over a
+minute, discovery showed no Wi-Fi holder for either; the iX100's state read `00800002` (`00800007` before Home
+started), the iX500's stayed `00000001`. `owner()` answered "nobody" for both: the iX100 accepted a Wi-Fi
+registration while Home held it over USB.
+
+**Where the iX100's Scan button went** (no paper in): with Home holding it over USB and nobody on Wi-Fi, Home started
+a scan. Then, with `scansnip listen` also standing by over Wi-Fi from the same Mac, a press sent the notice to
+`listen` (event `0x01`; hardware status byte 4 `01`) and Home did nothing. So a Wi-Fi registration takes the button
+from a computer holding the scanner over USB. `owner()` reports that case as `.computerOnUSB` (hold status `2` with a
+registration accepted). After Home and its helpers quit, the state read `00800007` again and `owner()` answered
+"nobody".
+
+**The iX500 the same way** (later that day, with the iX100 unplugged from USB: with both plugged in, Home took only the
+iX100's USB and showed "no connection"). `SshResident` took the iX500's USB; discovery read `00000002` with no IP, and
+`owner()` answered `.computerOnUSB`. With `scansnip listen` standing by over Wi-Fi, two presses reached it (counters 2
+and 3) and Home did nothing; after the release (state `00000002` again), a press made Home start a scan. After Home and
+its helpers quit, `00000001` and "nobody".
+
+### Pairing a device, and a mobile registration taking over (2026-12-01)
+
+On the iX500 (firmware 0U00), over USB with ScanSnap Home quit, its host table empty (8 bytes, count 0):
+`USBScanner.pair(hostID:)` (`scansnip usb hosts --pair 02:53:53:00:00:02`) sent `CLR HOSTID ADATA`, answered **`80 00`**,
+and the table stayed empty; this package had expected `00 00` and stopped. By open-scansnap's rule (byte 0 & 0x7F
+zero means done) `80 00` is done, so `FujitsuUSB.NetworkSetup.hostCommandSucceeded` follows that rule. Paired again,
+`CLR` and `REG` were accepted and the table held just the made-up host (24 bytes, count 1).
+
+Over Wi-Fi (`--paired`: reserve mode 0, that host ID, the same MAC as client MAC):
+
+- A registration with another host ID was refused −7 (unknown host).
+- With the paired ID it was accepted, and discovery read **state `00000004`** with the Mac's IP: ScanSnack's
+  ScanSnap Home state, now seen (`Holder.Kind.pairedHost`). The paired client got an unexplained notice 3.8 s after
+  registering, before anything else touched the scanner: event `0x11`, byte 9 `01` (counter 6).
+- **A mobile registration takes the scanner from a paired host.** `scansnip info` (mobile, another MAC) was accepted
+  while the paired client held it; after its release discovery read `00000001`, no holder, though the paired client
+  was still sending heartbeats. The reverse does not happen: while a mobile registration held it (state `00000003`),
+  a paired registration and another mobile one both got −4.
+- With the paired client holding it and then a mobile standby (`scansnip listen --port 0`) taking over (state
+  `00000003`), a press of the Scan button reached the mobile standby (counter 7); the paired client got nothing.
+
+So an app standing by as a mobile client gets the button from ScanSnap Home on Wi-Fi as well as on USB, and pairing
+is not needed for it. `WiFiScanner.owner()` therefore does not register when discovery shows a paired holder, which
+would take the scanner from it. Afterwards `unpairAll()` emptied the table again (8 bytes, count 0).
+
+### ScanSnap Home's own pairing on a Mac did not connect over Wi-Fi (2026-12-01)
+
+ScanSnap Home 4.1.0 for macOS, its Wireless setup run over USB on the iX500 (firmware 0U00), table empty before.
+Its log (`~/Library/Logs/ScanSnap/PfuSsHomeWifiTool.log`) shows the network set (`scn_Wifi_Setting`, ret 0), then
+`scn_WifiConnectPC_Register` writing one host ID (ret 0) and the table read back with one host. That ID was locally
+administered, its last two bytes zero, and matched no interface's current or hardware address on the Mac, so
+open-scansnap's `en1` rule did not hold here; the discovery reply announced the same ID (offset 124).
+
+With the USB cable out and Home started again, Home never registered: no TCP connection to the scanner, discovery
+`00000001` with no holder, and Home's Scanner settings showed "No connection". Its helper `SshResident` did send
+discovery probes from UDP 55264 and got replies, and listened on 53220 for the start-up notice; closing and opening
+the paper chute brought nothing to 53220. Why Home declined is not known. To be tried: Home for Windows, which also
+allows a capture of its registration.
+
+### ScanSnap Home for Windows holding the iX500 over Wi-Fi (2026-12-01)
+
+Home's Wireless setup on a Windows PC, the iX500 on the PC's USB, then the cable out and Home restarted. Discovery,
+polled every 5 s from a Mac, read `00000005` (the setup session over USB), `00000002` (Home on USB), then
+**`00000004` with the PC's IP**: ScanSnap Home's own paired session, as ScanSnack described. `scansnip owner` from the
+Mac answered "a paired computer: ScanSnap Home" without registering, and Home kept the scanner.
+
+A mobile standby from the Mac (`scansnip listen --port 0`) then took the scanner from Home within 3 s (`00000003`, the
+Mac's IP) and got three presses of the Scan button (counters 3-5); Home did nothing and did not take the scanner back
+in the 3 minutes the standby held it. Straight after the standby's release discovery read `00000005` with no holder
+(no USB session this time, so `5` is not only a USB setup state), and Home held it again (`00000004`) soon after; a
+press then opened Home on the PC. So **Home takes a free scanner back by itself** (how soon is not measured), and an
+app that wants the button has to keep standing by.

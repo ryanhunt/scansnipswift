@@ -224,6 +224,20 @@ Things worth knowing (details in [docs/PROTOCOL-iX500-WiFi.md](docs/PROTOCOL-iX5
   white as a Group 4 TIFF.
 - **One client at a time.** While ScanSnap Home or another computer holds the scanner, registration
   answers −4 (busy).
+- **Who holds it, and so gets the Scan button.** `WiFiScanner.owner()` registers and releases at once: `.nobody`,
+  `.thisClient` (scanning or standing by), `.computerOnUSB`, or `.anotherClient(holder)`, where the holder comes from
+  discovery (`VENS.Announcement.holder`: its address, and `.mobile` or `.pairedHost`, a computer ScanSnap Home
+  paired). A computer on USB gets the presses only until a client stands by over Wi-Fi, which takes them (iX500 and
+  iX100 with ScanSnap Home on USB, 2026-12-01). On a Mac, `ScanSnapHome.runningOnThisMac()` says whether ScanSnap Home or its
+  helper `SshResident` runs here (checked with Home 4.1.0). Checked on both scanners free and held by a mobile
+  registration, and on the iX500 held by ScanSnap Home for Windows over Wi-Fi (state 4, `.pairedHost`). `scansnip owner` runs both.
+- **A mobile registration takes the scanner from a paired host** (iX500, 2026-12-01; ScanSnap Home for Windows
+  included), and then gets the Scan button; a mobile holder blocks everyone. Home takes a free scanner back by itself,
+  so an app that wants the button keeps standing by. So `owner()` does not register over a paired holder, and an app needs no pairing.
+- **Pairing a device** (iX500 over USB): `USBScanner.pair(hostID:)` makes the host table just that device, unpairing
+  every other computer, ScanSnap Home's included; `unpairAll()` empties it. The device then registers as a paired host
+  with `WiFiScanner.Configuration.pairedHostID` (for a phone or iPad, `VENS.hostID(mac:)` of its stable client MAC).
+  Checked on the iX500 (2026-12-01); `scansnip usb hosts --pair <mac>`, then `--paired <mac>` on Wi-Fi commands.
 - **The iX100 removes blank pages itself.** A sheet it judges blank comes back with no image; `WiFiScanner`
   counts it in `blankPagesSkipped` and yields no page. This is on by default, as in ScanSnap's apps; set
   `IX100ScanParameters.removesBlankPages` to false to get blank sheets as pages. Test with sheets that have a

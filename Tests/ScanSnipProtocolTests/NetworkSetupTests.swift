@@ -147,6 +147,11 @@ import Testing
                                         0x44, 0x41, 0x54, 0x41, 0x20])
         #expect(Array(register[16..<24]) == id && register.suffix(8).allSatisfy { $0 == 0 })
         #expect(Setup.hostCommandReplyLength == 2)
+        // Done: 00 00, and 80 00 (CLR of an empty table, 2026-12-01). Refused: ff 00 (a second REG, 2026-11-30).
+        #expect(Setup.hostCommandSucceeded([0x00, 0x00]))
+        #expect(Setup.hostCommandSucceeded([0x80, 0x00]))
+        #expect(!Setup.hostCommandSucceeded([0xFF, 0x00]))
+        #expect(!Setup.hostCommandSucceeded([0x00]))
     }
 
     @Test func hostTableLayout() {
