@@ -684,6 +684,47 @@ iX500's blank pages on the computer over USB.
 Not yet checked: blank pages from the iX100
 over USB, whose commands are Fujitsu's SCSI set, not `D4`.
 
+## Two slips side by side (2026-12-01)
+
+The iX100 is advertised as scanning two documents at once. To see whether the scanner or the host splits them,
+two blank slips with a pen mark each were fed together, side by side, over Wi-Fi (firmware 0V00, battery 100%,
+`scansnip scan --trace`, automatic settings with blank-page removal on). Both slips went through the scanner.
+
+- The sequence was the usual one: `C2` (sheet loaded, `00 00 80 00`), `D8`, the 128-byte `D4`, `D5`, `E0`, one
+  read, REQUEST SENSE, `D6`.
+- The single read returned one colour JPEG, 919 × 1199 at 300 dpi (about 3.1 × 4 in), cropped to **one** slip.
+  The other slip was not in the image. The sense was key 0, end of medium and incorrect length (`f0 00 60`), as
+  for a normal page, and the hardware status then showed the slot empty (`00 00 00 80`).
+
+So `scansnip` lost the second slip without an error. It was not the crop: the scanner had kept it as a second
+image, which the tool never asked for because it ended the job (`D6`) straight after the first read.
+
+**What the iOS app does** (capture the same evening, two pen-marked slips side by side, 200 dpi automatic colour,
+blank-page removal off; the app showed two pages, both slips whole). It runs **one job** and counts images up:
+
+1. `D8`, the 128-byte `D4`, `D5`, `E0`, `READ` image 0 (byte 10 of the CDB `00`): a 15 KB JPEG whose chunk
+   header is `00 00`, then REQUEST SENSE (key 0, end of medium, incorrect length).
+2. `C2` at once: byte 2 still `80`, so the scanner holds another image ("loaded").
+3. `E0` again, `READ` image 1 (byte 10 `01`): a 16 KB JPEG, chunk header `01 00`, the second slip; REQUEST SENSE as
+   before.
+4. `C2` now `00 00 00 80` (slot empty). The app polls `C2` about every 0.1 s for 18 s (188 reads) waiting for
+   another sheet, then sends `D6` on the same connection.
+
+So the two slips come from the scanner as two images; nothing is split on the host. A client gets both by checking
+`C2` byte 2 after each image and, while it is set, sending `E0` and reading the next image index in the same job.
+The same loop is how the app scans several sheets in one job.
+
+**This package now does the same** (`WiFiScanner`, checked the same evening with two more slips): after each
+image it reads `C2` and, while byte 2 is set, sends `E0` and reads the next index before `D6`. The two slips came
+back as two pages, 874 × 1192 and 838 × 1206, each cropped to its own slip; the second read took 0.2 s. It still
+starts a new job for each sheet put in later.
+
+**Over USB the scanner splits nothing** (same evening, iX100 plugged into the Mac, `scansnip usb scan --model
+ix100`, 150 dpi colour, Fujitsu's SCSI set): one feed gave one raw image of the whole window, 1274 × 619 (8.5 × 4.1
+in), with both slips side by side on the grey background, both whole. After the read the hardware status read the
+slot empty (`00 00 00 80`), so the scanner held no second image. Over USB the iX100 crops nothing, for one sheet as
+for two; splitting the slips, as ScanSnap Home presumably does, is image work on the host.
+
 ## What ScanSnap Manager's files say
 
 Facts read on 2026-11-29 from ScanSnap Manager 7.2.70 for Mac and its Wi-Fi setup tool, for interoperability:
@@ -780,3 +821,4 @@ access point answers; 802.11b/g/n. Tool timeouts: WPS 185 s, network 30 s, searc
     replacing them all. Answered on the iX500 (2026-11-30): neither; it is refused (`ff 00`) and the table is
     unchanged, and a second `REG` after `CLR` and one `REG` is refused too: the table holds one computer
     (docs/PROTOCOL-iX500-WiFi.md).
+12. Answered (2026-12-01): two slips side by side come back as two images in one job ("Two slips side by side").

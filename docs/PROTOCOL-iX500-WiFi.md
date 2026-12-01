@@ -801,3 +801,14 @@ information and `D6` followed as usual. `WiFiScanner` yielded the front and coun
 
 Not yet checked: how faint a mark survives, and what ScanSnap Home or the iOS app
 send over Wi-Fi (not captured). Over USB there is no known equivalent; the `D4` block is Wi-Fi only.
+
+### Small slips side by side are not seen (2026-12-01)
+
+Trying the iX100's two-slips check on the iX500 (firmware 0U00): two torn slips about 3 × 4 in, side by side with one
+over the centre of the chute and pushed all the way down, left the feeder sensor reading empty (hardware status
+byte 3 bit 7 set, read over USB), so no scan started. Longer strips were not tried, so whether the iX500 splits two
+documents side by side is not known.
+
+A `scansnip scan` killed by `timeout` while it polled for paper (registered, no job started, no release) left the
+iX500 answering −4 (busy) to new registrations for more than four minutes, past the roughly 40 s the iX100 takes to
+drop a reservation; a power-cycle cleared it. Let a scan end by itself (its first-sheet wait is 180 s).

@@ -43,6 +43,16 @@ actor SimulatedScanner {
     var silent = false
     /// Sheets the user will put in, one after another.
     var sheets: [[UInt8]] = []
+    /// Slips fed beside a sheet, by the sheet's position in `sheets`: the feed takes both, and the scanner holds
+    /// the slip as the job's next image. After the read the status still reads loaded, `E0` starts the held image
+    /// with no wait, and `D6` drops it (as on the iX100, 2026-12-01).
+    var slipsBeside: [Int: [UInt8]] = [:]
+    private var sheetsTaken = 0
+    private var heldImage: [UInt8]?
+    /// The image index the next read must ask for, counting from 0 in each job.
+    private var nextImageIndex = 0
+    /// Reads that asked for an image index other than the job's next one.
+    private(set) var wrongImageIndexReads = 0
     /// An iX500's sheets, front and back.
     var duplexSheets: [(front: [UInt8], back: [UInt8])] = []
     private var duplexImages: (front: [UInt8], back: [UInt8]) = ([], [])
@@ -142,6 +152,10 @@ actor SimulatedScanner {
             heldStatus = nil
             held()
         }
+    }
+
+    func setSlipBeside(sheet: Int, _ image: [UInt8]) {
+        slipsBeside[sheet] = image
     }
 
     /// Puts a sheet in that is already loaded: the next poll reads it ready.
@@ -309,6 +323,7 @@ actor SimulatedScanner {
             events.append("D5")
             jobOpen = true
             jobConnection = stream
+            nextImageIndex = 0
             reply(0, [UInt8](repeating: 0, count: 8))
         case 0xC2 where isIX500:
             statusPolls += 1
@@ -357,6 +372,13 @@ actor SimulatedScanner {
             }
         case 0xE0:
             events.append("E0")
+            if let held = heldImage {
+                heldImage = nil
+                currentImage = held
+                pendingImage = held
+                continuing = false
+                return reply(0)
+            }
             guard !sheets.isEmpty else { return checkCondition(key: 3, code: 0x80, qualifier: 3) }
             // Fed before it was loaded, the real iX100 scanned nothing.
             currentImage = touchingReads > 0 ? [] : sheets.first!
@@ -364,10 +386,16 @@ actor SimulatedScanner {
             continuing = false
             sheets.removeFirst()
             touchingReads = 3
+            heldImage = slipsBeside[sheetsTaken]
+            sheetsTaken += 1
             reply(0)
         case 0x28:
             let page = Int(cdb[10])
             events.append("28#\(page)")
+            if !continuing {
+                if page != nextImageIndex { wrongImageIndexReads += 1 }
+                nextImageIndex += 1
+            }
             if page == failReadOfPage {
                 stream.closeFromScanner()
                 return
@@ -415,6 +443,7 @@ actor SimulatedScanner {
         case 0xD6:
             events.append("D6")
             if failEndJob { return checkCondition(key: 5, code: 0x2C, qualifier: 0) }
+            heldImage = nil
             jobOpen = false
             jobConnection = nil
             reply(0)
@@ -438,6 +467,7 @@ actor SimulatedScanner {
 
     /// No sheet reads empty; the next sheet then touches the slot for three reads before it is loaded.
     private func sensor() -> Sensor {
+        if heldImage != nil { return .loaded }
         guard !sheets.isEmpty else { return .empty }
         if touchingReads > 0 {
             touchingReads -= 1

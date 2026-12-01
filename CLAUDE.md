@@ -106,6 +106,10 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   sheets, and do not read an empty page as a client bug. ScanSnap Home does not use it for the iX500 over USB (same
   commands with removal on or off; it drops blank sides on the computer), but the iX500 over Wi-Fi honours byte 8
   `E0` too (`ScanParameters.removesBlankPages`, off by default; 2026-11-30).
+- **iX100: two slips side by side are two images of one feed** (2026-12-01): after image 0, `C2` byte 2 still reads
+  loaded; send `E0` and read index 1 in the same job, as the iOS app does. A `D6` straight after the first read
+  drops the second slip without an error, which looked like the crop keeping one document.
+  Over USB the scanner splits nothing: one uncropped full-width image holds both slips (host-side work).
 - **iX100: big pages come in several reads,** each after the first starting with 43 bytes to drop
   (`VENS.iX100ContinuationPrefixLength`); the chunk number stays 0.
 - **Discovery without an address works on iOS.** Network.framework cannot broadcast, so `BroadcastBrowser` uses

@@ -53,6 +53,42 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
 }
 
 @Suite struct WiFiScannerTests {
+    @Test func twoSlipsSideBySideComeBackAsTwoPagesOfOneJob() async throws {
+        // As the iOS app does (capture, 2026-12-01): after image 0 the status still reads loaded, so start the
+        // next image and read index 1 in the same job, then end it. Ending the job at once dropped the slip.
+        let scanner = SimulatedScanner(sheets: [jpeg])
+        await scanner.setSlipBeside(sheet: 0, otherJPEG)
+        let wifi = try await client(scanner)
+        let pages = try await collect(wifi.scan())
+        #expect(pages.map(\.data) == [Data(jpeg), Data(otherJPEG)])
+        #expect(pages.map(\.index) == [0, 1])
+        #expect(pages.map(\.sheet) == [0, 1])
+        await wifi.waitUntilIdle()
+        let events = await scanner.events
+        #expect(events.filter { $0 == "D5" }.count == 1)
+        #expect(events.drop { $0 != "E0" }.prefix(7) == ["E0", "28#0", "03", "E0", "28#1", "03", "D6"])
+        #expect(await scanner.wrongImageIndexReads == 0)
+    }
+
+    @Test func aSlipBesideTheLastSheetIsReadAfterAStop() async throws {
+        // It has already gone through the scanner, so a stop asked for during the first read keeps it.
+        let scanner = SimulatedScanner(sheets: [jpeg])
+        await scanner.setSlipBeside(sheet: 0, otherJPEG)
+        await scanner.setLateReads(true)
+        let wifi = try await client(scanner)
+        let consumer = Task { try await collect(wifi.scan()) }
+        for _ in 0..<200 where await scanner.events.last != "28#0" {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        await wifi.stopAfterCurrentSheet()
+        await scanner.setLateReads(false)
+        await scanner.releaseLateReply()
+        let pages = try await consumer.value
+        #expect(pages.map(\.data) == [Data(jpeg), Data(otherJPEG)])
+        await wifi.waitUntilIdle()
+        #expect(await scanner.events.suffix(2) == ["D6", "release"])
+    }
+
     @Test func stoppingAfterTheCurrentSheetKeepsItsPage() async throws {
         // Asked while page 1 is being read (the read is held back), the scan finishes that page, takes no
         // further sheet, and ends without an error.
@@ -102,6 +138,10 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         for try await page in await wifi.scan() {
             pages.append(page)
             guard pages.count == 1 else { continue }
+            // Wait for the job to end first: the poll right after an image, for a slip fed beside it, comes before `D6`.
+            for _ in 0..<400 where await !scanner.events.contains("D6") {
+                try await Task.sleep(for: .milliseconds(5))
+            }
             // Hold the client's next poll for a sheet; ask for the stop and load a sheet before it is answered.
             await scanner.holdNextStatus()
             for _ in 0..<400 where await !scanner.isHoldingStatus {
