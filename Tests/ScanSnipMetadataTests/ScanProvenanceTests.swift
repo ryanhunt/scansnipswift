@@ -176,6 +176,8 @@ enum CompressedData {
         #expect(xmp(data, "xmp:CreateDate") == (pngFile ? "2026-11-30T10:15:00" : "2026-11-30T10:15:00+11:00"))
         // ISO 8601 as XMP has it, not TIFF DateTime's "2026:11:30 10:15:00".
         #expect(xmp(data, "xmp:ModifyDate") == (pngFile ? "2026-11-30T10:15:00" : "2026-11-30T10:15:00+11:00"))
+        // DateTimeOriginal's XMP twin, also ISO 8601: ImageIO once copied the EXIF string here (found on an iX100 page).
+        #expect(xmp(data, "photoshop:DateCreated")?.hasPrefix("2026-11-30T10:15:00") == true)
         #expect(xmp(data, "aux:Firmware") == "0U00")
     }
 
@@ -247,6 +249,17 @@ enum CompressedData {
         #expect(exif[kCGImagePropertyExifBodySerialNumber] as? String == "TEST000000")
     }
 
+    /// A JPEG with no tags at all, as the scanners send: ImageIO wrote `photoshop:DateCreated` in EXIF's format
+    /// ("2026:12:01 20:01:07") into such a file, found on an iX100 page over Wi-Fi (2026-12-01).
+    @Test func bareJPEGGetsXMPDatesInISOFormat() throws {
+        let stamped = try Self.full.write(to: Synthetic.encode(Synthetic.colorImage(), as: .jpeg, properties: [:]))
+        #expect(Self.xmp(stamped, "photoshop:DateCreated") == "2026-11-30T10:15:00+11:00")
+        #expect(Self.xmp(stamped, "xmp:CreateDate") == "2026-11-30T10:15:00+11:00")
+        #expect(Self.xmp(stamped, "xmp:ModifyDate") == "2026-11-30T10:15:00+11:00")
+        let exif = Self.properties(stamped)[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+        #expect(exif[kCGImagePropertyExifDateTimeOriginal] as? String == "2026:11:30 10:15:00")
+    }
+
     @Test func photoPrintsKeepTheirOriginalDate() throws {
         var provenance = Self.full
         provenance.marksScanAsOriginal = false
@@ -254,6 +267,7 @@ enum CompressedData {
         let exif = Self.properties(stamped)[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
         #expect(exif[kCGImagePropertyExifDateTimeOriginal] == nil)
         #expect(exif[kCGImagePropertyExifOffsetTimeOriginal] == nil)
+        #expect(Self.xmp(stamped, "photoshop:DateCreated") == nil)
         #expect(exif[kCGImagePropertyExifDateTimeDigitized] as? String == "2026:11:30 10:15:00")
     }
 

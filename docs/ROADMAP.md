@@ -77,8 +77,12 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   JPEG, PNG and TIFF pages (Group 4 included) without re-encoding, and merges document info into a `PDFDocument` the
   app made; the serial number only on request. **[HW]** for the iX500 over USB (colour JPEG, both sides, 150 dpi,
   firmware 0U00, 2026-11-30): every tag read back, the firmware from INQUIRY before the scan, and a second copy of the
-  real pages kept their compressed data byte for byte. Not yet checked on hardware: grey and black-and-white USB
-  pages (PNG, stamped as encoded), and Wi-Fi pages (the iX100's Group 4 TIFFs, the iX500's JPEGs).
+  real pages kept their compressed data byte for byte. Over Wi-Fi from the Mac (2026-12-01, `scansnip scan
+  --metadata`): an iX100 colour JPEG on automatic (firmware 0V00; 300 dpi read from the file) and both sides of an
+  iX500 colour JPEG at 300 dpi (0U00, firmware from `readInfo()` before the scan) carried every tag, no serial. Those
+  pages, which arrive with no tags, showed ImageIO writing XMP `photoshop:DateCreated` in EXIF's format; it is now
+  restated in ISO 8601, and a rescan on both scanners read it back so. Not yet checked on hardware: grey and
+  black-and-white USB pages (PNG, stamped as encoded), and the iX100's Group 4 TIFFs over Wi-Fi.
 - **Tools and CI:** the `scansnip` tool for hardware checks, `scansnip decode-usb` for USB captures; CI runs
   `swift test` on macOS and an iOS Simulator build.
 

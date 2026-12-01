@@ -25,7 +25,7 @@ public enum ScanProvenanceError: Error, Equatable, Sendable {
 /// |---|---|
 /// | make, model | TIFF `Make`, `Model` |
 /// | software | TIFF `Software`, XMP `xmp:CreatorTool` |
-/// | scanned at | XMP `xmp:ModifyDate` (ImageIO writes TIFF `DateTime` from it), EXIF `DateTimeDigitized` + `OffsetTimeDigitized`, `OffsetTime`, XMP `xmp:CreateDate`; and EXIF `DateTimeOriginal` + `OffsetTimeOriginal` unless ``marksScanAsOriginal`` is false |
+/// | scanned at | XMP `xmp:ModifyDate` (ImageIO writes TIFF `DateTime` from it), EXIF `DateTimeDigitized` + `OffsetTimeDigitized`, `OffsetTime`, XMP `xmp:CreateDate`; and EXIF `DateTimeOriginal` + `OffsetTimeOriginal` with XMP `photoshop:DateCreated` unless ``marksScanAsOriginal`` is false |
 /// | resolution | TIFF `XResolution`, `YResolution`, `ResolutionUnit` (inches) |
 /// | pixel size | EXIF `PixelXDimension`, `PixelYDimension`, read from the image itself |
 /// | firmware | XMP `aux:Firmware` (Adobe's camera namespace) |
@@ -218,6 +218,10 @@ public struct ScanProvenance: Equatable, Sendable {
             if marksScanAsOriginal {
                 set(exif, kCGImagePropertyExifDateTimeOriginal, date)
                 set(exif, kCGImagePropertyExifOffsetTimeOriginal, offset)
+                // ImageIO keeps DateTimeOriginal as XMP photoshop:DateCreated, with EXIF's string, which a TIFF and a
+                // JPEG with no tags yet (as the scanners send) kept (macOS 27.2, 2026-12-01). Restate it in ISO 8601,
+                // after DateTimeOriginal, which would overwrite it.
+                set("photoshop:DateCreated", Self.isoDate(scannedAt, timeZone))
             }
             set("xmp:CreateDate", Self.isoDate(scannedAt, timeZone))
         }
