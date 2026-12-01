@@ -99,7 +99,8 @@ public actor WiFiScanner {
         public let data: Data
         /// Which side of the sheet this is; always the front on the single-sided iX100.
         public let side: FujitsuUSB.Side
-        /// Sheets count from 0 in a scan; an iX500 sheet gives two pages with the same number, an iX100 sheet one.
+        /// Sheets count from 0 in a scan; an iX500 sheet gives two pages with the same number, an iX100 sheet one
+        /// (two slips fed side by side into the iX100 are two sheets).
         public let sheet: Int
     }
 
@@ -675,14 +676,14 @@ public actor WiFiScanner {
         return jobEnded
     }
 
-    /// One short job per sheet, as the iOS app does for a single sheet: wait until a sheet is loaded, then
-    /// start the job, feed, read and end it at once. A sheet that comes back with no image (seen with blank
-    /// sheets) is counted in `blankPagesSkipped` and not yielded.
+    /// One short job per feed: wait until a sheet is loaded, then start the job, feed and read, read any further
+    /// image the scanner holds (two slips side by side give two), and end the job. A sheet that comes back with
+    /// no image (seen with blank sheets) is counted in `blankPagesSkipped` and not yielded.
     private func scanPages(_ parameters: VENS.IX100ScanParameters, _ emit: (Page) -> Void) async throws {
         let block = VENS.iX100ParameterBlock(parameters)
         var index = 0
         var sheetsFed = 0
-        // Every sheet is its own job with image index 0, so the iX500's per-job sheet limit does not apply.
+        // Every feed is its own job, counting images from 0; it is ended before the one-byte index could wrap.
         while !stopRequested {
             let first = sheetsFed == 0
             let stream = try await openScanChannel()
@@ -713,26 +714,56 @@ public actor WiFiScanner {
             } else if !feed.isGood {
                 throw ScannerError.unexpectedStatus("StartPaper", feed.status)
             }
-            // Each job counts images from 0.
-            configuration.onProgress?(.reading(page: index))
-            let image = try await readImage(stream, index: 0)
+            // Each job counts images from 0. Two slips fed side by side come back as two images of one feed:
+            // after the first, the status still reads loaded, and the iOS app starts the next image (`E0`) and
+            // reads index 1 in the same job (capture, 2026-12-01). Ending the job instead drops the second slip.
+            // It is read even after a stop was asked for, as it has already gone through the scanner.
+            var imageIndex = 0
+            while true {
+                configuration.onProgress?(.reading(page: index))
+                let image = try await readImage(stream, index: imageIndex)
+                sheetsFed += 1
+                if image.isEmpty {
+                    // Some blank sheets come back with no image, in colour and automatic modes (2026-11-27):
+                    // the scanner's blank-page removal (`D4` byte 8).
+                    blankPagesSkipped += 1
+                    configuration.onProgress?(.blankSheetSkipped)
+                } else {
+                    configuration.onProgress?(.pageRead(page: index, bytes: image.count))
+                    emit(Page(index: index, format: parameters.returnsTIFF ? .tiff : .jpeg,
+                              data: Data(image), side: .front, sheet: index))
+                    index += 1
+                }
+                try Task.checkCancellation()
+                guard imageIndex + 1 < VENS.maximumSheetsPerJob,
+                      try await holdsAnotherImage(stream),
+                      try await startNextImage(stream)
+                else { break }
+                imageIndex += 1
+            }
             try await endJob(stream)
             await stream.close()
             scanStream = nil
-            sheetsFed += 1
-            if image.isEmpty {
-                // Some blank sheets come back with no image, in colour and automatic modes (2026-11-27);
-                // probably the scanner's blank-page removal, though one nearly blank sheet scanned.
-                blankPagesSkipped += 1
-                configuration.onProgress?(.blankSheetSkipped)
-            } else {
-                configuration.onProgress?(.pageRead(page: index, bytes: image.count))
-                emit(Page(index: index, format: parameters.returnsTIFF ? .tiff : .jpeg,
-                                        data: Data(image), side: .front, sheet: index))
-                index += 1
-            }
             try Task.checkCancellation()
         }
+    }
+
+    /// Whether the iX100 still reads loaded right after an image: a second slip fed beside the first, or a
+    /// sheet put in at once.
+    private func holdsAnotherImage(_ stream: any VENSStream) async throws -> Bool {
+        let status = try await command(stream, VENS.Command.hardwareStatus, inputLength: 0x20)
+        guard status.isGood else { throw ScannerError.unexpectedStatus("HardwareStatus", status.status) }
+        return VENS.iX100SheetReady(status.data) == true
+    }
+
+    /// `E0` for the next image in the job; false if the scanner answers that there is no paper after all.
+    private func startNextImage(_ stream: any VENSStream) async throws -> Bool {
+        let feed = try await command(stream, VENS.Command.startPaper)
+        if feed.isGood { return true }
+        guard feed.isCheckCondition else { throw ScannerError.unexpectedStatus("StartPaper", feed.status) }
+        let sense = try await requestSense(stream)
+        if sense.paperProblem == .feederEmpty { return false }
+        throw sense.paperProblem != nil ? ScannerError.paper(sense) : ScannerError.commandFailed("StartPaper", sense)
     }
 
     // MARK: The iX500
