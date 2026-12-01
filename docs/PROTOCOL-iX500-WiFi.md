@@ -806,8 +806,14 @@ send over Wi-Fi (not captured). Over USB there is no known equivalent; the `D4` 
 
 Trying the iX100's two-slips check on the iX500 (firmware 0U00): two torn slips about 3 × 4 in, side by side with one
 over the centre of the chute and pushed all the way down, left the feeder sensor reading empty (hardware status
-byte 3 bit 7 set, read over USB), so no scan started. Longer strips were not tried, so whether the iX500 splits two
-documents side by side is not known.
+byte 3 bit 7 set, read over USB), so no scan started. Longer strips were not tried then.
+
+**Longer items side by side are one page per side** (same day, later): two longer paper items side by side, one
+over the centre, were detected and fed together. `WiFiScanner` read the usual two images (front index 0, back
+index 1), each a whole-width colour JPEG of 2608 × 1960 at 300 dpi (8.7 × 6.5 in) holding both items, uncropped.
+After the back the hardware status read the feeder empty (`00 00 00 80`), so the scanner held no further image.
+The iX500 does not split documents side by side over Wi-Fi; separating them is image work on the host, as with
+the iX100 over USB.
 
 A `scansnip scan` killed by `timeout` while it polled for paper (registered, no job started, no release) left the
 iX500 answering −4 (busy) to new registrations for more than four minutes, past the roughly 40 s the iX100 takes to

@@ -110,6 +110,8 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   loaded; send `E0` and read index 1 in the same job, as the iOS app does. A `D6` straight after the first read
   drops the second slip without an error, which looked like the crop keeping one document.
   Over USB the scanner splits nothing: one uncropped full-width image holds both slips (host-side work).
+  The iX500 never splits them (Wi-Fi, 2026-12-01): one whole-width image per side holds both. It did not detect
+  two small slips at all (3 × 4 in, pushed down); longer items were detected.
 - **iX100: big pages come in several reads,** each after the first starting with 43 bytes to drop
   (`VENS.iX100ContinuationPrefixLength`); the chunk number stays 0.
 - **Discovery without an address works on iOS.** Network.framework cannot broadcast, so `BroadcastBrowser` uses
