@@ -864,3 +864,28 @@ iX100's USB and showed "no connection"). `SshResident` took the iX500's USB; dis
 `owner()` answered `.computerOnUSB`. With `scansnip listen` standing by over Wi-Fi, two presses reached it (counters 2
 and 3) and Home did nothing; after the release (state `00000002` again), a press made Home start a scan. After Home and
 its helpers quit, `00000001` and "nobody".
+
+### Pairing a device, and a mobile registration taking over (2026-12-01)
+
+On the iX500 (firmware 0U00), over USB with ScanSnap Home quit, its host table empty (8 bytes, count 0):
+`USBScanner.pair(hostID:)` (`scansnip usb hosts --pair 02:53:53:00:00:02`) sent `CLR HOSTID ADATA`, answered **`80 00`**,
+and the table stayed empty; this package had expected `00 00` and stopped. By open-scansnap's rule (byte 0 & 0x7F
+zero means done) `80 00` is done, so `FujitsuUSB.NetworkSetup.hostCommandSucceeded` follows that rule. Paired again,
+`CLR` and `REG` were accepted and the table held just the made-up host (24 bytes, count 1).
+
+Over Wi-Fi (`--paired`: reserve mode 0, that host ID, the same MAC as client MAC):
+
+- A registration with another host ID was refused −7 (unknown host).
+- With the paired ID it was accepted, and discovery read **state `00000004`** with the Mac's IP: ScanSnack's
+  ScanSnap Home state, now seen (`Holder.Kind.pairedHost`). The paired client got an unexplained notice 3.8 s after
+  registering, before anything else touched the scanner: event `0x11`, byte 9 `01` (counter 6).
+- **A mobile registration takes the scanner from a paired host.** `scansnip info` (mobile, another MAC) was accepted
+  while the paired client held it; after its release discovery read `00000001`, no holder, though the paired client
+  was still sending heartbeats. The reverse does not happen: while a mobile registration held it (state `00000003`),
+  a paired registration and another mobile one both got −4.
+- With the paired client holding it and then a mobile standby (`scansnip listen --port 0`) taking over (state
+  `00000003`), a press of the Scan button reached the mobile standby (counter 7); the paired client got nothing.
+
+So an app standing by as a mobile client gets the button from ScanSnap Home on Wi-Fi as well as on USB, and pairing
+is not needed for it. `WiFiScanner.owner()` therefore does not register when discovery shows a paired holder, which
+would take the scanner from it. Afterwards `unpairAll()` emptied the table again (8 bytes, count 0).

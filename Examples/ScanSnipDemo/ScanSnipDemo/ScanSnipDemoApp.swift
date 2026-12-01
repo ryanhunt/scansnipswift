@@ -11,6 +11,7 @@ struct ScanSnipDemoApp: App {
                 .task {
                     if model.autoScan { model.scan() }
                     if model.autoStandby { model.standBy() }
+                    if model.autoOwner { model.checkOwner() }
                     switch model.autoUSB {
                     case "info": model.usbInfo()
                     case "scan": model.usbScan()
@@ -50,6 +51,7 @@ struct ContentView: View {
                         Button("Scan with the scanner's button") { model.standBy() }
                         Button("Search the network") { model.search() }
                         Button("Scanner info") { model.readInfo() }
+                        Button("Who has the scanner?") { model.checkOwner() }
                     }
                 }
                 if model.hasUSBDriver {

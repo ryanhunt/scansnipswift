@@ -42,6 +42,9 @@ actor SimulatedScanner {
     var pagesScanned: UInt32 = 206
     var serial = "A0XX012345"
     var password = "2345"
+    /// The host table: a paired-host registration (reserve mode 0) is accepted only with one of these IDs (else
+    /// -7), and then shows in discovery with hold status 4.
+    var pairedHostIDs: [[UInt8]] = []
     /// Does not answer discovery (switched off, or not at this address).
     var silent = false
     /// Sheets the user will put in, one after another.
@@ -177,6 +180,8 @@ actor SimulatedScanner {
 
     func setHeldOverUSB(_ held: Bool) { heldOverUSB = held }
 
+    func setPairedHostIDs(_ ids: [[UInt8]]) { pairedHostIDs = ids }
+
     func setBusyWiFiTool(_ busy: Bool) {
         busyWiFiTool = busy
     }
@@ -224,16 +229,20 @@ actor SimulatedScanner {
             let reserveMode = body.count >= 8 ? body[7] : 0
             let expected = (try? VENS.encodedPassword(password)) ?? []
             let status: Int32
-            if stuck || (registeredMAC != nil && registeredMAC != mac) {
+            // A mobile registration takes the scanner from a paired host (iX500, 2026-12-01).
+            let takesFromPairedHost = reserveMode == 1 && holderStatus == 4
+            if stuck || (registeredMAC != nil && registeredMAC != mac && !takesFromPairedHost) {
                 status = -4
-            } else if reserveMode != 1 {
+            } else if reserveMode == 0, !pairedHostIDs.contains(Array(body[76..<84])) {
+                status = pairedHostIDs.isEmpty ? -6 : -7
+            } else if reserveMode > 1 {
                 status = -6
             } else if Array(body[20..<(20 + expected.count)]) != expected || body[20 + expected.count] != 0 {
                 status = -3
             } else {
                 registeredMAC = mac
                 holderIP = Array(body[12..<16])
-                holderStatus = 3
+                holderStatus = reserveMode == 0 ? 4 : 3
                 notificationPort = UInt16(body[18]) << 8 | UInt16(body[19])
                 status = 0
             }

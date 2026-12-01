@@ -26,6 +26,10 @@ public actor WiFiScanner {
         public var clientMAC: [UInt8]
         /// The scanner's password; nil uses the factory password (the last four characters of the serial).
         public var password: String?
+        /// Register as this paired host (`VENS.Registrant.pairedHost`) instead of as a mobile client: the iX500 then
+        /// checks that the ID is in its host table, written over USB (`USBScanner.pair(hostID:)`). Nil, the
+        /// default, registers as the ScanSnap mobile apps do, which needs no pairing and gets the Scan button too.
+        public var pairedHostID: [UInt8]?
         /// How long to wait for a scanner reply.
         public var commandTimeout: Duration = .seconds(15)
         /// How long to wait for a page image (feeding and scanning a sheet takes several seconds).
@@ -219,6 +223,10 @@ public actor WiFiScanner {
 
     private var mac: [UInt8] { configuration.clientMAC }
 
+    private var registrant: VENS.Registrant {
+        configuration.pairedHostID.map { .pairedHost(hostID: $0) } ?? .mobile
+    }
+
     /// The status read when the last scan or `readInfo()` registered (battery level on the iX100).
     public private(set) var lastStatus: VENS.ControlStatus?
 
@@ -268,14 +276,19 @@ public actor WiFiScanner {
         case computerOnUSB
         /// This `WiFiScanner`: a scan, `standby` or `readInfo` is running. While it stands by, presses come here.
         case thisClient
-        /// Another client: the registration was refused as busy (-4). `holder` is who the scanner's discovery
-        /// reply named just before, nil if it named none. A holder on this
+        /// Another client: the registration was refused as busy (-4), or discovery showed a paired host holding
+        /// the scanner. `holder` is who the scanner's discovery reply named, nil if it named none. A holder on this
         /// device's own address is another app or process here.
+        ///
+        /// A paired host (`.pairedHost`, ScanSnap Home's way in) is not asked: the iX500 gives the scanner to any
+        /// mobile registration while a paired host holds it (2026-12-01), so registering would take it away. A mobile
+        /// holder blocks every registration, paired ones included.
         case anotherClient(VENS.Announcement.Holder?)
     }
 
     /// Finds who holds the scanner: asks for a fresh discovery reply, then registers, which only a free scanner
-    /// accepts, and releases straight away. For that moment the scanner is this client's, so another client
+    /// accepts, and releases straight away. If discovery shows a paired host holding it, it does not register, as
+    /// that would take the scanner from the paired host. For that moment the scanner is this client's, so another client
     /// registering then is refused; do not call it in a loop. Needs the password, as a scan does.
     ///
     /// Without registering, `DiscoveredScanner.announcement.holder` gives the Wi-Fi holder that discovery saw, but
@@ -294,6 +307,9 @@ public actor WiFiScanner {
             for waiter in waiters { waiter.resume() }
         }
         let fresh = try? await ScannerDiscovery.find(using: transport, timeout: configuration.commandTimeout)
+        if let holder = fresh?.announcement.holder, holder.kind == .pairedHost {
+            return .anotherClient(holder)
+        }
         do {
             try await register(password: password)
         } catch ScannerError.registrationRefused(.busy) {
@@ -635,7 +651,7 @@ public actor WiFiScanner {
     private func register(password: String, notificationPort: UInt16 = VENS.notificationPort) async throws {
         let body = try wire { () throws(VENSError) in
             try VENS.registrationBody(interfaceVersion: scanner.announcement.interfaceVersion,
-                                      hostIP: scanner.localIPv4, password: password, registrant: .mobile,
+                                      hostIP: scanner.localIPv4, password: password, registrant: registrant,
                                       date: Date(), timeZone: .current, notificationPort: notificationPort)
         }
         // Counted as registered from the moment the frame may reach the scanner, so a failure or cancellation

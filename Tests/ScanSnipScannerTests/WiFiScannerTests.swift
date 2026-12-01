@@ -511,6 +511,7 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         let wifi = try await client(scanner)
         await scanner.holdForAnotherClient(ip: [192, 0, 2, 82], pairedHost: true)
         #expect(try await wifi.owner() == .anotherClient(.init(ipAddress: [192, 0, 2, 82], kind: .pairedHost)))
+        #expect(await scanner.events.isEmpty)
     }
 
     @Test func aComputerOnUSBIsNamedThoughWiFiRegistrationIsAccepted() async throws {
@@ -546,6 +547,56 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         let scanner = SimulatedScanner()
         let wifi = try await client(scanner, password: "0000")
         await #expect(throws: ScannerError.registrationRefused(.wrongPassword)) { try await wifi.owner() }
+    }
+}
+
+@Suite struct PairedHostTests {
+    private static let hostID = VENS.hostID(mac: mac)
+
+    private func pairedClient(_ scanner: SimulatedScanner) async throws -> WiFiScanner {
+        let transport = SimulatedTransport(scanner: scanner)
+        let found = try await ScannerDiscovery.find(using: transport, timeout: .seconds(1), interval: .milliseconds(50))
+        var settings = configuration()
+        settings.pairedHostID = Self.hostID
+        return WiFiScanner(transport: transport, scanner: found, configuration: settings)
+    }
+
+    @Test func aPairedHostRegistersWithItsIDAndShowsAsPaired() async throws {
+        let scanner = SimulatedScanner()
+        await scanner.setPairedHostIDs([Self.hostID])
+        let paired = try await pairedClient(scanner)
+        let events = await paired.standby()
+        var iterator = events.makeAsyncIterator()
+        guard case .listening = try await iterator.next() else {
+            Issue.record("did not stand by")
+            return
+        }
+        // Another client sees a paired host holding it: ScanSnap Home's way in, here this package's.
+        let transport = SimulatedTransport(scanner: scanner)
+        let found = try await ScannerDiscovery.find(using: transport, timeout: .seconds(1), interval: .milliseconds(50))
+        var settings = configuration()
+        settings.clientMAC = [0x02, 0x77, 0x77, 0x77, 0x77, 0x77]
+        let other = WiFiScanner(transport: transport, scanner: found, configuration: settings)
+        #expect(try await other.owner() == .anotherClient(.init(ipAddress: [192, 0, 2, 10], kind: .pairedHost)))
+        // owner() did not register: that would have taken the scanner from the paired host.
+        #expect(await scanner.events == ["register", "status"])
+        #expect(await scanner.registeredMAC == mac)
+    }
+
+    @Test func aMobileRegistrationTakesTheScannerFromAPairedHost() async throws {
+        // As the iX500 did (2026-12-01); a mobile holder, by contrast, blocks everyone.
+        let scanner = SimulatedScanner()
+        await scanner.holdForAnotherClient(ip: [192, 0, 2, 82], pairedHost: true)
+        let wifi = try await client(scanner)
+        _ = try await wifi.readInfo()
+        #expect(await scanner.events.prefix(2) == ["register", "status"])
+    }
+
+    @Test func anUnpairedIDIsRefused() async throws {
+        let scanner = SimulatedScanner()
+        await scanner.setPairedHostIDs([VENS.hostID(mac: [0x02, 0, 0, 0, 0, 1])])
+        let paired = try await pairedClient(scanner)
+        await #expect(throws: ScannerError.registrationRefused(.unknownHost)) { try await paired.readInfo() }
     }
 }
 

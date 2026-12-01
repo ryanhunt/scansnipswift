@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 ///
 /// Launch arguments (handy from `xcrun devicectl device process launch ... -- <args>`):
 /// `-scannerHost 192.0.2.20` sets the address, `-forgetScanner YES` forgets the remembered scanner,
-/// `-autoScan YES` starts a scan at launch, `-autoStandby YES` waits for the scanner's Scan button at launch, `-autoUSB info` or `-autoUSB scan` runs a USB check at launch (the
+/// `-autoScan YES` starts a scan at launch, `-autoStandby YES` waits for the scanner's Scan button at launch, `-autoOwner YES` says who holds the scanner, `-autoUSB info` or `-autoUSB scan` runs a USB check at launch (the
 /// ScanSnipDemoUSB variant on an M-series iPad), with `-usbColor color|gray|bw` and `-usbResolution 300`. The log is also written to Documents/scansnip-log.txt.
 @MainActor
 final class ScanModel: ObservableObject {
@@ -154,6 +154,7 @@ final class ScanModel: ObservableObject {
 
     var autoScan: Bool { UserDefaults.standard.bool(forKey: "autoScan") }
     var autoStandby: Bool { UserDefaults.standard.bool(forKey: "autoStandby") }
+    var autoOwner: Bool { UserDefaults.standard.bool(forKey: "autoOwner") }
 
     /// Holds the scanner as ScanSnap Home does and scans whenever its Scan button is pressed (`WiFiScanner.standby`).
     /// The iX100 scans with the colour mode chosen here; the iX500 in colour at 300 dpi, both sides, and as a long
@@ -223,6 +224,49 @@ final class ScanModel: ObservableObject {
             } catch {
                 write("Info failed: \(error)")
             }
+        }
+    }
+
+    /// Says who holds the scanner, and so who gets its Scan button (`WiFiScanner.owner()`): nobody, this app, a
+    /// computer on USB, or another device, named by its address. It registers for a moment, so the scanner is
+    /// briefly this app's.
+    func checkOwner() {
+        guard !busy else { return }
+        busy = true
+        let host = host.trimmingCharacters(in: .whitespaces)
+        scanTask = Task {
+            defer { busy = false }
+            guard let scanner = await find(host: host) else { return }
+            let client = WiFiScanner(transport: NetworkTransport(host: scanner.host, connectTimeout: .seconds(60)),
+                                     scanner: scanner,
+                                     configuration: .init(clientMAC: clientMAC, password: password.isEmpty ? nil : password))
+            do {
+                write(Self.describe(try await client.owner(), thisDevice: scanner.localIPv4))
+            } catch {
+                write("Owner check failed: \(error)")
+            }
+        }
+    }
+
+    nonisolated static func describe(_ owner: WiFiScanner.Owner, thisDevice: [UInt8]) -> String {
+        switch owner {
+        case .nobody:
+            return "Nobody holds the scanner: the Scan button reaches no app until one waits for it"
+        case .thisClient:
+            return "This app holds the scanner"
+        case .computerOnUSB:
+            return "A computer holds the scanner over USB (ScanSnap Home, likely) and gets the Scan button; "
+                + "\"Scan with the scanner's button\" here takes it over Wi-Fi"
+        case .anotherClient(let holder):
+            guard let holder else { return "Another device holds the scanner; the scanner does not say which" }
+            let ip = holder.ipAddress.map(String.init).joined(separator: ".")
+            let who = switch holder.kind {
+            case .mobile: "a phone or app (ScanSnap's, or one using this package)"
+            case .pairedHost: "a computer running ScanSnap Home"
+            case .other(let status): "a device in a state not yet understood (\(status))"
+            }
+            return "\(ip)\(holder.ipAddress == thisDevice ? " (this device)" : "") holds the scanner: \(who). "
+                + "It gets the Scan button; this app is refused until it lets go"
         }
     }
 

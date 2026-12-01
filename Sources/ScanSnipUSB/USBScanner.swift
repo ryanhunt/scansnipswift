@@ -445,6 +445,24 @@ public actor USBScanner {
         }
     }
 
+    /// Pairs one device with the iX500 for Wi-Fi, as ScanSnap Home pairs a computer: the host table becomes just
+    /// `hostID`, so **every other paired computer is unpaired** (the iX500 holds one; firmware 0U00, 2026-11-30). The
+    /// device then registers over Wi-Fi with `WiFiScanner.Configuration.pairedHostID` set to the same ID. For a
+    /// device with no real MAC to hand (iOS hides it), use `VENS.hostID(mac:)` of its stable client MAC.
+    ///
+    /// Pairing is not needed to scan or to get the Scan button: a mobile registration gets both. It is what a
+    /// paired-host registration needs, which is how ScanSnap Home registers.
+    public func pair(hostID: [UInt8]) async throws -> HostTableChange {
+        precondition(hostID.count == 8, "A host ID is 8 bytes")
+        return try await replaceHosts(with: [hostID])
+    }
+
+    /// Empties the iX500's host table (`CLR HOSTID ADATA` alone), unpairing every computer, as ScanSnap Home's Wi-Fi
+    /// reset does. Mobile registrations do not need the table and keep working.
+    public func unpairAll() async throws -> HostTableChange {
+        try await replaceHosts(with: [])
+    }
+
     /// `GET HOSTID LEN`, then `GET HOSTID DATA` of that length, inside a session.
     private func hostTable() async throws -> FujitsuUSB.NetworkSetup.HostTable {
         typealias Setup = FujitsuUSB.NetworkSetup
@@ -455,10 +473,10 @@ public actor USBScanner {
         return Setup.HostTable(data: try await diagnostic("GET HOSTID DATA", Setup.getHostIDData, replyLength: length))
     }
 
-    /// A host-table write, answered `00 00`.
+    /// A host-table write, answered `00 00` (or `80 00`, also done; `FujitsuUSB.NetworkSetup.hostCommandSucceeded`).
     private func hostCommand(_ name: String, _ data: [UInt8]) async throws {
         let answer = try await diagnostic(name, data, replyLength: FujitsuUSB.NetworkSetup.hostCommandReplyLength)
-        guard answer == [0, 0] else {
+        guard FujitsuUSB.NetworkSetup.hostCommandSucceeded(answer) else {
             throw ScannerError.unexpectedReply(name + " answered " + answer.map { String(format: "%02x", $0) }.joined(separator: " "))
         }
     }

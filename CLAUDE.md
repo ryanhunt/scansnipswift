@@ -101,6 +101,10 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   (with both plugged in it took only the iX100's), still accepted a Wi-Fi
   registration, and got the button only until a Wi-Fi client stood by, which then got it instead (Home did nothing).
   `WiFiScanner.owner()` settles it by registering and releasing (`.computerOnUSB` for `02`).
+- **A mobile registration takes the iX500 from a paired host** (state `04`, ScanSnap Home's way in; 2026-12-01) and
+  gets the Scan button; a mobile holder blocks everyone (−4). So `owner()` must not register over a paired holder.
+  Pairing a device over USB works (`USBScanner.pair`, then `Configuration.pairedHostID`); `CLR` of an empty table
+  answers `80 00`, which is success (byte 0 & 0x7F).
 - **Register before any other control command, and always end a job.** The iX100 closes a status request
   sent before registering. A job released without `D6` leaves it answering −4 (busy) to everyone until it is
   power-cycled.
