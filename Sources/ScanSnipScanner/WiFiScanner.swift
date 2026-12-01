@@ -256,6 +256,56 @@ public actor WiFiScanner {
         return Info(status: lastStatus, inquiry: inquiry, counters: counters)
     }
 
+    /// Who holds the scanner, as `owner()` finds it. A Scan-button press goes to the holder.
+    public enum Owner: Sendable, Equatable {
+        /// Nobody: a registration was accepted, and released at once. A press now reaches no app until one
+        /// stands by (`standby`).
+        case nobody
+        /// A computer holds the scanner over USB (discovery's hold status `2`, `VENS.Announcement.isHeldOverUSB`),
+        /// and gets the presses, but a registration over Wi-Fi was still accepted: a client standing by over Wi-Fi
+        /// takes the presses from it. Checked on the iX100 (0V00) with ScanSnap Home holding it over USB
+        /// (2026-12-01): the press went to Home, then, with `standby` running, to the Wi-Fi client and not Home.
+        case computerOnUSB
+        /// This `WiFiScanner`: a scan, `standby` or `readInfo` is running. While it stands by, presses come here.
+        case thisClient
+        /// Another client: the registration was refused as busy (-4). `holder` is who the scanner's discovery
+        /// reply named just before, nil if it named none. A holder on this
+        /// device's own address is another app or process here.
+        case anotherClient(VENS.Announcement.Holder?)
+    }
+
+    /// Finds who holds the scanner: asks for a fresh discovery reply, then registers, which only a free scanner
+    /// accepts, and releases straight away. For that moment the scanner is this client's, so another client
+    /// registering then is refused; do not call it in a loop. Needs the password, as a scan does.
+    ///
+    /// Without registering, `DiscoveredScanner.announcement.holder` gives the Wi-Fi holder that discovery saw, but
+    /// a free-looking reply does not prove the scanner is free.
+    public func owner() async throws -> Owner {
+        if scanning { return .thisClient }
+        guard scanner.model != nil else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
+        guard let password = configuration.password ?? scanner.announcement.factoryPassword else {
+            throw ScannerError.passwordRequired
+        }
+        scanning = true
+        defer {
+            scanning = false
+            let waiters = idleWaiters
+            idleWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
+        let fresh = try? await ScannerDiscovery.find(using: transport, timeout: configuration.commandTimeout)
+        do {
+            try await register(password: password)
+        } catch ScannerError.registrationRefused(.busy) {
+            return .anotherClient(fresh?.announcement.holder)
+        } catch {
+            await Task { await self.finishSession() }.value
+            throw error
+        }
+        await Task { await self.finishSession() }.value
+        return fresh?.announcement.isHeldOverUSB == true ? .computerOnUSB : .nobody
+    }
+
     /// What `readNetworkSetup(listNetworks:)` reads. `settings` holds the scanner's password and Wi-Fi keys
     /// (encoded): never log it.
     public struct NetworkSetupReading: Sendable, Equatable {

@@ -818,3 +818,43 @@ the iX100 over USB.
 A `scansnip scan` killed by `timeout` while it polled for paper (registered, no job started, no release) left the
 iX500 answering −4 (busy) to new registrations for more than four minutes, past the roughly 40 s the iX100 takes to
 drop a reservation; a power-cycle cleared it. Let a scan end by itself (its first-sheet wait is 180 s).
+
+### Discovery names who holds the scanner (2026-12-01)
+
+On the iX500 (firmware 0U00) and the iX100 (0V00), `scansnip discover` before, during and after `scansnip listen`
+held each with a mobile registration from a Mac:
+
+| | iX500 state, holder IP (offset 120) | iX100 state, holder IP |
+|---|---|---|
+| free | `00000001`, 0.0.0.0 | `00800007`, 0.0.0.0 |
+| held by a mobile registration | `00000003`, the Mac's address | `00800003`, the Mac's address |
+| straight after the release | `00000001`, 0.0.0.0 | `00800007`, 0.0.0.0 |
+
+So the last byte of the state word, with the IP at 120, says who holds the scanner over Wi-Fi without registering
+(`VENS.Announcement.holdStatus` and `holder`). The host ID at 124 does not: it stayed zero on the iX500 while it was
+held, and the iX100 showed one on record while free. A second client's registration during the hold got −4.
+ScanSnack's state 4, with the holder's IP, while ScanSnap Home held an iX500 fits a paired host (`Holder.Kind.pairedHost`);
+we have not yet seen it.
+
+During a Wi-Fi setup session over USB (`scansnip usb wifi --networks`, about 5 s) the iX500's state read `00000005`
+with no IP, then `00000001` again; a plain USB session (`scansnip usb recover`) left it at `00000001`. So a computer
+using the scanner over USB need not show in discovery. Not yet known: what the IP shows after a reservation lapses
+without a release, and whether a registration is refused during state 5.
+
+`WiFiScanner.owner()` (`scansnip owner`) reads a fresh discovery reply, then registers and releases at once: it
+answered "nobody" for both scanners while free, and "another client" with the Mac's address and `mobile` while
+`scansnip listen` held the iX500.
+
+**With ScanSnap Home running** (4.1.0 on macOS, same day; the iX500 and the iX100 both on the Mac's USB, the iX500
+paired to no computer): `ScanSnapHome.runningOnThisMac()` found the app and `SshResident`. `SshResident` took the
+iX100's USB interface (IORegistry `UsbExclusiveOwner`), not the iX500's, and Home showed "no connection". Over a
+minute, discovery showed no Wi-Fi holder for either; the iX100's state read `00800002` (`00800007` before Home
+started), the iX500's stayed `00000001`. `owner()` answered "nobody" for both: the iX100 accepted a Wi-Fi
+registration while Home held it over USB.
+
+**Where the iX100's Scan button went** (no paper in): with Home holding it over USB and nobody on Wi-Fi, Home started
+a scan. Then, with `scansnip listen` also standing by over Wi-Fi from the same Mac, a press sent the notice to
+`listen` (event `0x01`; hardware status byte 4 `01`) and Home did nothing. So a Wi-Fi registration takes the button
+from a computer holding the scanner over USB. `owner()` reports that case as `.computerOnUSB` (hold status `2` with a
+registration accepted). After Home and its helpers quit, the state read `00800007` again and `owner()` answered
+"nobody". Not yet checked on the iX500, whose USB Home did not take.

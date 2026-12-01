@@ -98,7 +98,10 @@ In rough order of what an app needs most.
    scanner's button" does it (checked on an iPhone 15 Pro with the iX100, 2026-11-30). Rechecked on both after #45's standby fixes (2026-12-01): a button scan, standing by again,
    and the release on Ctrl-C; a stop mid-status-read and a scanner on a new address are simulator-tested only. Still to do: the
    iX100 with long paper: a 37 cm+ receipt jammed (3/80/01) for this package and for the iOS app alike, with the
-   same settings (the iX500 scans it whole); a long sheet of ordinary paper is not yet tried. Over USB, hardware-status polling (byte 4, mask 0x21 on the iX500, per Scan).
+   same settings (the iX500 scans it whole); a long sheet of ordinary paper is not yet tried. Over USB, hardware-status polling (byte 4, mask 0x21 on the iX500, per Scan). Who holds the scanner: `WiFiScanner.owner()`
+   and `ScanSnapHome.runningOnThisMac()` (2026-12-01), checked free and held by a mobile registration on both; ScanSnap Home on the iX100's USB
+   (`.computerOnUSB`) checked, and a Wi-Fi standby takes the button from it; still to check with Home holding it over
+   Wi-Fi (discovery state 4, `.pairedHost`, per ScanSnack; needs a paired Mac), the iX500 held over USB, and a lapsed reservation.
 3. **Shipping on iOS:**
    - whether a TestFlight or App Store build can broadcast without the multicast entitlement. Apple documents
      that it cannot (Apple DTS: "sending or receiving multicast or broadcast traffic requires the multicast

@@ -30,14 +30,16 @@ extension VENS {
         public let deviceType: UInt16
         public let macAddress: [UInt8]
         /// 4 while a host is registered, 1 after power-on or unplugging USB, 2 while connected over USB
-        /// (observed by ScanSnack; not fully understood). ScanSnap Manager's log names suggest these four bytes
+        /// (observed by ScanSnack; not fully understood; `holdStatus` has what we have seen). ScanSnap Manager's log names suggest these four bytes
         /// are set mode, Wi-Fi mode, cloud status and device status (unverified).
         public let state: UInt32
         /// For example `iX500-A0XX012345`: the model and serial number, unless renamed (unverified).
         public let name: String
         /// For example `ScanSnap iX500` (trailing spaces trimmed).
         public let model: String
-        /// IPv4 address of the host that registered last (0.0.0.0 if none).
+        /// IPv4 address of the client holding the scanner over Wi-Fi, 0.0.0.0 if none. Set from registration until
+        /// the release, and back to 0.0.0.0 straight after it (iX500 0U00 and iX100 0V00, 2026-12-01); what it shows
+        /// after a reservation lapses without a release is not yet known. `holder` reads it with `holdStatus`.
         public let registeredHostIP: [UInt8]
         /// 8-byte ID of the registered host. Hosts are added to the scanner's table only over USB; an
         /// ID missing from it is refused with -7. On a Mac paired by ScanSnap Home, compute the ID with
@@ -78,6 +80,57 @@ extension VENS {
 
         /// The model, if it is one this package knows.
         public var knownModel: ScanSnapModel? { ScanSnapModel.matching(announcedModel: model) }
+
+        /// The last byte of `state`, which says how the scanner is held. Seen on 2026-12-01: `3` while a mobile
+        /// registration (`Registrant.mobile`) holds it, on the iX500 (0U00) and the iX100 (0V00); when nobody does,
+        /// `1` on the iX500, and `7` or `1` on an iX100 in ScanSnap Cloud mode; `5` on the iX500 during a Wi-Fi setup
+        /// session over USB (a plain USB session left it at `1`). ScanSnack saw `4` while ScanSnap Home, a paired
+        /// host, held an iX500 over Wi-Fi, and `2` while a computer held one over USB. We saw `2` on the iX100
+        /// while ScanSnap Home's `SshResident` held its USB interface (2026-12-01), and a Wi-Fi registration was still
+        /// accepted then.
+        public var holdStatus: UInt8 { UInt8(truncatingIfNeeded: state) }
+
+        /// Who holds a scanner over Wi-Fi, as its discovery reply tells.
+        public struct Holder: Sendable, Equatable {
+            public enum Kind: Sendable, Equatable {
+                /// A mobile registration: the ScanSnap iOS app, or a client of this package such as
+                /// `WiFiScanner.standby`. Hold status `3`.
+                case mobile
+                /// A computer paired over USB, which only ScanSnap Home sets up: so ScanSnap Home, running on
+                /// that computer. Hold status `4` (ScanSnack's observation on the iX500; not yet seen here).
+                case pairedHost
+                /// A hold status not yet understood.
+                case other(UInt8)
+            }
+
+            /// The holder's IPv4 address.
+            public let ipAddress: [UInt8]
+            public let kind: Kind
+
+            public init(ipAddress: [UInt8], kind: Kind) {
+                self.ipAddress = ipAddress
+                self.kind = kind
+            }
+        }
+
+        /// Whether a computer holds the scanner over USB (hold status `2`): seen on the iX100 while ScanSnap Home's
+        /// `SshResident` held its USB interface (2026-12-01), as ScanSnack saw on the iX500. That computer gets the
+        /// Scan button until a client registers over Wi-Fi, which the scanner still accepts. Not every USB session
+        /// sets it: the iX500 read `1` during a plain one and `5` during a Wi-Fi setup session.
+        public var isHeldOverUSB: Bool { holdStatus == 2 }
+
+        /// The client holding the scanner over Wi-Fi, or nil if the reply names none. Nil does not prove the
+        /// scanner is free: a computer holding it over USB is not named (see `isHeldOverUSB`). Only a registration settles it
+        /// (`WiFiScanner.owner()`); a Scan-button press goes to the holder.
+        public var holder: Holder? {
+            guard registeredHostIP.contains(where: { $0 != 0 }) else { return nil }
+            let kind: Holder.Kind = switch holdStatus {
+            case 3: .mobile
+            case 4: .pairedHost
+            case let status: .other(status)
+            }
+            return Holder(ipAddress: registeredHostIP, kind: kind)
+        }
     }
 
     /// A 48-byte UDP notice from the scanner: `u32 0x30 | VENS | u32 event | u32 0 | u8 counter`.

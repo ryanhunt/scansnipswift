@@ -18,7 +18,9 @@ differs. Everything here is from one scanner on one day.
   device type 0x30, `ffffffff` at 12, scan port 53218 and control port 53219, name `iX100-<serial>` at 40,
   model `ScanSnap iX100` at 104. It ignores `ssNR`, `V2ss` and `SAV2` probes.
 - With no computer or phone connected, the registered-host IP is `0.0.0.0` and the host ID is all `FF`
-  bytes. The state word at 36 read `0x00800007` (the iX500 reports 1, 2 or 4; meaning unknown).
+  bytes. The state word at 36 read `0x00800007` (the iX500 reports 1, 2 or 4; meaning unknown). Its last byte reads `03`
+  while a mobile registration holds the scanner, with the holder's IP at 120 (2026-12-01; docs/PROTOCOL-iX500-WiFi.md,
+  "Discovery names who holds the scanner").
 - The iOS app broadcasts four probes at once (`VENS`, `SAV2`, `ssNR`, `V2ss`) from UDP 55264, then sends
   heartbeats (`VENS`, sequence 1, flag 0x1000) to the scanner in bursts of three, about 0.5 s apart, every
   ~6 s. The scanner answers each with 12 bytes, `VENS 80 01 00 00 00 00 00 00`, as the iX500 does.

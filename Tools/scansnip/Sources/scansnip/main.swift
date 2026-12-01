@@ -12,6 +12,10 @@ let usage = """
     usage: scansnip discover [<scanner address>]
            scansnip scan [<scanner address>] [options]
            scansnip info [<scanner address>]       battery, firmware and page counts
+           scansnip owner [<scanner address>] [--password <password>]
+                                                    who holds the scanner, so gets Scan-button presses: registers
+                                                    and releases at once if it is free; also says whether ScanSnap
+                                                    Home runs on this Mac
            scansnip listen [<scanner address>] [--scan] [--port n] [scan options]
                                                     experimental: hold the scanner as ScanSnap Home does and print
                                                     its notices (Scan button, lid); --scan also scans when the Scan
@@ -107,8 +111,10 @@ func describe(_ scanner: DiscoveredScanner) -> String {
     case .broadcast: "by broadcast"
     case .subnetProbe: "by probing the subnet"
     }
+    let lastHost = a.registeredHostIP.allSatisfy { $0 == 0 } ? "none"
+        : a.registeredHostIP.map(String.init).joined(separator: ".")
     return "\(model) at \(ip), found \(how), interface version \(a.interfaceVersion), "
-        + "\(a.hasRegisteredHost ? "a host is registered" : "no host registered"), state "
+        + "\(a.hasRegisteredHost ? "a host ID is on record" : "no host ID on record"), Wi-Fi holder \(lastHost), state "
         + String(format: "%08x", a.state) + "; this Mac is \(local)"
 }
 
@@ -686,6 +692,42 @@ do {
         interrupt.cancel()
         let count = try result.get()
         print("stopped: \(count) page\(count == 1 ? "" : "s") saved")
+
+    case "owner":
+        let home = ScanSnapHome.runningOnThisMac()
+        print("ScanSnap Home on this Mac: " + (home.isEmpty ? "not running" : "running (\(home.joined(separator: ", ")))"))
+        let scanner = if let host = givenHost {
+            try await ScannerDiscovery.find(using: makeTransport(host))
+        } else {
+            try await ScannerDiscovery.locate(remembered: rememberedScanner())
+        }
+        print(describe(scanner))
+        remember(scanner)
+        let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
+                                 configuration: .init(clientMAC: WiFiScanner.Configuration.randomClientMAC(),
+                                                      password: option("--password", in: arguments)))
+        switch try await client.owner() {
+        case .nobody:
+            print("held by: nobody (registered and released); a Scan-button press reaches no app until one stands by")
+        case .computerOnUSB:
+            print("held by: a computer over USB, which gets Scan-button presses until a client stands by over Wi-Fi "
+                  + "(registering was accepted)")
+        case .thisClient:
+            print("held by: this client")
+        case .anotherClient(let holder):
+            guard let holder else {
+                print("held by: another client that discovery does not name")
+                break
+            }
+            let ip = holder.ipAddress.map(String.init).joined(separator: ".")
+            let here = holder.ipAddress == scanner.localIPv4 ? ", on this Mac" : ""
+            let what = switch holder.kind {
+            case .mobile: "a mobile registration (the ScanSnap app, or an app using this package)"
+            case .pairedHost: "a paired computer: ScanSnap Home"
+            case .other(let status): "hold status \(status), not yet understood"
+            }
+            print("held by: \(ip)\(here), \(what); Scan-button presses go there")
+        }
 
     case "discover":
         if let host = givenHost {

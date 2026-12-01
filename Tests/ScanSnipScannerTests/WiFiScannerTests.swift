@@ -486,3 +486,75 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         }
     }
 }
+
+@Suite struct OwnerTests {
+    @Test func freeScannerIsRegisteredAndReleasedAtOnce() async throws {
+        let scanner = SimulatedScanner()
+        let wifi = try await client(scanner)
+        #expect(try await wifi.owner() == .nobody)
+        #expect(await scanner.events == ["register", "status", "release"])
+        #expect(await scanner.registeredMAC == nil)
+    }
+
+    @Test func anotherMobileClientIsNamedByItsAddress() async throws {
+        let scanner = SimulatedScanner()
+        let wifi = try await client(scanner)
+        await scanner.holdForAnotherClient(ip: [192, 0, 2, 81])
+        #expect(try await wifi.owner() == .anotherClient(.init(ipAddress: [192, 0, 2, 81], kind: .mobile)))
+        // Refused, so nothing to release, and the other client still holds it.
+        #expect(await scanner.events == ["register"])
+        #expect(await scanner.registeredMAC != nil)
+    }
+
+    @Test func scanSnapHomeShowsAsAPairedHost() async throws {
+        let scanner = SimulatedScanner()
+        let wifi = try await client(scanner)
+        await scanner.holdForAnotherClient(ip: [192, 0, 2, 82], pairedHost: true)
+        #expect(try await wifi.owner() == .anotherClient(.init(ipAddress: [192, 0, 2, 82], kind: .pairedHost)))
+    }
+
+    @Test func aComputerOnUSBIsNamedThoughWiFiRegistrationIsAccepted() async throws {
+        // The iX100 with ScanSnap Home holding its USB interface (2026-12-01): state 2, and a registration accepted.
+        let scanner = SimulatedScanner()
+        await scanner.setHeldOverUSB(true)
+        let wifi = try await client(scanner)
+        #expect(try await wifi.owner() == .computerOnUSB)
+        #expect(await scanner.events == ["register", "status", "release"])
+    }
+
+    @Test func aHolderDiscoveryDoesNotNameIsStillAnotherClient() async throws {
+        let scanner = SimulatedScanner()
+        let wifi = try await client(scanner)
+        await scanner.holdForAnotherClient(ip: nil)
+        #expect(try await wifi.owner() == .anotherClient(nil))
+    }
+
+    @Test func standingByIsThisClient() async throws {
+        let scanner = SimulatedScanner()
+        let wifi = try await client(scanner)
+        let events = await wifi.standby()
+        var iterator = events.makeAsyncIterator()
+        guard case .listening = try await iterator.next() else {
+            Issue.record("did not stand by")
+            return
+        }
+        #expect(try await wifi.owner() == .thisClient)
+        #expect(await scanner.events == ["register", "status"])
+    }
+
+    @Test func aWrongPasswordIsAnError() async throws {
+        let scanner = SimulatedScanner()
+        let wifi = try await client(scanner, password: "0000")
+        await #expect(throws: ScannerError.registrationRefused(.wrongPassword)) { try await wifi.owner() }
+    }
+}
+
+@Suite struct ScanSnapHomeTests {
+    @Test func bundleIdentifiersOfTheAppAndItsHelper() {
+        // From ScanSnap Home 4.1.0's Info.plist files: the app and Contents/Helpers/SshResident.app.
+        #expect(ScanSnapHome.bundleIdentifiers == ["com.fujitsu.pfu.ScanSnapHome", "com.fujitsu.pfu.SshResident"])
+        #if os(macOS)
+        #expect(Set(ScanSnapHome.runningOnThisMac()).isSubset(of: ScanSnapHome.bundleIdentifiers))
+        #endif
+    }
+}
