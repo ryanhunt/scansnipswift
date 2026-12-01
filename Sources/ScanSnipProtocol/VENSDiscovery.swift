@@ -84,8 +84,9 @@ extension VENS {
         /// The last byte of `state`, which says how the scanner is held. Seen on 2026-12-01: `3` while a mobile
         /// registration (`Registrant.mobile`) holds it, on the iX500 (0U00) and the iX100 (0V00); when nobody does,
         /// `1` on the iX500, and `7` or `1` on an iX100 in ScanSnap Cloud mode; `5` on the iX500 during a Wi-Fi setup
-        /// session over USB (a plain USB session left it at `1`). ScanSnack saw `4` while ScanSnap Home, a paired
-        /// host, held an iX500 over Wi-Fi, and `2` while a computer held one over USB. We saw `2` on the iX100 and
+        /// session over USB (a plain USB session left it at `1`), and briefly after a mobile client released it while
+        /// ScanSnap Home was waiting to take it back. `4` while ScanSnap Home, a paired host, held an
+        /// iX500 over Wi-Fi (ScanSnack, and Home for Windows here on 2026-12-01), and `2` while a computer held one over USB. We saw `2` on the iX100 and
         /// the iX500 while ScanSnap Home's `SshResident` held their USB interface (2026-12-01), and a Wi-Fi registration
         /// was still accepted then.
         public var holdStatus: UInt8 { UInt8(truncatingIfNeeded: state) }
@@ -97,7 +98,7 @@ extension VENS {
                 /// `WiFiScanner.standby`. Hold status `3`.
                 case mobile
                 /// A computer paired over USB, which only ScanSnap Home sets up: so ScanSnap Home, running on
-                /// that computer. Hold status `4` (ScanSnack's observation on the iX500; not yet seen here).
+                /// that computer. Hold status `4` (iX500 with Home for Windows, 2026-12-01).
                 case pairedHost
                 /// A hold status not yet understood.
                 case other(UInt8)

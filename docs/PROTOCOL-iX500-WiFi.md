@@ -903,3 +903,17 @@ With the USB cable out and Home started again, Home never registered: no TCP con
 discovery probes from UDP 55264 and got replies, and listened on 53220 for the start-up notice; closing and opening
 the paper chute brought nothing to 53220. Why Home declined is not known. To be tried: Home for Windows, which also
 allows a capture of its registration.
+
+### ScanSnap Home for Windows holding the iX500 over Wi-Fi (2026-12-01)
+
+Home's Wireless setup on a Windows PC, the iX500 on the PC's USB, then the cable out and Home restarted. Discovery,
+polled every 5 s from a Mac, read `00000005` (the setup session over USB), `00000002` (Home on USB), then
+**`00000004` with the PC's IP**: ScanSnap Home's own paired session, as ScanSnack described. `scansnip owner` from the
+Mac answered "a paired computer: ScanSnap Home" without registering, and Home kept the scanner.
+
+A mobile standby from the Mac (`scansnip listen --port 0`) then took the scanner from Home within 3 s (`00000003`, the
+Mac's IP) and got three presses of the Scan button (counters 3-5); Home did nothing and did not take the scanner back
+in the 3 minutes the standby held it. Straight after the standby's release discovery read `00000005` with no holder
+(no USB session this time, so `5` is not only a USB setup state), and Home held it again (`00000004`) soon after; a
+press then opened Home on the PC. So **Home takes a free scanner back by itself** (how soon is not measured), and an
+app that wants the button has to keep standing by.
