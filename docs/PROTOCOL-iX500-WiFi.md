@@ -889,3 +889,17 @@ Over Wi-Fi (`--paired`: reserve mode 0, that host ID, the same MAC as client MAC
 So an app standing by as a mobile client gets the button from ScanSnap Home on Wi-Fi as well as on USB, and pairing
 is not needed for it. `WiFiScanner.owner()` therefore does not register when discovery shows a paired holder, which
 would take the scanner from it. Afterwards `unpairAll()` emptied the table again (8 bytes, count 0).
+
+### ScanSnap Home's own pairing on a Mac did not connect over Wi-Fi (2026-12-01)
+
+ScanSnap Home 4.1.0 for macOS, its Wireless setup run over USB on the iX500 (firmware 0U00), table empty before.
+Its log (`~/Library/Logs/ScanSnap/PfuSsHomeWifiTool.log`) shows the network set (`scn_Wifi_Setting`, ret 0), then
+`scn_WifiConnectPC_Register` writing one host ID (ret 0) and the table read back with one host. That ID was locally
+administered, its last two bytes zero, and matched no interface's current or hardware address on the Mac, so
+open-scansnap's `en1` rule did not hold here; the discovery reply announced the same ID (offset 124).
+
+With the USB cable out and Home started again, Home never registered: no TCP connection to the scanner, discovery
+`00000001` with no holder, and Home's Scanner settings showed "No connection". Its helper `SshResident` did send
+discovery probes from UDP 55264 and got replies, and listened on 53220 for the start-up notice; closing and opening
+the paper chute brought nothing to 53220. Why Home declined is not known. To be tried: Home for Windows, which also
+allows a capture of its registration.
