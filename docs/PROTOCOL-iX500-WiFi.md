@@ -981,3 +981,8 @@ and opened again, then left alone for 37 s after it connected:
 - **No notice came to Home**, so the event `0x11` our own paired client got 3.8 s after registering on 2026-12-01
   is not part of a paired host's normal connection. That client had just been paired over USB; one guess is that the
   scanner sends `0x11` once after its host table or settings change. Not yet tested.
+- The only other sighting we know of is on the iX1500 (ScanSnack, open PR elte0/scansnack#28, `docs/protocol-ix1500.md`,
+  not merged as of 2026-12-03): in a session where its client wrote scan profiles (`0x0110`), the scanner sent event
+  `0x30` to UDP 53220 after each accepted write, and once event `0x11` to the client's notification port with the IP
+  and MAC fields zero; ScanSnack does not know what either means. Both sightings followed a change to what the scanner
+  stores, which fits the guess above; neither proves it.
