@@ -103,8 +103,8 @@ In rough order of what an app needs most.
    iX100's USB (`.computerOnUSB`) checked, and a Wi-Fi standby takes the button from it; a paired holder (state 4) seen on the iX500
    with this package's own pairing (`USBScanner.pair`), and a mobile standby takes the scanner and the button from it.
    ScanSnap Home for Windows held it over Wi-Fi (state 4) and lost the
-   button to a mobile standby the same way, taking the scanner back once free. Home for macOS (4.1.0 and 4.2.0, macOS 27.2.1) paired but never
-   connected over Wi-Fi: not the network, permissions or the host table (2026-12-03), cause unknown. Home takes a free scanner back anywhere from 0.5 s to over 30 s after a release
+   button to a mobile standby the same way, taking the scanner back once free. Home for macOS (4.2.0, macOS 27.2.1) failed to connect over
+   Wi-Fi on a Mac with ScanSnap data from earlier installs, and connected once that was moved aside (2026-12-03). Home takes a free scanner back anywhere from 0.5 s to over 30 s after a release
    (2026-12-02). Still to check: the notice `0x11` a paired client got, the
    iX100's pairing, and a lapsed reservation.
 3. **Shipping on iOS:**

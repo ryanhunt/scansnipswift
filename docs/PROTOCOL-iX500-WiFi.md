@@ -922,8 +922,24 @@ quit and the PC off. Still no connection; what was ruled out:
   presumably for other ScanSnap families.
 
 So Home for macOS sees the scanner and declines for a reason that is not the network, its permissions or the host
-table. It holds for this Mac only; Home for Windows connected (next section). An app using this package is not
-affected: a mobile registration needs only the password.
+table.
+
+**Solved the same day: stale ScanSnap data on the Mac.** A MacBook Air (also macOS 27.2.1) that had never had ScanSnap
+software ran Home's setup and connected over Wi-Fi. Its capture: the helper's probes carried the Air's current Wi-Fi
+address (`en0`, a private address); the scanner answered, free and announcing the paired ID; within a second the
+helper registered on 53219 with a 128-byte body holding that ID, ran about a dozen exchanges on 53218 and 53219, then
+sent heartbeats, and discovery read `00000004` with the Air's IP. On the failing Mac the helper's probes carried a
+locally administered MAC that no interface had (not stored in any ScanSnap file), and it never opened a connection.
+That Mac had ScanSnap data from earlier installs, among it ScanSnap Manager's folders and a `PfuSsHostID.plist` from
+January 2021 holding a universally administered host ID that matched none of its interfaces (likely carried over from
+an older Mac). Moving all of it aside (`~/Library/Application Support/PFU`, which is root-owned, the `com.fujitsu.pfu.*`,
+`jp.co.pfu.*` and `com.ricoh.pfu.*` preferences and caches) and setting Home up as new fixed it: Home created a new
+`PfuSsHostID.plist` (locally administered ID) and held the scanner over Wi-Fi (`00000004`, the Mac's IP). Which of
+the old files was to blame was not narrowed down; the old host ID file is the likeliest.
+
+On both Macs, quitting the Wi-Fi tool after setup stopped `SshResident` and Home showed "The operating environment of
+the program is abnormal"; reopening Home restarted it, so that error is not the cause. An app using this package is
+not affected: a mobile registration needs only the password.
 
 ### ScanSnap Home for Windows holding the iX500 over Wi-Fi (2026-12-01)
 
