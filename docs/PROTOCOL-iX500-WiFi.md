@@ -904,6 +904,27 @@ discovery probes from UDP 55264 and got replies, and listened on 53220 for the s
 the paper chute brought nothing to 53220. Why Home declined is not known. To be tried: Home for Windows, which also
 allows a capture of its registration.
 
+Rechecked on 2026-12-02 and 03 (macOS 27.2.1, Home 4.1.0, then 4.2.0 from its software update), with Home for Windows
+quit and the PC off. Still no connection; what was ruled out:
+
+- **Not blocked broadcasts or permissions:** the scanner answered broadcast probes from the Mac; Home and its helpers
+  had Local Network access; the macOS firewall was off.
+- **A stray interface, fixed but not the cause:** with an iPhone and a Thunderbolt dock attached, Home 4.1.0 sent its
+  probes from Wi-Fi but put another interface's self-assigned `169.254.x.x` address in the probe's host IP field.
+  With both unplugged (and in 4.2.0) the field held the Wi-Fi address, and Home still did not connect.
+- **Not the paired ID:** Home's Wi-Fi tool paired the same ID on every run (it judged the Mac already paired after
+  the first), and it matched no interface; the helper's probes carried a different locally administered MAC, the
+  same across a restart of Home 4.2.0. Pairing the scanner under that MAC with `scansnip usb hosts --pair` (the
+  discovery reply then announced it) changed nothing: the helper kept probing, got replies and never registered.
+- Quitting the Wi-Fi tool left `SshResident` stopped every time, and Home then showed "The operating environment of
+  the program is abnormal"; reopening Home restarted it.
+- Home's probes come in threes: `VENS` (flag `0x0010`), plus 32-byte probes starting `ssNR` and `V2ss` on the same port,
+  presumably for other ScanSnap families.
+
+So Home for macOS sees the scanner and declines for a reason that is not the network, its permissions or the host
+table. It holds for this Mac only; Home for Windows connected (next section). An app using this package is not
+affected: a mobile registration needs only the password.
+
 ### ScanSnap Home for Windows holding the iX500 over Wi-Fi (2026-12-01)
 
 Home's Wireless setup on a Windows PC, the iX500 on the PC's USB, then the cable out and Home restarted. Discovery,
