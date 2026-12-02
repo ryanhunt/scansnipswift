@@ -105,7 +105,8 @@ In rough order of what an app needs most.
    ScanSnap Home for Windows held it over Wi-Fi (state 4) and lost the
    button to a mobile standby the same way, taking the scanner back once free. Home for macOS (4.2.0, macOS 27.2.1) failed to connect over
    Wi-Fi on a Mac with ScanSnap data from earlier installs, and connected once that was moved aside (2026-12-03). Home takes a free scanner back anywhere from 0.5 s to over 30 s after a release
-   (2026-12-02). Still to check: the notice `0x11` a paired client got, the
+   (2026-12-02). Still to check: the notice `0x11` a paired client got (ScanSnap Home got none on a
+   normal reconnect, 2026-12-03; perhaps sent once after pairing), the
    iX100's pairing, and a lapsed reservation.
 3. **Shipping on iOS:**
    - whether a TestFlight or App Store build can broadcast without the multicast entitlement. Apple documents

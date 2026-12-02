@@ -963,3 +963,26 @@ Home retrying on a cycle of its own (its tries while the standby held the scanne
 release. Each retake showed Home's "ready to scan" pop-up on the PC. After a release discovery read `00000001` each time
 (not `5` as on 2026-12-01), and about once a minute one probe went unanswered while Home held it. A press during the
 first hold reached the standby, not Home.
+
+### ScanSnap Home for macOS reconnecting, and no notice `0x11` (2026-12-03)
+
+A capture of Home 4.2.0 on a Mac (macOS 27.2.1, iX500 firmware 0U00, Home paired over USB by its own setup) being quit
+and opened again, then left alone for 37 s after it connected:
+
+- On quitting, Home sent control command `0x12` (release) on 53219 and closed its side at once; the scanner went on
+  resending its 16-byte answer with growing gaps (0.2 s up to 26 s) for about a minute.
+- On opening, Home sent its three probes (`VENS`, `ssNR`, `V2ss`), then registered on 53219: a 128-byte frame,
+  control command `0x11`, laid out as this package's (`VENS.registrationBody`): interface version 6, timeout `0x1e`,
+  reserve mode 0, the Mac's IPv4, **notification port 55265**, local date and time, the paired host ID and the
+  time-zone bias, bytes 88-95 zero. Answered with 20 bytes.
+- Then on 53218, seven 64- to 72-byte requests (word 8 `1`, the SCSI tunnel) with answers of 136, 52, 72, 44, 40, 48
+  and 40 bytes, and on 53219 control command `0x13` answered with 112 bytes; after that only heartbeats (flag
+  `0x1000`) every 30 s, each answered with three 12-byte replies.
+- **No notice came to Home**, so the event `0x11` our own paired client got 3.8 s after registering on 2026-12-01
+  is not part of a paired host's normal connection. That client had just been paired over USB; one guess is that the
+  scanner sends `0x11` once after its host table or settings change. Not yet tested.
+- The only other sighting we know of is on the iX1500 (ScanSnack, open PR elte0/scansnack#28, `docs/protocol-ix1500.md`,
+  not merged as of 2026-12-03): in a session where its client wrote scan profiles (`0x0110`), the scanner sent event
+  `0x30` to UDP 53220 after each accepted write, and once event `0x11` to the client's notification port with the IP
+  and MAC fields zero; ScanSnack does not know what either means. Both sightings followed a change to what the scanner
+  stores, which fits the guess above; neither proves it.
