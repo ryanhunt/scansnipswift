@@ -915,5 +915,14 @@ A mobile standby from the Mac (`scansnip listen --port 0`) then took the scanner
 Mac's IP) and got three presses of the Scan button (counters 3-5); Home did nothing and did not take the scanner back
 in the 3 minutes the standby held it. Straight after the standby's release discovery read `00000005` with no holder
 (no USB session this time, so `5` is not only a USB setup state), and Home held it again (`00000004`) soon after; a
-press then opened Home on the PC. So **Home takes a free scanner back by itself** (how soon is not measured), and an
-app that wants the button has to keep standing by.
+press then opened Home on the PC. So **Home takes a free scanner back by itself**, and an app that wants the button has
+to keep standing by.
+
+**How soon** (2026-12-02, same setup, discovery polled every 0.25 s from the Mac): six times a standby held the scanner
+for 15-60 s and released it. Home took it back 0.5 s, 0.5 s, 1.5 s and 34 s after the release, and twice did not in
+the 12 s before the next standby took it. So there is no fixed delay: a free scanner can stay free for half a minute
+or more, and an app cannot count on Home's absence after it lets go. Home's retakes came 75-83 s apart, which fits
+Home retrying on a cycle of its own (its tries while the standby held the scanner would get −4), not reacting to the
+release. Each retake showed Home's "ready to scan" pop-up on the PC. After a release discovery read `00000001` each time
+(not `5` as on 2026-12-01), and about once a minute one probe went unanswered while Home held it. A press during the
+first hold reached the standby, not Home.

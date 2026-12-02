@@ -104,7 +104,8 @@ In rough order of what an app needs most.
    with this package's own pairing (`USBScanner.pair`), and a mobile standby takes the scanner and the button from it.
    ScanSnap Home for Windows held it over Wi-Fi (state 4) and lost the
    button to a mobile standby the same way, taking the scanner back once free. Home for macOS paired but never
-   connected over Wi-Fi (cause unknown). Still to check: how soon Home takes it back, the notice `0x11` a paired client got, the
+   connected over Wi-Fi (cause unknown). Home takes a free scanner back anywhere from 0.5 s to over 30 s after a release
+   (2026-12-02). Still to check: the notice `0x11` a paired client got, the
    iX100's pairing, and a lapsed reservation.
 3. **Shipping on iOS:**
    - whether a TestFlight or App Store build can broadcast without the multicast entitlement. Apple documents
