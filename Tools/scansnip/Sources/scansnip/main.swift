@@ -12,6 +12,9 @@ let usage = """
     usage: scansnip discover [<scanner address>]
            scansnip scan [<scanner address>] [options]
            scansnip info [<scanner address>]       battery, firmware and page counts
+           scansnip power-off [<scanner address>] [--set 1h|2h|4h|8h|never]
+                                                    read the automatic power-off time; --set writes it on an
+                                                    iX500 as ScanSnap Home does (a setting the scanner keeps)
            scansnip owner [<scanner address>] [--password <password>] [--paired <mac>]
                                                     who holds the scanner, so gets Scan-button presses: registers
                                                     and releases at once if it is free; also says whether ScanSnap
@@ -649,6 +652,31 @@ do {
         if let counters = info.counters {
             print("pages scanned: \(counters.pages)"
                   + (counters.others.isEmpty ? "" : "; other counters: \(counters.others.map(String.init).joined(separator: ", "))"))
+        }
+
+    case "power-off":
+        let scanner = if let host = givenHost {
+            try await ScannerDiscovery.find(using: makeTransport(host))
+        } else {
+            try await ScannerDiscovery.locate(remembered: rememberedScanner())
+        }
+        print(describe(scanner))
+        remember(scanner)
+        let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
+                                 configuration: wifiConfiguration())
+        func shown(_ value: VENS.PowerOff) -> String {
+            let time = value.minutes.map { $0 % 60 == 0 ? "\($0 / 60) h" : "\($0) min" } ?? "never"
+            return time + " (" + value.bytes.map { String(format: "%02x", $0) }.joined(separator: " ") + ")"
+        }
+        if let setting = option("--set", in: arguments) {
+            let choices: [String: VENS.PowerOff.Choice] = ["1h": .oneHour, "2h": .twoHours, "4h": .fourHours,
+                                                           "8h": .eightHours, "never": .never]
+            guard let choice = choices[setting.lowercased()] else { fail("--set takes 1h, 2h, 4h, 8h or never") }
+            let change = try await client.setPowerOff(choice)
+            print("power-off before: \(shown(change.before))")
+            print("power-off now: \(shown(change.after))")
+        } else {
+            print("power-off: \(shown(try await client.readPowerOff()))")
         }
 
     case "listen":

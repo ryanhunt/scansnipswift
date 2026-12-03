@@ -83,6 +83,10 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   pages, which arrive with no tags, showed ImageIO writing XMP `photoshop:DateCreated` in EXIF's format; it is now
   restated in ISO 8601, and a rescan on both scanners read it back so. Not yet checked on hardware: grey and
   black-and-white USB pages (PNG, stamped as encoded), and the iX100's Group 4 TIFFs over Wi-Fi.
+- **Automatic power-off [HW]** (iX500 over Wi-Fi, firmware 0U00, 2026-12-03): `E6` read and write, from a capture of
+  ScanSnap Home for macOS (byte 0 in 15-minute steps, bit 7 for Never); `WiFiScanner.readPowerOff()` and
+  `setPowerOff(_:)`, `scansnip power-off`. Read, set to 2 h and back to 4 h on hardware. Not yet: the iX100's values,
+  and the USB write.
 - **Tools and CI:** the `scansnip` tool for hardware checks, `scansnip decode-usb` for USB captures; CI runs
   `swift test` on macOS and an iOS Simulator build.
 
@@ -105,8 +109,8 @@ In rough order of what an app needs most.
    ScanSnap Home for Windows held it over Wi-Fi (state 4) and lost the
    button to a mobile standby the same way, taking the scanner back once free. Home for macOS (4.2.0, macOS 27.2.1) failed to connect over
    Wi-Fi on a Mac with ScanSnap data from earlier installs, and connected once that was moved aside (2026-12-03). Home takes a free scanner back anywhere from 0.5 s to over 30 s after a release
-   (2026-12-02). Still to check: the notice `0x11` a paired client got (ScanSnap Home got none on a
-   normal reconnect, 2026-12-03; perhaps sent once after pairing), the
+   (2026-12-02). Still to check: the notice `0x11` a paired client got once (2026-12-01); not brought by a paired
+   registration, any host-table write, paper in the feeder or a power-off write (2026-12-03), so its cause is unknown; the
    iX100's pairing, and a lapsed reservation.
 3. **Shipping on iOS:**
    - whether a TestFlight or App Store build can broadcast without the multicast entitlement. Apple documents

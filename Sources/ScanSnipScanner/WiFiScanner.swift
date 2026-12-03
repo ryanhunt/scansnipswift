@@ -233,6 +233,55 @@ public actor WiFiScanner {
     /// Reads the scanner's status (battery), INQUIRY (product, firmware) and page counters, then releases it.
     /// Uses the scanner the way a scan does, so not while one runs (`ScannerError.alreadyScanning`).
     public func readInfo() async throws -> Info {
+        try await session { stream in
+            let identity = try await self.command(stream, VENS.Command.inquiry, inputLength: 0x60)
+            let count = try await self.command(stream, VENS.Command.counters, inputLength: 0x20)
+            return Info(status: self.lastStatus, inquiry: identity.isGood ? VENS.Inquiry(data: identity.data) : nil,
+                        counters: count.isGood ? VENS.PageCounters(data: count.data) : nil)
+        }
+    }
+
+    /// Reads the automatic power-off setting (`VENS.PowerOff`), then releases the scanner. Not during a scan.
+    public func readPowerOff() async throws -> VENS.PowerOff {
+        try await session { stream in try await self.powerOff(stream) }
+    }
+
+    /// The automatic power-off setting before and after `setPowerOff(_:)`.
+    public struct PowerOffChange: Sendable, Equatable {
+        public let before: VENS.PowerOff
+        public let after: VENS.PowerOff
+    }
+
+    /// Sets the iX500's automatic power-off as ScanSnap Home does (capture, 2026-12-03): reads it, writes the four
+    /// bytes back with byte 0 for `choice`, then reads it again, and releases the scanner. A write the scanner keeps:
+    /// it lasts across power cycles like Home's. Throws `ScannerError.unexpectedReply` if the read after does not
+    /// show `choice`. iX500 only: the iX100's values (battery and USB power) are not known.
+    public func setPowerOff(_ choice: VENS.PowerOff.Choice) async throws -> PowerOffChange {
+        guard scanner.model == .iX500 else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
+        return try await session { stream in
+            let before = try await self.powerOff(stream)
+            try await self.expectGood("set power-off", stream, VENS.Command.setPowerOff, output: before.writing(choice))
+            let after = try await self.powerOff(stream)
+            guard after.choice == choice else {
+                throw ScannerError.unexpectedReply("power-off read back as " + after.bytes.map { String(format: "%02x", $0) }
+                    .joined(separator: " "))
+            }
+            return PowerOffChange(before: before, after: after)
+        }
+    }
+
+    private func powerOff(_ stream: any VENSStream) async throws -> VENS.PowerOff {
+        let reply = try await command(stream, VENS.Command.getPowerOff, inputLength: 4)
+        guard reply.isGood else { throw ScannerError.unexpectedStatus("read power-off", reply.status) }
+        guard let value = VENS.PowerOff(data: reply.data) else {
+            throw ScannerError.protocolError(.truncated(expected: 4, actual: reply.data.count))
+        }
+        return value
+    }
+
+    /// Registers, opens the scan channel, runs `body` on it, then ends the session and releases the scanner, the
+    /// way a scan uses it, so not while one runs (`ScannerError.alreadyScanning`).
+    private func session<T: Sendable>(_ body: (any VENSStream) async throws -> T) async throws -> T {
         guard !scanning else { throw ScannerError.alreadyScanning }
         scanning = true
         defer {
@@ -245,23 +294,17 @@ public actor WiFiScanner {
         guard let password = configuration.password ?? scanner.announcement.factoryPassword else {
             throw ScannerError.passwordRequired
         }
-        var failure: Error?
-        var inquiry: VENS.Inquiry?
-        var counters: VENS.PageCounters?
+        let result: Result<T, Error>
         do {
             try await register(password: password)
             let stream = try await openScanChannel()
             scanStream = stream
-            let identity = try await command(stream, VENS.Command.inquiry, inputLength: 0x60)
-            if identity.isGood { inquiry = VENS.Inquiry(data: identity.data) }
-            let count = try await command(stream, VENS.Command.counters, inputLength: 0x20)
-            if count.isGood { counters = VENS.PageCounters(data: count.data) }
+            result = .success(try await body(stream))
         } catch {
-            failure = error
+            result = .failure(error)
         }
         await Task { await self.finishSession() }.value
-        if let failure { throw failure }
-        return Info(status: lastStatus, inquiry: inquiry, counters: counters)
+        return try result.get()
     }
 
     /// Who holds the scanner, as `owner()` finds it. A Scan-button press goes to the holder.
