@@ -448,7 +448,7 @@ joins, about 3.5 s) and twelve before `0x1007`. The finished reply:
 | `0x01` | none; data length 0 | u32: the length of the settings file `0x02` returns |
 | `0x02` | none; data length = `0x01`'s answer | The settings file, INI text with LF line ends, exactly that long (below) |
 | `0x07` | none; data length 560 (`0x230`) | The scanner's network state (below) |
-| `0x09` | 16 zero bytes; data length 16 | 3456 bytes (`0xD80`), all zero in both captures; meaning unknown (3456 is 32 × 108) |
+| `0x09` | 16 bytes, all zero or byte 0 = 2; data length 16 | 3456 bytes (`0xD80`), all zero in every capture; probably the installed certificates (below; 3456 is 32 × 108) |
 | `0x06` | none; data length 1928 (`0x788`) | The networks the scanner sees (below) |
 | `0x1006` | 248 bytes: the network to join (below) | none (data length 0) |
 | `0x1004` | none; data length 0 | Start WPS (below); still busy when Home cancelled it |
@@ -458,6 +458,7 @@ joins, about 3.5 s) and twelve before `0x1007`. The finished reply:
 | `0x1008` | none; data length 0 | Initialize: reset the Wi-Fi settings (below); none |
 | `0x1002` | 136 bytes: the scanner's name and password (below) | none |
 | `0x100A` | 516 bytes: the notification port at 0, u16 little-endian, the rest zero (below) | none |
+| `0x1003` | 140 bytes: DHCP or a fixed address (below, 2026-12-03) | none |
 
 `0x05` reads a file by path from the scanner's own file system; only the path above has been seen, so do not
 try others.
@@ -1038,7 +1039,7 @@ So byte 0's low seven bits are the time in 15-minute steps and bit 7 turns power
 so whether Home keeps the earlier time under bit 7 or always sends `a0` is not known; this package sends `a0` for
 Never, the value seen. Byte 1 stayed `0x1e` (30) throughout; what it is is not known. Home also read and wrote the
 value back unchanged (`10 1e 00 00`) when it connected. Over USB, `GET POWOFF TIME ` answers the first two bytes
-(`10 1e`); the USB write has not been captured.
+(`10 1e`); the USB write, `SET POWOFF TIME ` with the same two bytes, is in the section on Home's Wi-Fi tool below.
 
 This package does the same (`WiFiScanner.readPowerOff()`, `setPowerOff(_:)`, `scansnip power-off --set`), as a mobile
 registration with Home quit: it read 4 h (`10 1e 00 00`), set 2 h (`08 1e 00 00`, read back the same in a new session),
@@ -1065,3 +1066,65 @@ had started again by itself at some point before the capture, for a reason not s
   heartbeats.
 - **Closing** sent event `0x10` (counter 2) to Home's 55265, three times about 0.5 s apart, and the scanner went off.
 - **No `0x11`** in either direction. So the chute (power on and off) is not what sent it on 2026-12-01 either.
+
+### ScanSnap Home's Wi-Fi tool over USB: port, name, fixed address, power-off (2026-12-03)
+
+Seven USB captures of ScanSnap Home for Windows and the iX500 (firmware 0U00), each a single change made in Home's
+Wi-Fi tool or Scanner settings; settings files compared by key, secret values not read.
+
+- **Startup-notice port.** Home sent `0x1002` (name and password exactly as the settings file held them) and then
+  `0x100A` with `e5 cf` (53221) at 0 and the rest zero. Only `[conn] ReadyNotificationPort` changed, 53220 to 53221.
+  So `0x100A` is the port, and Home sends `0x1002` with it even when only the port changes.
+- **Scanner name.** The same pair: `0x1002` with the new name (14 characters, NUL-padded; 76 and 132 still `01`, the
+  password unchanged), then `0x100A` with the current port. Only `[system] ScannerName` changed (the file 2 bytes
+  shorter, as the new name was). Discovery announces this name, so a renamed scanner no longer shows its serial.
+- **A fixed address, then DHCP again: `0x1003`**, 140 bytes, busy about 1 s:
+
+  | Offset | Size | Meaning |
+  |---|---|---|
+  | 0 | 4 | 1 for DHCP, 0 for a fixed address (the file's `DhcpMode`) |
+  | 4 | 16 | IPv4 address as text, NUL-padded |
+  | 20 | 16 | Netmask as text |
+  | 36 | 16 | Gateway as text |
+  | 52 | 88 | All zero both times; DNS, IPv6 and proxy fields not set |
+
+  With 0, `[wlan]` `DhcpMode` went to 0 and `IpAddress`, `IpNetmask` and `IpGateway` to the text sent; `0x07` showed the
+  new address at once, still joined. The address given was outside the network's subnet, so the scanner was out of
+  reach over Wi-Fi until USB set DHCP back. With 1, Home sent the same addresses again, and the scanner wrote
+  `0.0.0.0` into all three and took its DHCP address back. `DnsMode` stayed -1 throughout.
+- **Certificates.** Home's certificate list sent only `0x09` twice: once with byte 0 = 2, once all zero. Both answered
+  3456 zero bytes. So `0x09` most likely lists certificates (for `CaCertAuth` and enterprise Wi-Fi), with byte 0
+  choosing which kind; none are installed here, so the entry layout is unknown.
+- **Pairing again.** "Reconfigure Wi-Fi and pair" with the network unchanged sent no `0x06` or `0x1006`: it read the
+  host table three times, then `CLR HOSTID ADATA` and `REG HOSTID DATA ` with the Windows computer's host ID (both
+  answered `00 00`). **The table had held ScanSnap Home for macOS's host ID**, so this evicted the Mac, as pairing
+  always does.
+- **Details** over USB sent only `READ COUNT` twice (16 bytes: `5b 0d 00 00`, `5b 0d 00`, `5b 0d 00`, then zeros, so
+  3419 three times, matching `D9` over Wi-Fi), the field widths not certain.
+- **Automatic power-off over USB.** Each change was `GET POWOFF TIME ` then SEND DIAGNOSTIC `SET POWOFF TIME ` with
+  two bytes, no RECEIVE after: 1 h `04 1e`, 2 h `08 1e`, 4 h `10 1e`, 8 h `20 1e`, Never `80 1e` (set from 8 h), then 4 h
+  again; each read back what was last written. So over USB Home writes **`80`** for Never, while Home for macOS wrote
+  `a0` from 8 h over Wi-Fi: bit 7 is Never either way, and the low bits are kept or dropped depending on the client.
+  The write takes the same two bytes the read gives.
+- Each session that ended ran Home's find sequence, with `FIRST READ DATE` carrying the computer's clock as before.
+
+This package sends the address write (`USBScanner.setAddressing(_:allowingOtherSubnet:)`, refusing an address outside
+the subnet the scanner is on unless told otherwise) and the power-off write over USB (`USBScanner.setPowerOff(_:)`,
+`80` for Never as Home for Windows wrote it), both built from these captures. The power-off write was then run on
+hardware (below); the address write has not been.
+
+Read from this Mac (`scansnip usb power-off`, twice, 2026-12-03, with Home for Windows holding the scanner over
+Wi-Fi): **`10 00`**, 4 h, but byte 1 `00` where every read by Home gave `1e`. What byte 1 is, and what sets it, is
+not known.
+
+**What Home writes in byte 1** (facts read from ScanSnap Home 4.2.0's macOS helper `SshResident`, arm64, by
+disassembly; no code taken): the iX500's power-off setter, used for USB and Wi-Fi alike, reads the current two bytes,
+then builds byte 0 from the minutes asked (`minutes / 15` for 15 to 1905 in steps of 15; `7f` for 3; else the old low
+seven bits), sets bit 7 for Never (plain `80` on one kind of connection, else ORed in, which matches `80` over USB and
+`a0` over Wi-Fi), and **writes byte 1 as `1e`, or `06` when byte 0 is `7f`, never the byte it read.** So Home would
+have written `1e` over this `00`; `USBScanner.setPowerOff` now does the same. What byte 1 means, and why the scanner
+answered `00`, is still not known.
+
+**Checked on hardware** (`scansnip usb power-off --set`, iX500 firmware 0U00, 2026-12-03): read `10 00`, set 1 h
+(`SET POWOFF TIME ` with `04 1e`, status good), read back `04 1e`; then set 4 h (`10 1e`) and read back `10 1e`. The
+setting ended where it started, 4 h, now with byte 1 `1e` as Home leaves it.

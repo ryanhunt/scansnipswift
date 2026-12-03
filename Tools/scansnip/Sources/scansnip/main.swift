@@ -39,6 +39,14 @@ let usage = """
            scansnip usb wifi --join <network>       join a WPA2/AES network the scanner sees, asking for the
                                                     passphrase without echo (a write); after a wrong passphrase it
                                                     rejoins the network it had before
+           scansnip usb wifi --dhcp                 have the scanner get its address from DHCP (a write)
+           scansnip usb wifi --fixed <address> --netmask <mask> --gateway <gateway> [--other-subnet]
+                                                    give the scanner a fixed address (a write); refused outside
+                                                    the subnet it is on now, where it would be out of reach over
+                                                    Wi-Fi, unless --other-subnet
+           scansnip usb power-off [--set 1h|2h|4h|8h|never]
+                                                    read the iX500's automatic power-off time over USB; --set
+                                                    writes it as ScanSnap Home for Windows does (a write)
            scansnip usb recover                     get a scanner left mid-command answering again: drop what is
                                                     still queued, read pending sense, then identify it (no writes)
            scansnip usb hosts                       read the iX500's host table (computers paired for Wi-Fi);
@@ -458,6 +466,63 @@ do {
             print("settings file unchanged: \(result.settingsUnchanged ? "yes" : "no")")
             print("computers paired for Wi-Fi before: \(result.before.hostCount.map(String.init) ?? "unknown"), after: "
                   + (result.after.hostCount.map(String.init) ?? "unknown"))
+            break
+        }
+        if givenHost == "power-off" {
+            func shown(_ value: VENS.PowerOff) -> String {
+                let time = value.minutes.map { $0 % 60 == 0 ? "\($0 / 60) h" : "\($0) min" } ?? "never"
+                return time + " (" + value.bytes.map { String(format: "%02x", $0) }.joined(separator: " ") + ")"
+            }
+            do {
+                let scanner = USBScanner(channel: channel)
+                if let setting = option("--set", in: arguments) {
+                    let choices: [String: VENS.PowerOff.Choice] = ["1h": .oneHour, "2h": .twoHours, "4h": .fourHours,
+                                                                   "8h": .eightHours, "never": .never]
+                    guard let choice = choices[setting.lowercased()] else {
+                        await channel.close()
+                        fail("--set takes 1h, 2h, 4h, 8h or never")
+                    }
+                    let change = try await scanner.setPowerOff(choice)
+                    print("power-off before: \(shown(change.before))")
+                    print("power-off now: \(shown(change.after))")
+                } else {
+                    print("power-off: \(shown(try await scanner.readPowerOff()))")
+                }
+            } catch {
+                await channel.close()
+                throw error
+            }
+            await channel.close()
+            break
+        }
+        if givenHost == "wifi", arguments.contains("--dhcp") || option("--fixed", in: arguments) != nil {
+            let addressing: FujitsuUSB.NetworkSetup.Addressing
+            if let address = option("--fixed", in: arguments) {
+                guard let netmask = option("--netmask", in: arguments), let gateway = option("--gateway", in: arguments) else {
+                    await channel.close()
+                    fail("--fixed needs --netmask and --gateway")
+                }
+                addressing = .fixed(address: address, netmask: netmask, gateway: gateway)
+            } else {
+                addressing = .dhcp
+            }
+            let change: USBScanner.AddressChange
+            do {
+                change = try await USBScanner(channel: channel).setAddressing(
+                    addressing, allowingOtherSubnet: arguments.contains("--other-subnet"))
+            } catch {
+                await channel.close()
+                throw error
+            }
+            await channel.close()
+            func shown(_ reading: USBScanner.NetworkSetupReading) -> String {
+                let mode = reading.usesDHCP.map { $0 ? "DHCP" : "fixed" } ?? "unknown"
+                guard let a = reading.addresses else { return mode }
+                return "\(mode), \(a.address) netmask \(a.netmask) gateway \(a.gateway)"
+                    + (reading.isJoined ? "" : " (not on its network)")
+            }
+            print("before: \(shown(change.before))")
+            print("now: \(shown(change.after))")
             break
         }
         if givenHost == "recover" {

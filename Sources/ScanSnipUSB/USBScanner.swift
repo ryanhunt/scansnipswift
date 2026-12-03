@@ -241,6 +241,52 @@ public actor USBScanner {
         }
     }
 
+    // MARK: Automatic power-off (iX500)
+
+    /// Reads the automatic power-off setting (`GET POWOFF TIME `, two bytes). Not during a scan. Read on the iX500.
+    public func readPowerOff() async throws -> VENS.PowerOff {
+        try await exclusively {
+            try await self.wake()
+            return try await self.powerOff()
+        }
+    }
+
+    /// The automatic power-off setting before and after `setPowerOff(_:)`.
+    public struct PowerOffChange: Sendable, Equatable {
+        public let before: VENS.PowerOff
+        public let after: VENS.PowerOff
+    }
+
+    /// Sets the automatic power-off time as ScanSnap Home for Windows does over USB (capture, iX500 firmware 0U00,
+    /// 2026-12-03): reads it, writes `SET POWOFF TIME ` with `VENS.PowerOff.writingOverUSB(_:)` (byte 1 `1e`, as
+    /// Home writes it whatever it read), and reads it back, throwing `ScannerError.unexpectedReply` unless it reads back as `choice`. A setting
+    /// the scanner keeps. iX500 only: anything else throws `ScannerError.unsupportedModel` before writing (the iX100
+    /// has a battery-save time instead, not captured over USB). Not during a scan.
+    public func setPowerOff(_ choice: VENS.PowerOff.Choice) async throws -> PowerOffChange {
+        try await exclusively {
+            try await self.wake()
+            guard try await self.scansDuplexJPEG() else { throw ScannerError.unsupportedModel("not an iX500") }
+            let before = try await self.powerOff()
+            let data = FujitsuUSB.PowerOff.set(before.writingOverUSB(choice))
+            try await self.command("SET POWOFF TIME", FujitsuUSB.Command.sendDiagnostic(length: data.count),
+                                   output: data)
+            let after = try await self.powerOff()
+            guard after.choice == choice else {
+                throw ScannerError.unexpectedReply("power-off read back as "
+                    + after.bytes.map { String(format: "%02x", $0) }.joined(separator: " "))
+            }
+            return PowerOffChange(before: before, after: after)
+        }
+    }
+
+    /// `GET POWOFF TIME ` on a scanner already awake.
+    private func powerOff() async throws -> VENS.PowerOff {
+        let answer = try await diagnostic("GET POWOFF TIME", FujitsuUSB.PowerOff.get,
+                                          replyLength: FujitsuUSB.PowerOff.replyLength)
+        guard let value = VENS.PowerOff(data: answer) else { throw ScannerError.unexpectedReply("GET POWOFF TIME") }
+        return value
+    }
+
     // MARK: Wi-Fi setup (iX500)
 
     /// What `readNetworkSetup(listNetworks:)` reads. `settings` holds the scanner's password and Wi-Fi keys
@@ -259,6 +305,12 @@ public actor USBScanner {
 
         /// Whether the scanner is on its network (byte 116 of the network state is 1).
         public var isJoined: Bool { networkState.count > 116 && networkState[116] == 1 }
+        /// The scanner's IPv4 address, netmask and gateway as the network state gives them (`0.0.0.0` before joining).
+        public var addresses: (address: String, netmask: String, gateway: String)? {
+            FujitsuUSB.NetworkSetup.stateAddresses(networkState)
+        }
+        /// Whether the settings file says DHCP (`[wlan] DhcpMode` 1); nil when it has no such key.
+        public var usesDHCP: Bool? { settings.value("DhcpMode", in: "wlan").map { $0 == "1" } }
         /// The number of computers paired for Wi-Fi (byte 0 of the host table).
         public var hostCount: Int? { hostTable.first.map(Int.init) }
         /// The scanner's password, the one Wi-Fi registration asks for (`PwdCode`, decoded). Never log it.
@@ -401,6 +453,62 @@ public actor USBScanner {
         typealias Setup = FujitsuUSB.NetworkSetup
         return try await setupCommand("SETUP NET CMD 1006", Setup.joinRequest(payload), opcode: Setup.joinOpcode,
                                       replyLength: Setup.joinReplyLength).result
+    }
+
+    /// What `setAddressing(_:allowingOtherSubnet:)` read before and after the change.
+    public struct AddressChange: Sendable, Equatable {
+        public let before: NetworkSetupReading
+        public let after: NetworkSetupReading
+    }
+
+    /// Sets how the scanner gets its IPv4 address on its network, as ScanSnap Home's Wi-Fi tool does (`0x1003`, USB
+    /// capture of Home for Windows and an iX500, firmware 0U00, 2026-12-03): in one setup session the reads, the write
+    /// (busy about 1 s), the reads again, then `SETUP NET END`, sent even when a step fails. The scanner takes the
+    /// address at once. For `.dhcp` the payload carries the settings file's current addresses, as Home's did; the
+    /// scanner then wrote `0.0.0.0` into them.
+    ///
+    /// **A fixed address the network does not route leaves the scanner out of reach over Wi-Fi** (it took an address
+    /// outside its network's subnet without complaint, 2026-12-03) until it is set back over USB. So before writing
+    /// this throws `ScannerError.setupRefused` when a fixed address has a `problem`, and, unless `allowingOtherSubnet`,
+    /// when the scanner is on its network and the address or gateway lies outside the subnet it has there. Does not
+    /// touch the network, its key or the host table. Checked on hardware only through Home's capture.
+    public func setAddressing(_ addressing: FujitsuUSB.NetworkSetup.Addressing, allowingOtherSubnet: Bool = false)
+        async throws -> AddressChange {
+        typealias Setup = FujitsuUSB.NetworkSetup
+        if let problem = addressing.problem { throw ScannerError.setupRefused(problem) }
+        return try await inSetupSession {
+            let before = try await self.readSetup(listNetworks: false)
+            guard before.settings.joinsNetworks else {
+                throw ScannerError.setupRefused("the scanner is not set to join a network (WifiMode is not 0 or 2)")
+            }
+            if case let .fixed(address, _, gateway) = addressing, !allowingOtherSubnet, before.isJoined,
+               let current = before.addresses, let here = Setup.ipv4(current.address), here != 0,
+               let mask = Setup.ipv4(current.netmask), mask != 0 {
+                let subnet = here & mask
+                guard Setup.ipv4(address).map({ $0 & mask == subnet }) == true,
+                      Setup.ipv4(gateway).map({ $0 & mask == subnet }) == true else {
+                    throw ScannerError.setupRefused("the address or gateway is outside the subnet the scanner is on "
+                        + "now (\(current.address)/\(current.netmask)); the scanner would be out of reach over Wi-Fi")
+                }
+            }
+            let settings = before.settings
+            let previous = (settings.value("IpAddress", in: "wlan") ?? "", settings.value("IpNetmask", in: "wlan") ?? "",
+                            settings.value("IpGateway", in: "wlan") ?? "")
+            guard let payload = Setup.addressPayload(addressing, previous: previous) else {
+                throw ScannerError.setupRefused("the settings file's addresses do not fit the request")
+            }
+            let reply = try await self.setupCommand("SETUP NET CMD 1003", Setup.addressRequest(payload),
+                                                    opcode: Setup.addressOpcode, replyLength: Setup.addressReplyLength)
+            guard reply.result == 0 else {
+                throw ScannerError.unexpectedReply(String(format: "the address write answered result 0x%x", reply.result))
+            }
+            let after = try await self.readSetup(listNetworks: false)
+            let wanted = addressing == .dhcp
+            guard after.usesDHCP == wanted else {
+                throw ScannerError.unexpectedReply("DhcpMode did not change to \(wanted ? 1 : 0)")
+            }
+            return AddressChange(before: before, after: after)
+        }
     }
 
     /// The host table before and after a change to it.

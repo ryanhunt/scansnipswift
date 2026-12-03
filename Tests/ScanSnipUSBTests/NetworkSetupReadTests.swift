@@ -11,7 +11,22 @@ import ScanSnipScanner
 actor SimulatedSetupScanner: SCSIChannel {
     static let settings = "[system]\nScannerName=Desk\nWifiMode=0\n[conn]\nPwdMode=1\nPwdCode=157142\n"
         + "[wlan]\nEssid=Net-A\nApAuth=WPA2\nApCiphers=AES\nSecKey=205190\n"
-    var settings = SimulatedSetupScanner.settings
+    var baseSettings = SimulatedSetupScanner.settings
+    /// The settings file: `baseSettings` with `[wlan]`'s address keys after it, as `0x1003` rewrites them.
+    var settings: String {
+        baseSettings + "DhcpMode=\(dhcp ? 1 : 0)\nIpAddress=\(fixed.0)\nIpNetmask=\(fixed.1)\nIpGateway=\(fixed.2)\n"
+    }
+    /// How the scanner gets its address, and the address it has (documentation addresses).
+    var dhcp = true
+    var fixed = ("", "", "")
+    var leased = ("192.0.2.20", "255.255.255.0", "192.0.2.1")
+    /// The payload of each address write (`0x1003`).
+    private(set) var addressWrites: [[UInt8]] = []
+    /// The power-off bytes `GET POWOFF TIME ` answers; `SET POWOFF TIME ` replaces them.
+    var powerOff: [UInt8] = [0x10, 0x1E]
+    func setPowerOffBytes(_ bytes: [UInt8]) { powerOff = bytes }
+    /// What each `SET POWOFF TIME ` carried.
+    private(set) var powerOffWrites: [[UInt8]] = []
     var busyReplies = 1
     var echoWrongOpcode = false
     /// The payload of each join (`0x1006`).
@@ -26,7 +41,7 @@ actor SimulatedSetupScanner: SCSIChannel {
         self.refuseRegister = refuseRegister
     }
 
-    func setSettings(_ text: String) { settings = text }
+    func setSettings(_ text: String) { baseSettings = text }
     /// The name of the one network the scanner sees (WPA2/AES, -39 dBm).
     private var seenName = "Net-A"
     func setSeenName(_ name: String) { seenName = name }
@@ -56,6 +71,11 @@ actor SimulatedSetupScanner: SCSIChannel {
             let name = String(decoding: output.prefix(16), as: UTF8.self)
             switch name {
             case "SETUP NET START ", "SETUP NET END   ": pending = [0]
+            case "GET POWOFF TIME ": pending = powerOff
+            case "SET POWOFF TIME ":
+                powerOff = Array(output[16...])
+                powerOffWrites.append(powerOff)
+                pending = []
             case "GET HOSTID LEN  ": pending = [0x00, UInt8(8 + 16 * hosts.count), 0x00, 0x00]
             case "GET HOSTID DATA ":
                 pending = [UInt8(hosts.count)] + [UInt8](repeating: 0, count: 7)
@@ -75,6 +95,13 @@ actor SimulatedSetupScanner: SCSIChannel {
                 let opcode = UInt32(output[20]) | UInt32(output[21]) << 8
                 sent.append(name + String(opcode, radix: 16))
                 var result: UInt32 = 0
+                if opcode == 0x1003 {
+                    let payload = Array(output[36...])
+                    addressWrites.append(payload)
+                    func text(_ range: Range<Int>) -> String { String(decoding: payload[range].prefix { $0 != 0 }, as: UTF8.self) }
+                    dhcp = payload[0] == 1
+                    fixed = dhcp ? ("0.0.0.0", "0.0.0.0", "0.0.0.0") : (text(4..<20), text(20..<36), text(36..<52))
+                }
                 if opcode == 0x1006 {
                     joins.append(Array(output[36...]))
                     if !joinResults.isEmpty { result = joinResults.removeFirst() }
@@ -117,7 +144,15 @@ actor SimulatedSetupScanner: SCSIChannel {
         case 0x0A: Array("02.02".utf8) + [UInt8](repeating: 0, count: 11)
         case 0x01: [UInt8(settings.utf8.count), 0, 0, 0]
         case 0x02: Array(settings.utf8)
-        case 0x07: { var state = [UInt8](repeating: 0, count: 560); state[116] = 1; return state }()
+        case 0x07: {
+            var state = [UInt8](repeating: 0, count: 560)
+            state[116] = 1
+            let (address, netmask, gateway) = dhcp ? leased : fixed
+            state.replaceSubrange(424..<424 + address.utf8.count, with: Array(address.utf8))
+            state.replaceSubrange(440..<440 + netmask.utf8.count, with: Array(netmask.utf8))
+            state.replaceSubrange(456..<456 + gateway.utf8.count, with: Array(gateway.utf8))
+            return state
+        }()
         case 0x06 where missing: [UInt8](repeating: 0, count: 8)
         case 0x06: [1, 0, 0, 0, 1, 0, 0, 0] + Array(seenName.utf8) + [UInt8](repeating: 0, count: 36 - seenName.utf8.count)
             + Array("WPA2".utf8) + [0, 0, 0, 0] + Array("AES".utf8) + [0, 0, 0, 0, 0] + [0xD9, 0xFF, 0xFF, 0xFF, 3, 0, 0, 0]
@@ -424,5 +459,80 @@ actor SimulatedSetupScanner: SCSIChannel {
         }
         #expect(await device.joins.isEmpty)
         #expect(await device.sent.last == "SETUP NET END   ")
+    }
+
+    // MARK: Address (0x1003) and power-off, as ScanSnap Home for Windows sent them (USB capture, 2026-12-03)
+
+    static let readsOnly = ["SETUP NET CMD   a", "SETUP NET CMD   1", "SETUP NET CMD   2", "SETUP NET CMD   7",
+                            "GET HOSTID LEN  ", "GET HOSTID DATA "]
+
+    @Test func setsAFixedAddressThenDHCPAgain() async throws {
+        let device = SimulatedSetupScanner()
+        let scanner = USBScanner(channel: device)
+        let fixed = try await scanner.setAddressing(.fixed(address: "192.0.2.10", netmask: "255.255.255.0",
+                                                           gateway: "192.0.2.1"))
+        #expect(fixed.before.usesDHCP == true && fixed.after.usesDHCP == false)
+        #expect(fixed.after.addresses?.address == "192.0.2.10")
+        #expect(await device.sent == ["SETUP NET START "] + Self.readsOnly + ["SETUP NET CMD   1003"] + Self.readsOnly
+                + ["SETUP NET END   "])
+        let dhcp = try await scanner.setAddressing(.dhcp)
+        #expect(dhcp.after.usesDHCP == true && dhcp.after.addresses?.address == "192.0.2.20")
+        let writes = await device.addressWrites
+        #expect(writes.count == 2)
+        // The DHCP write carries the fixed address the file held, as Home's did.
+        #expect(writes.last == FujitsuUSB.NetworkSetup.addressPayload(.dhcp, previous: ("192.0.2.10", "255.255.255.0",
+                                                                                        "192.0.2.1")))
+    }
+
+    @Test func refusesAnAddressOutsideTheCurrentSubnet() async throws {
+        let device = SimulatedSetupScanner()
+        let elsewhere = FujitsuUSB.NetworkSetup.Addressing.fixed(address: "198.51.100.10", netmask: "255.255.255.0",
+                                                                 gateway: "198.51.100.1")
+        await #expect(throws: ScannerError.self) { try await USBScanner(channel: device).setAddressing(elsewhere) }
+        #expect(await device.addressWrites.isEmpty)
+        #expect(await device.sent.last == "SETUP NET END   ")
+        _ = try await USBScanner(channel: device).setAddressing(elsewhere, allowingOtherSubnet: true)
+        #expect(await device.addressWrites.count == 1)
+    }
+
+    @Test func refusesAnImpossibleAddressBeforeOpeningASession() async throws {
+        let device = SimulatedSetupScanner()
+        await #expect(throws: ScannerError.self) {
+            try await USBScanner(channel: device).setAddressing(.fixed(address: "192.0.2.255", netmask: "255.255.255.0",
+                                                                       gateway: "192.0.2.1"))
+        }
+        #expect(await device.sent.isEmpty)
+    }
+
+    @Test func setsPowerOffWithHomesBytes() async throws {
+        let device = SimulatedSetupScanner()
+        var configuration = USBScanner.Configuration(resolution: 300)
+        configuration.model = .iX500
+        let scanner = USBScanner(channel: device, configuration: configuration)
+        #expect(try await scanner.readPowerOff().choice == .fourHours)
+        let change = try await scanner.setPowerOff(.never)
+        #expect(change.before.choice == .fourHours && change.after.choice == .never)
+        _ = try await scanner.setPowerOff(.fourHours)
+        #expect(await device.powerOffWrites == [[0x80, 0x1E], [0x10, 0x1E]])
+    }
+
+    @Test func refusesToSetPowerOffOnAnIX100() async throws {
+        let device = SimulatedSetupScanner()
+        var configuration = USBScanner.Configuration(resolution: 300)
+        configuration.model = .iX100
+        let scanner = USBScanner(channel: device, configuration: configuration)
+        await #expect(throws: ScannerError.self) { try await scanner.setPowerOff(.oneHour) }
+        #expect(await device.powerOffWrites.isEmpty)
+    }
+
+    @Test func writesByteOneAsHomeDoesWhateverItReads() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setPowerOffBytes([0x10, 0x00])   // as this Mac read the iX500, 2026-12-03
+        var configuration = USBScanner.Configuration(resolution: 300)
+        configuration.model = .iX500
+        let scanner = USBScanner(channel: device, configuration: configuration)
+        let change = try await scanner.setPowerOff(.oneHour)
+        #expect(change.before.bytes == [0x10, 0x00])
+        #expect(await device.powerOffWrites == [[0x04, 0x1E]])
     }
 }
