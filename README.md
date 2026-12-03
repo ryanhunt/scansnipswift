@@ -1,9 +1,10 @@
 # scansnipswift
 
 Open-source Swift packages for Fujitsu/Ricoh **ScanSnap** document scanners on iOS, iPadOS and macOS. It has the
-Wi-Fi protocol the iX500 and iX100 share, as pure tested wire formats, a Wi-Fi client that scans from the
-iX100, and a USB client that scans from the iX100 on a Mac and, through a DriverKit driver the app embeds, on an
-iPad with an M-series chip.
+Wi-Fi protocol the iX500 and iX100 share, as pure tested wire formats, a Wi-Fi client that scans from both, a
+USB client that scans from both on a Mac and, through a DriverKit driver the app embeds, on an iPad with an
+M-series chip, and the scanner setup ScanSnap Home does: Wi-Fi network, IP address, pairing and automatic
+power-off (see [Configuration and setup](#configuration-and-setup)).
 
 This is a library, not an app: it has no UI. Apps add it as a Swift package and build their own interface on
 top.
@@ -13,7 +14,7 @@ top.
 > and an iPad (the demo app), including in the background; and the iX100 over USB from a Mac (`ScanSnipUSB`,
 > colour, grey, black and white) and from an M1 iPad Pro through the driver extension (colour, grey, black and white); and
 > the iX500 over USB from a Mac (both sides, colour JPEG at 150, 200, 300 and 600 dpi, grey, black and white) and from
-> the iPad through the driver extension (both sides at 150 and 300 dpi), and over Wi-Fi (both sides at 150 dpi). The maintainer tests with a
+> the iPad through the driver extension (both sides at 150 and 300 dpi), and over Wi-Fi (both sides at 150 and 300 dpi); the Scan button over Wi-Fi on both; and the iX500's setup over USB (joining a network, a fixed address or DHCP, pairing, automatic power-off, also over Wi-Fi). The maintainer tests with a
 > **ScanSnap iX500** and a **ScanSnap iX100**, so those are the only models this package aims to support.
 > Other models may be added by people who own them. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -21,7 +22,7 @@ top.
 
 | Model | USB | Wi-Fi | Notes |
 |---|---|---|---|
-| iX500 (the iX500 EE is not yet checked on hardware) | scans both sides with `USBScanner` (macOS; iPadOS through `Drivers/ScanSnipUSBDriver`, checked at 150 and 300 dpi; colour pages are the scanner's JPEGs) | scans both sides with `WiFiScanner.scan(_:includeBacks:)` (checked at 150 dpi; other resolutions not yet) | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
+| iX500 (the iX500 EE is not yet checked on hardware) | scans both sides with `USBScanner` (macOS; iPadOS through `Drivers/ScanSnipUSBDriver`, checked at 150 and 300 dpi; colour pages are the scanner's JPEGs) | scans both sides with `WiFiScanner.scan(_:includeBacks:)` (checked at 150 and 300 dpi; 200 and 600 not yet) | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
 | iX100 | scans with `USBScanner` (macOS; iPadOS on M-series iPads through `Drivers/ScanSnipUSBDriver`; ends ScanSnap Cloud's wait first) | scans with `WiFiScanner` (checked from a Mac, an iPhone and an iPad) | One sheet at a time, single-sided, battery. [Notes](docs/PROTOCOL-iX100-WiFi.md). |
 
 ## Packages
@@ -29,8 +30,8 @@ top.
 | Product | What it does |
 |---|---|
 | `ScanSnipProtocol` | Wire formats only, no I/O: the Wi-Fi protocol of the iX500 and iX100 (`VENS`: discovery, notices, registration, the SCSI tunnel, scan parameters for each model), SCSI sense data, and the model table (`ScanSnapModel`). |
-| `ScanSnipScanner` | Talks to a scanner over Wi-Fi: `ScannerDiscovery.locate` finds it (remembered address, then a broadcast search), `WiFiScanner` scans pages. iX100 only for now. |
-| `ScanSnipUSB` | Talks to a scanner over USB: `IOUSBHostChannel` opens it with Apple's IOUSBHost (macOS, no driver, no libusb), `DriverKitChannel` through the ScanSnip driver extension (iPadOS, M-series iPads), `USBScanner` scans pages in colour, grey (the scanner's own) or black and white (made from grey on the device), and reads the scanner's limits (`readInfo().limits`: resolutions, largest page, colour modes). On the iX500 it scans both sides of each sheet as ScanSnap Home does, colour pages as the scanner's own JPEGs. |
+| `ScanSnipScanner` | Talks to a scanner over Wi-Fi: `ScannerDiscovery.locate` finds it (remembered address, then a broadcast search), `WiFiScanner` scans pages from the iX100 and the iX500, stands by for the Scan button, says who holds the scanner, and reads or sets the iX500's automatic power-off. |
+| `ScanSnipUSB` | Talks to a scanner over USB: `IOUSBHostChannel` opens it with Apple's IOUSBHost (macOS, no driver, no libusb), `DriverKitChannel` through the ScanSnip driver extension (iPadOS, M-series iPads), `USBScanner` scans pages in colour, grey (the scanner's own) or black and white (made from grey on the device), and reads the scanner's limits (`readInfo().limits`: resolutions, largest page, colour modes). On the iX500 it scans both sides of each sheet as ScanSnap Home does, colour pages as the scanner's own JPEGs. It also does the scanner's setup over USB: reading the Wi-Fi settings, joining a network, DHCP or a fixed address, pairing, automatic power-off. |
 | `ScanSnipMetadata` | Optional: `ScanProvenance` writes where and how a page was scanned (scanner, firmware, date and time, resolution, size, colour, side) into JPEG, PNG and TIFF pages without re-encoding them, and into a `PDFDocument` the app made. |
 | `ScanSnipCapture` | Tooling, not needed by apps: reads USB captures (pcap/pcapng from USBPcap or Linux usbmon) and rebuilds the scanner commands in them (`scansnip decode-usb`; see [docs/CAPTURING-USB.md](docs/CAPTURING-USB.md)). |
 
@@ -121,44 +122,6 @@ scanner back to waiting when it ends (`Configuration.resumesCloudWaiting`), as H
 Scan button sends to the cloud again (both checked on an iX100, 2026-11-29). If the scanner still refuses, `scan` throws `ScannerError.paper`
 with `SCSISense.PaperProblem.heldByCloudOrMobile`. ScanSnap Home's background helper holds the USB connection
 while it runs, so quit ScanSnap Home first.
-
-`readNetworkSetup(listNetworks:)` reads the Wi-Fi setup over USB and changes nothing: the settings file
-(`settings`, sections of `key=value`), whether the scanner is on its network, the networks it sees and how many
-computers are paired. The scanner's password (`password`) and its Wi-Fi keys (`settings.secret("SecKey", in:
-"wlan")`, `"ap"` for its own access point) come back decoded, so treat the result as secret and never log it.
-Checked on an iX500 and an iX100 (2026-11-30). `reapplyNetwork()` joins the network the scanner is already set up for
-again, the one write so far (only a network saved as WPA2/AES, or MIX/AUTO as the iX100 saves it; the scanner leaves
-Wi-Fi for a few seconds): checked on an iX500 and an iX100, which each came back on Wi-Fi with their settings unchanged.
-
-`joinNetwork(ssid:passphrase:)` joins the scanner to a WPA2/AES network it can see, as ScanSnap Home's Wi-Fi settings
-do: checked on an iX500 (2026-11-30), which joined its own network, another one and an iPhone's hotspot; not yet
-on the iX100. It matches the name whatever its apostrophe or quote style (`Network.named`: an iPhone names its
-hotspot with `’`, which the iX500 listed as `'`) and joins with the name the scanner listed. It takes `WifiMode` 0 (the iX500) or 2 (automatic, the iX100), and the join carries the
-authentication and cipher the scanner saved for its network (`MIX`/`AUTO` on the iX100), else the network's own. It refuses a passphrase that cannot be WPA2 (8 to 63 printable characters) before
-writing. A wrong passphrase is answered after about 13 s with a failure code, and the scanner keeps the wrong key in
-place of the one that worked (seen in a capture of ScanSnap Home, 2026-11-30). `joinNetwork` then re-sends the join
-of the network the scanner had before and throws `ScannerError.networkJoinFailed(result:restored:)`, which says
-whether the scanner is back on that network (checked on an iX500: `0x1000` after 14 s, then back on its network with
-the right key). `reapplyNetwork()` throws the same error if the scanner cannot rejoin.
-
-`setAddressing(_:allowingOtherSubnet:)` switches the scanner between DHCP and a fixed IPv4 address, netmask and gateway,
-as ScanSnap Home's Wi-Fi tool does (`0x1003`, from a capture; checked on an iX500, 2026-12-03: fixed, a new fixed address, DHCP again). The scanner takes
-the address at once and does not check it, so a fixed address outside its network's subnet leaves it out of reach over
-Wi-Fi until USB sets it back: this refuses one unless `allowingOtherSubnet` is set. `readPowerOff()` and
-`setPowerOff(_:)` read and set the iX500's automatic power-off time over USB, as Home for Windows does (set to 1 h
-and back to 4 h on an iX500, 2026-12-03).
-
-`recover()` gets a scanner that an earlier session left mid-command answering again, then identifies it. It clears
-halts, reads and drops anything still queued, wakes the scanner, reads any pending sense, then reads INQUIRY, the
-limits and the hardware status. ScanSnap Home's "Recover USB" button sends no USB reset (capture, 2026-11-30), only
-its usual find sequence; `recover()` sends that sequence's reads but not its writes. It cannot help a scanner that
-has stopped answering altogether: turn that one off and on. Run on a healthy iX500 (2026-11-30); not yet on a scanner
-left stuck mid-read.
-
-Over Wi-Fi, `WiFiScanner.readNetworkSetup(listNetworks:)` reads the same setup from an iX100 (control command
-0x40) and changes nothing; there is no host table over Wi-Fi. The scanner gives it to any client that knows its
-password, which is the serial's last four unless changed, and the settings file includes the key of the network
-it joins: treat the result as secret. Checked on an iX100 (firmware 0V00, 2026-11-30).
 
 On an iPad, iPadOS gives apps no USB access of their own: the app embeds the driver extension in
 [Drivers/ScanSnipUSBDriver](Drivers/ScanSnipUSBDriver/README.md), the user turns it on in Settings > General >
@@ -251,6 +214,137 @@ Things worth knowing (details in [docs/PROTOCOL-iX500-WiFi.md](docs/PROTOCOL-iX5
   mark.
 - **Feed only a loaded sheet.** The iX100's hardware status shows a sheet at the slot (byte 3) before it is
   loaded (byte 2, `VENS.iX100SheetReady`); `WiFiScanner` waits for the second, as the iOS app does.
+
+## Configuration and setup
+
+Two kinds of setting: the client's own (timeouts, ports it listens on, how it registers), which live in your app
+and change nothing on the scanner, and the scanner's stored settings (network, address, pairing, power-off), which
+it keeps until changed and which ScanSnap Home also writes. Writes to the scanner are explicit calls; nothing in
+this package changes a stored setting as a side effect of scanning.
+
+### Client settings: timeouts and registration
+
+`WiFiScanner.Configuration` (Wi-Fi):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `clientMAC` | required | The MAC this client sends; the scanner keys the session to it. Any stable, locally administered address (`randomClientMAC()` once per device, then store it). |
+| `password` | nil | The scanner's password; nil uses the factory one (the serial's last four), worked out from the name the scanner announces. A renamed scanner hides its serial, so pass the password (on the iX500 it is the settings file's `PwdCode`, which `readNetworkSetup` returns as `password`). |
+| `pairedHostID` | nil | Register as this paired host (`VENS.hostID(mac:)`) instead of as a mobile client; needs the ID in the iX500's host table (`USBScanner.pair(hostID:)`). Nil registers as the ScanSnap mobile apps do: no pairing, and the Scan button still works. |
+| `commandTimeout` | 15 s | Each control or SCSI command's reply. |
+| `readTimeout` | 60 s | One page image (feeding and scanning a sheet takes several seconds). |
+| `firstSheetTimeout` | 180 s | Waiting for the first sheet. |
+| `nextSheetTimeout` | 10 s | Waiting for each further sheet; when it passes, the job ends normally. |
+| `pollInterval` | 0.5 s | How often the paper sensor is read while waiting. |
+| `heartbeatInterval` | 5 s | Heartbeats keep the reservation; the scanner drops one about 40 s after registering without them (send at least every 10 s). |
+| `onProgress` | nil | Where a scan is, for UI status and diagnosis. |
+
+Around it: `NetworkTransport(host:connectTimeout:)` (10 s per connection); `ScannerDiscovery.locate(remembered:
+addressTimeout:browseTimeout:)` (4 s at the remembered address, then a 6 s search); `ScannerDiscovery.find(using:
+timeout:)` (10 s at one address); `BroadcastBrowser().browse(timeout:)` (5 s).
+
+`USBScanner.Configuration` (USB, macOS and iPadOS):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `resolution` | 150 | 150, 200, 300 or 600 dpi. |
+| `colorMode` | `.color` | `.color`, `.gray` or `.blackAndWhite(threshold:)` (made on the device from grey). |
+| `grayFromScanner` | true | Ask the scanner for grey (a third of colour's data); the iX500 always sends colour. |
+| `model` | nil | Picks the command sequence; nil reads it from INQUIRY. |
+| `includeBacks` | true | iX500: return each sheet's back after its front. |
+| `maximumSheets` | nil | End after this many sheets (the iX500 ejects one it had started to pick). |
+| `commandTimeout` | 10 s | An ordinary command. |
+| `readTimeout` | 30 s | One image read (the first waits while the sheet feeds). |
+| `firstSheetTimeout`, `nextSheetTimeout` | 180 s, 10 s | As over Wi-Fi. |
+| `pollInterval` | 0.2 s | The paper sensor while waiting. |
+| `resumesCloudWaiting` | true | iX100: put ScanSnap Cloud's wait back after a scan that ended it. |
+| `onProgress` | nil | As over Wi-Fi. |
+
+The `scansnip` tool takes `--password`, `--paired <mac>` and `--next-sheet <seconds>` on its Wi-Fi commands.
+
+### Ports
+
+The scanner's own ports are fixed (`VENS`): discovery and heartbeats on UDP **52217**, the scan channel on TCP
+**53218**, control commands on TCP **53219**. Two more are ports the scanner sends to:
+
+- **The notification port** (`VENS.notificationPort`, 55265, ScanSnap Home's): where the scanner sends the Scan
+  button, the lid closing and notice `0x11` (taken by another client) to the client holding it. The client names it
+  when it registers, so any port works: `WiFiScanner.standby(scanOnButton:noticePort:)` takes it, and 0 picks a free
+  one. ScanSnap Home's helper has 55265 on a Mac where it runs; `scansnip listen --port n` sets it.
+- **The startup-notice port** (`VENS.startupNoticePort`, 53220): where the scanner announces itself after the lid is
+  opened, broadcast and to the registered host. This one is a **stored setting** (`[conn] ReadyNotificationPort` in
+  its settings file). `standby` listens on 53220 when it is free. ScanSnap Home's Wi-Fi tool changes it over USB
+  (`SETUP NET CMD 0x100A`, captured 2026-12-03; docs/PROTOCOL-iX500-WiFi.md); this package does not send that write
+  yet.
+
+### The scanner's stored settings
+
+| Setting | Read | Write | Checked on hardware |
+|---|---|---|---|
+| Wi-Fi setup (network, name, password, keys, mode) | `USBScanner.readNetworkSetup(listNetworks:)`, `scansnip usb wifi`; on the iX100 also over Wi-Fi, `WiFiScanner.readNetworkSetup`, `scansnip wifi-setup` | — | read on both (2026-11-30) |
+| Rejoin the current network | | `USBScanner.reapplyNetwork()`, `scansnip usb wifi --reapply` | iX500 and iX100 (2026-11-30) |
+| Join another network | the network list in the read | `USBScanner.joinNetwork(ssid:passphrase:)`, `scansnip usb wifi --join` | iX500 (2026-11-30); not the iX100 |
+| IP address: DHCP or fixed | `addresses` in the read | `USBScanner.setAddressing(_:allowingOtherSubnet:)`, `scansnip usb wifi --dhcp`, `--fixed … --netmask … --gateway …` | iX500 (2026-12-03); not the iX100 |
+| Automatic power-off | `WiFiScanner.readPowerOff()`, `USBScanner.readPowerOff()` | `setPowerOff(_:)` on either (1, 2, 4, 8 h or never), `scansnip power-off --set`, `scansnip usb power-off --set` | iX500 over Wi-Fi and USB (2026-12-03); not the iX100 |
+| Paired computers (host table) | `USBScanner.readHostTable()`, `scansnip usb hosts` | `pair(hostID:)`, `unpairAll()`, `replaceHosts(with:)`, `scansnip usb hosts --pair`, `--unpair-all` | iX500 (2026-11-30 to 12-01) |
+| Scanner name and password | in the read (`[system] ScannerName`, `password`) | not yet: Home sends `0x1002`, captured | — |
+| Startup-notice port | in the read (`[conn] ReadyNotificationPort`) | not yet: Home sends `0x100A`, captured | — |
+| Wi-Fi mode, the scanner's own access point, reset | in the read (`WifiMode`, `[ap]`) | not planned without a capture; opcodes are never tried blind | — |
+
+All writes go over USB except the power-off time, which a mobile registration can also set over Wi-Fi. Blank-page
+removal, resolution and colour are per scan, not stored.
+
+**Reading.** `readNetworkSetup(listNetworks:)` changes nothing and returns the settings file (`settings`, sections of
+`key=value`), whether the scanner is on its network, the networks it sees and how many computers are paired. The
+scanner's password (`password`) and its Wi-Fi keys (`settings.secret("SecKey", in: "wlan")`, `"ap"` for its own
+access point) come back decoded, so treat the result as secret and never log it. Over Wi-Fi,
+`WiFiScanner.readNetworkSetup(listNetworks:)` reads the same from an iX100 (control command 0x40); there is no host
+table over Wi-Fi. The scanner gives it to any client that knows its password, which is the serial's last four unless
+changed, and the settings file includes the key of the network it joins.
+
+**Network.** `reapplyNetwork()` joins the network the scanner is already set up for again (only a network saved as
+WPA2/AES, or MIX/AUTO as the iX100 saves it; the scanner leaves Wi-Fi for a few seconds): the iX500 and the iX100 each
+came back on Wi-Fi with their settings unchanged. `joinNetwork(ssid:passphrase:)` joins a WPA2/AES network the scanner
+can see, as ScanSnap Home's Wi-Fi settings do: the iX500 joined its own network, another one and an iPhone's hotspot.
+It matches the name whatever its apostrophe or quote style (`Network.named`: an iPhone names its hotspot with `’`,
+which the iX500 listed as `'`) and joins with the name the scanner listed. It takes `WifiMode` 0 (the iX500) or 2
+(automatic, the iX100), and the join carries the authentication and cipher the scanner saved for its network
+(`MIX`/`AUTO` on the iX100), else the network's own. It refuses a passphrase that cannot be WPA2 (8 to 63 printable
+characters) before writing. A wrong passphrase is answered after about 13 s with a failure code, and the scanner keeps
+the wrong key in place of the one that worked (seen in a capture of ScanSnap Home, 2026-11-30). `joinNetwork` then
+re-sends the join of the network the scanner had before and throws `ScannerError.networkJoinFailed(result:restored:)`,
+which says whether the scanner is back on that network (checked on an iX500: `0x1000` after 14 s, then back on its
+network with the right key). `reapplyNetwork()` throws the same error if the scanner cannot rejoin.
+
+**Address.** `setAddressing(_:allowingOtherSubnet:)` switches the scanner between `.dhcp` and
+`.fixed(address:netmask:gateway:)`, as ScanSnap Home's Wi-Fi tool does (`0x1003`). The scanner takes the address at
+once and does not check it, so a fixed address outside its network's subnet leaves it out of reach over Wi-Fi until
+USB sets it back: this refuses one unless `allowingOtherSubnet` is set, and refuses a malformed address, netmask or
+gateway either way. On an iX500 (2026-12-03) its own leased address made fixed, a move to another fixed address
+(answering there about 20 s later), DHCP again, and a refused address outside the subnet all behaved so. A scanner
+moved to a new address is found again by `ScannerDiscovery.locate`, which searches when the remembered address does
+not answer.
+
+**Automatic power-off.** `readPowerOff()` and `setPowerOff(_:)` read and set the iX500's power-off time, over Wi-Fi
+(`E6`, as Home for macOS does) or USB (`SET POWOFF TIME `, as Home for Windows does), with the values Home offers:
+1, 2, 4 or 8 hours, or never. Each was set and put back to 4 h on hardware (2026-12-03). The iX100's values are not
+yet known.
+
+**Pairing.** None is needed to scan: this package registers with the scanner's password. `pair(hostID:)` makes the
+iX500's host table just that one device, which unpairs every other computer, ScanSnap Home's included; see "Things
+worth knowing" above.
+
+**Name and password.** A scanner renamed in ScanSnap Home announces that name instead of `iX500-<serial>`, so its
+factory password cannot be worked out: pass `Configuration.password`. Home writes the name and password together
+(`0x1002`, then the startup-notice port write); the layout is in the protocol notes, and this package does not write
+them yet.
+
+**Recovering.** `recover()` gets a scanner that an earlier session left mid-command answering again, then identifies
+it. It clears halts, reads and drops anything still queued, wakes the scanner, reads any pending sense, then reads
+INQUIRY, the limits and the hardware status. ScanSnap Home's "Recover USB" button sends no USB reset (capture,
+2026-11-30), only its usual find sequence; `recover()` sends that sequence's reads but not its writes. It cannot help a
+scanner that has stopped answering altogether: turn that one off and on. Run on a healthy iX500 (2026-11-30); not yet
+on a scanner left stuck mid-read.
 
 ## Scan information in files (optional)
 

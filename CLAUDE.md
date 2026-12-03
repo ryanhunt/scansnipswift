@@ -1,8 +1,9 @@
 # CLAUDE.md
 
 Guidance for AI coding agents (and humans) working on scansnipswift: Swift packages for Fujitsu/Ricoh ScanSnap
-scanners, for iOS, iPadOS and macOS apps, with no UI. Read README.md for the API,
-docs/PROTOCOL-iX500-WiFi.md before touching Wi-Fi code, and docs/ROADMAP.md for what is next.
+scanners, for iOS, iPadOS and macOS apps, with no UI. Read README.md for the API and its configuration (client
+timeouts, ports, the scanner's stored settings), docs/PROTOCOL-iX500-WiFi.md before touching Wi-Fi code, and
+docs/ROADMAP.md for what is next.
 
 ## Ground rules
 
@@ -40,6 +41,8 @@ Tools/scansnip/.build/debug/scansnip usb scan --model ix100 --out <dir>   # on U
 Tools/scansnip/.build/debug/scansnip usb wifi [--networks]   # iX500's Wi-Fi setup over USB, read only, no secrets
 Tools/scansnip/.build/debug/scansnip usb wifi --reapply      # rejoin its current network (a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb wifi --join <SSID>  # join another network; the user types the passphrase (a write; ask first)
+Tools/scansnip/.build/debug/scansnip usb wifi --dhcp | --fixed <ip> --netmask <m> --gateway <g>   # the scanner's address (a write; ask first)
+Tools/scansnip/.build/debug/scansnip [usb] power-off [--set 1h|2h|4h|8h|never]   # iX500 automatic power-off, Wi-Fi or USB (--set is a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb recover             # drop what a killed session left queued, then identify (no writes)
 Tools/scansnip/.build/debug/scansnip decode-usb captures/<file>.pcapng   # commands in a USB capture
 cd Examples/ScanSnipDemo && xcodegen generate && xcodebuild -project ScanSnipDemo.xcodeproj -target ScanSnipUSBDriver -sdk driverkit build CODE_SIGNING_ALLOWED=NO   # the iPad driver, unsigned
@@ -62,6 +65,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipProtocol/VENSiX100.swift` | iX100 scan settings, the sheet-loaded bit, joining multi-read pages |
 | `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs, window data (colour or grey) and the limits page (`VitalProductData`) |
 | `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
+| `Sources/ScanSnipProtocol/VENSPowerOff.swift` | Automatic power-off: `E6` over Wi-Fi, `GET`/`SET POWOFF TIME ` over USB, the values Home writes |
 | `Sources/ScanSnipProtocol/VENSWiFiTool.swift` | Control command `0x40`: the same setup reads over Wi-Fi (iX100), request and reply framing |
 | `Sources/ScanSnipProtocol/NetworkSetup.swift` | The Wi-Fi setup session over USB (`SETUP NET CMD`, iX500 and iX100): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, the join (`0x1006`, its result code) and the address (`0x1003`, DHCP or fixed); `USBScanner.readNetworkSetup`, `reapplyNetwork`, `joinNetwork` and `setAddressing` send it |
 | `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS), `DriverKitChannel` (iPadOS), the `USBScanner` actor |

@@ -9,11 +9,13 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 
 | | iX500 | iX100 |
 |---|---|---|
-| Wi-Fi, Mac | both sides at 150 dpi (2026-11-30) | automatic, colour, grey, black and white; pages larger than one read (2026-11-27) |
+| Wi-Fi, Mac | both sides at 150 and 300 dpi (2026-11-30, 12-01) | automatic, colour, grey, black and white; pages larger than one read (2026-11-27) |
 | Wi-Fi, iPhone and iPad | not yet checked | scans, including in the background (2026-11-27 to 29) |
 | USB, Mac | both sides, 150 to 600 dpi, grey and black and white made on the device, nine sheets in one job (2026-11-30) | colour, grey and black and white at 150 dpi, and a scan after a halt and cancel with a sheet loaded (2026-11-30, rechecked on main) |
 | USB, iPad (driver) | both sides at 150 and 300 dpi (2026-11-30) | colour, grey, black and white at 150 dpi, colour at 300 and 600 dpi, three sheets in one job (2026-11-29) |
-| Wi-Fi setup | read over USB; re-apply the current network over USB (2026-11-30) | read over Wi-Fi with control command 0x40 (2026-11-30) |
+| Scan button, Wi-Fi standby | button scans, long pages (500 mm), standing by again (2026-11-30 to 12-01) | button scans, in Cloud mode and on battery (2026-11-30 to 12-01); long receipts jam |
+| Setup over USB | read; rejoin; join another network; DHCP or fixed address; pairing; power-off (2026-11-30 to 12-03) | read and rejoin (2026-11-30) |
+| Setup over Wi-Fi | power-off (2026-12-03) | read with control command 0x40 (2026-11-30) |
 
 ## Done
 
@@ -94,6 +96,26 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   --dhcp` / `--fixed`. It refuses a fixed address outside the scanner's current subnet (Home's capture showed the
   scanner taking one and dropping out of reach). Run on an iX500 (2026-12-03): fixed, moved to another fixed
   address, DHCP again, and an address outside the subnet refused; not on the iX100.
+- **The Scan button over Wi-Fi [HW]:** `WiFiScanner.standby(scanOnButton:noticePort:)` registers as a mobile client
+  with a notification port, keeps heartbeats going and scans on event `0x01`; on the iX500 it reads the hardware
+  status after the notice and scans a held button as a long page (500 mm checked). Checked on the iX500 and the iX100
+  (2026-11-30; the iX100 in Cloud mode, on battery, and twice in one session), rechecked after #45 (2026-12-01): a
+  button scan, standing by again, and the release on Ctrl-C. The demo app's "Scan with the scanner's button" does it
+  (iPhone 15 Pro with the iX100, 2026-11-30); `scansnip listen --scan`.
+- **Who holds the scanner [HW]** (2026-12-01 to 03): `WiFiScanner.owner()` (registers and releases at once, and never
+  over a paired holder) and `VENS.Announcement.holder` from discovery: free, a mobile registration, ScanSnap Home on
+  USB (`.computerOnUSB`), a paired host (state 4, this package's pairing and ScanSnap Home for Windows over Wi-Fi). A
+  Wi-Fi standby takes the button from a computer on USB, and a mobile registration takes the scanner from a paired
+  host; Home takes a free scanner back 0.5 s to over 30 s later. `ScanSnapHome.runningOnThisMac()`; `scansnip owner`.
+  Notice `0x11` is the scanner being taken (byte 17: `00` USB, `01` a mobile registration); `standby` ends with
+  `ScannerError.taken(by:)` and sends no release (2026-12-03).
+- **Wi-Fi network and pairing over USB [HW]** (iX500, 2026-11-30 to 12-01): `USBScanner.joinNetwork(ssid:passphrase:)`
+  and `scansnip usb wifi --join` joined the scanner's own network, another one and an iPhone's hotspot; a wrong
+  passphrase answered `0x1000` and was followed by a rejoin of the network it had before
+  (`ScannerError.networkJoinFailed(result:restored:)`). Pairing a device without ScanSnap Home:
+  `readHostTable()`, `replaceHosts(with:)`, `pair(hostID:)`, `unpairAll()`; the iX500 holds one paired computer, and a
+  device paired so registers over Wi-Fi as that host (`Configuration.pairedHostID`). `USBScanner.recover()` and
+  `scansnip usb recover`, run on a healthy iX500.
 - **Tools and CI:** the `scansnip` tool for hardware checks, `scansnip decode-usb` for USB captures; CI runs
   `swift test` on macOS and an iOS Simulator build.
 
@@ -103,23 +125,7 @@ In rough order of what an app needs most.
 
 1. **The iX100 getting stuck on USB [HW]** (see Done): catch it with `--trace` if it happens again; recheck the
    iX100 on the iPad on main.
-2. **The Scan button [HW]:** over Wi-Fi, `WiFiScanner.standby(scanOnButton:)` (experimental) works on the iX500
-   and the iX100 (2026-11-30, the iX100 in Cloud mode); the iX100 also on battery and twice in one
-   session; holding the iX500's button scans a long page (500 mm checked). The demo app's "Scan with the
-   scanner's button" does it (checked on an iPhone 15 Pro with the iX100, 2026-11-30). Rechecked on both after #45's standby fixes (2026-12-01): a button scan, standing by again,
-   and the release on Ctrl-C; a stop mid-status-read and a scanner on a new address are simulator-tested only. Still to do: the
-   iX100 with long paper: a 37 cm+ receipt jammed (3/80/01) for this package and for the iOS app alike, with the
-   same settings (the iX500 scans it whole); a long sheet of ordinary paper is not yet tried. Over USB, hardware-status polling (byte 4, mask 0x21 on the iX500, per Scan). Who holds the scanner: `WiFiScanner.owner()`
-   and `ScanSnapHome.runningOnThisMac()` (2026-12-01), checked free and held by a mobile registration on both; ScanSnap Home on the iX500's and
-   iX100's USB (`.computerOnUSB`) checked, and a Wi-Fi standby takes the button from it; a paired holder (state 4) seen on the iX500
-   with this package's own pairing (`USBScanner.pair`), and a mobile standby takes the scanner and the button from it.
-   ScanSnap Home for Windows held it over Wi-Fi (state 4) and lost the
-   button to a mobile standby the same way, taking the scanner back once free. Home for macOS (4.2.0, macOS 27.2.1) failed to connect over
-   Wi-Fi on a Mac with ScanSnap data from earlier installs, and connected once that was moved aside (2026-12-03). Home takes a free scanner back anywhere from 0.5 s to over 30 s after a release
-   (2026-12-02). Still to check: the notice `0x11` a paired client got once (2026-12-01); not brought by a paired
-   registration, any host-table write, paper in the feeder or a power-off write (2026-12-03), so its cause is unknown; the
-   iX100's pairing, and a lapsed reservation.
-3. **Shipping on iOS:**
+2. **Shipping on iOS:**
    - whether a TestFlight or App Store build can broadcast without the multicast entitlement. Apple documents
      that it cannot (Apple DTS: "sending or receiving multicast or broadcast traffic requires the multicast
      entitlement", enforced for BSD sockets since iOS 16), yet a development build on iOS 27.2.1 could. Request
@@ -128,27 +134,25 @@ In rough order of what an app needs most.
    - Apple's DriverKit USB Transport grant for vendor ID `0x04C5`, which TestFlight and the App Store need for the
      iPad driver; expect Apple to ask for PFU's authorisation;
    - CI building the demo app.
-4. **Wi-Fi setup, the rest [HW].** A wrong network or key cuts the scanner off, so go in stages and **never try
-   opcodes blind** (the opcode space includes resets and mode changes):
-   - joining another network: `USBScanner.joinNetwork(ssid:passphrase:)` and `scansnip usb wifi --join` exist
-     (2026-11-30), built from ScanSnap Home's joins; after a wrong passphrase (result `0x1000`, the wrong key saved
-     anyway) it rejoins the network it had before. Checked on the iX500 (2026-11-30): the right passphrase joined,
-     and a wrong one answered `0x1000` and was followed by a successful rejoin; another network and an iPhone's
-     hotspot joined too. Still to run: the iX100;
-   - `USBScanner.recover()` and `scansnip usb recover` (drop what an earlier session left queued, then identify
-     the scanner; what "Recover USB" in Home amounts to): run on a healthy iX500 (2026-11-30); still to run on a
-     scanner left stuck mid-read;
-   - pairing a Mac without ScanSnap Home: `USBScanner.readHostTable()` and `replaceHosts(with:)` (`CLR`, then `REG`
-     for each) exist. the iX500 holds one paired computer: `REG` without `CLR`, and a second `REG` after
-     one, are refused (`ff 00`, table unchanged; 2026-11-30). Pairing a Mac therefore unpairs the other. `USBScanner.pair(hostID:)` and registering over Wi-Fi as that paired
-     host (`Configuration.pairedHostID`) work on the iX500 (2026-12-01); a mobile registration takes the scanner from it;
-   - not done yet: the iX100's setup over USB, and 0x40 on the iX500; an iPhone setting up an iX100 through its own
-     network, iOS having no USB;
-   - still to capture: the ScanSnap iOS app's setup and the Mac Wi-Fi tool, changing the mode (`WifiMode`, the
-     scanner's own access point), and an iX100.
+3. **The scanner's remaining settings [HW]**, each from a capture already taken (docs/PROTOCOL-iX500-WiFi.md, "ScanSnap
+   Home's Wi-Fi tool over USB"), never by trying opcodes:
+   - the scanner's name and password (`SETUP NET CMD 0x1002`, which Home sends with `0x100A` after it), so an app can
+     rename a scanner and then register with the new password;
+   - the startup-notice port (`0x100A`, the settings file's `ReadyNotificationPort`);
+   - the iX100: joining a network, a fixed address, and its power-off values (`EB` battery save is a guess);
+   - still to capture: the ScanSnap iOS app's setup, the Mac Wi-Fi tool, changing the mode (`WifiMode`, the scanner's
+     own access point); `0x40` on the iX500; an iPhone setting up an iX100 through its own network, iOS having no USB;
+   - consumable counters (`D9` over Wi-Fi, `READ COUNT` over USB): which of the three is which.
+4. **The Scan button, what is left [HW]:** the iX100 with long paper (a 37 cm+ receipt jammed with 3/80/01 for this
+   package and the iOS app alike; a long sheet of ordinary paper not yet tried); button polling over USB (hardware
+   status byte 4, mask 0x21 on the iX500, per Scan); notice `0x11`'s reasons `02` and `03`, and whether a mobile holder
+   gets it when USB takes the scanner; the iX100's pairing; a lapsed reservation; a stop mid-status-read and a scanner
+   on a new address (simulator-tested only).
 5. **Checks still to run on existing code [HW]:**
-   - the iX500 over Wi-Fi at 200, 300 and 600 dpi, a side larger than one read, and from an iPhone or iPad;
+   - the iX500 over Wi-Fi at 200 and 600 dpi, a side larger than one read, and from an iPhone or iPad;
    - the iX500 on the iPad at 200 and 600 dpi, and several sheets in one job;
+   - `recover()` on a scanner left stuck mid-read;
+   - a fixed address with a gateway that does not exist;
    - a stop asked for while waiting winning over a sheet loaded in the same poll (#32);
    - the iX500's Wi-Fi sessions: compare a discovery reply and a registration with the parsers (redact serial,
      MAC, host ID and IP), whether `VENS.hostID(mac:)` from en1 and a made-up client MAC are accepted, and how long
