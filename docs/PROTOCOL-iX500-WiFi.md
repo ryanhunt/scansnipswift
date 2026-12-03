@@ -1169,5 +1169,5 @@ discovery then read no holder (state 1); nothing else reached it.
 So the 2026-12-01 notice (reason `01`, 3.8 s after a paired registration) was a mobile registration taking the
 scanner; what made it is not recorded. Reasons `02` and `03` were not seen (ScanSnap Cloud or another paired host are
 guesses), nor whether a mobile holder gets `0x11` when USB takes it. `VENS.Notice.Event.taken(by:)` parses it;
-`WiFiScanner.standby` reports it and does nothing else yet, so a standby that was taken keeps sending heartbeats for
-a reservation it no longer has.
+`WiFiScanner.standby` reports it, stops its heartbeats and ends with `ScannerError.taken(by:)`, sending no release
+(the reservation is the other client's now).

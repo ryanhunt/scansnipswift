@@ -930,6 +930,13 @@ do {
         print(usage)
         exit(2)
     }
+} catch ScannerError.taken(let taker) {
+    let who = switch taker {
+    case .usb: "a computer over USB"
+    case .mobileRegistration: "a mobile registration"
+    case .other(let reason): "reason \(reason)"
+    }
+    fail("another client took the scanner (\(who)); this one no longer holds it")
 } catch let error as ScannerError {
     fail("\(error)")
 } catch {

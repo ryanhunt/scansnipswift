@@ -371,6 +371,10 @@ final class ScanModel: ObservableObject {
                     }
                 }
             }
+        } catch ScannerError.taken(let taker) {
+            // The other client holds it now; nothing was released from here.
+            await client.waitUntilIdle()
+            return write("Another client took the scanner (\(taker)); standing by ended")
         } catch {
             write("Standing by ended: \(error)")
         }

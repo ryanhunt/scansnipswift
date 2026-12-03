@@ -485,6 +485,8 @@ public actor WiFiScanner {
     /// While standing by, other computers and phones get "busy" (-4) from the scanner. Also listens on
     /// `VENS.startupNoticePort` for the lid-opened notice, when that port is free, and registers again on it.
     /// Pass 0 for `noticePort` to use any free port. Not while a scan runs (`ScannerError.alreadyScanning`).
+    /// When another client takes the scanner (a phone, or ScanSnap Home over USB), the stream reports that notice
+    /// and ends with `ScannerError.taken(by:)`, without sending a release.
     ///
     /// Checked on the iX500 (firmware 0U00) and the iX100 (0V00, in ScanSnap Cloud mode) on 2026-11-30: both send
     /// the Scan-button notice to this mobile registration, on any port it names, and a scan started by it worked at
@@ -588,6 +590,11 @@ public actor WiFiScanner {
                     // The scanner was off, so its registration is gone; it may take a moment to answer.
                     try await registerAgain(password: password, notificationPort: listener.port)
                     continuation.yield(.registeredAgain)
+                case .taken(let taker):
+                    // The reservation now belongs to the other client: a release from here must not reach it,
+                    // and heartbeats keep nothing (iX500, 2026-12-03). The heartbeat stops below.
+                    registered = false
+                    throw ScannerError.taken(by: taker)
                 default:
                     break
                 }

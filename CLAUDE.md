@@ -107,7 +107,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   answers `80 00`, which is success (byte 0 & 0x7F).
 - **Notice `0x11` means the scanner was taken** (iX500, 2026-12-03): sent to the holder's notification port the
   moment another client takes it; byte 17 says who (`00` USB, `01` a mobile registration; `VENS.Notice.Event.taken`).
-  ScanSnap Home's Wi-Fi framework names every notice (`ReleaseForForceRelease` for this one; table in the protocol
+  `standby` then ends with `ScannerError.taken` and sends no release. ScanSnap Home's Wi-Fi framework names every notice (`ReleaseForForceRelease` for this one; table in the protocol
   notes). It cost several rounds of guessing (host table, paper, power-off) before the names were read from Home.
 - **Register before any other control command, and always end a job.** The iX100 closes a status request
   sent before registering. A job released without `D6` leaves it answering −4 (busy) to everyone until it is

@@ -252,6 +252,7 @@ actor SimulatedScanner {
             stream.inbound.append(VENS.bigEndian(UInt32(20)) + VENS.magic + VENS.bigEndian(status)
                                   + [0, 6, 0, 0, 0, 0, 0, 0])
         case _ where mac != registeredMAC:
+            if command == VENS.ControlCommand.release.rawValue { events.append("release, not the holder") }
             stream.closeFromScanner()
         case VENS.ControlCommand.release.rawValue:
             events.append("release")
@@ -519,13 +520,21 @@ actor SimulatedScanner {
 
     /// Sends a notice three times, as the scanner does: the Scan button and lid closed to the registered host's
     /// notification port, lid opened to the start-up port.
-    func sendNotice(_ event: UInt32, from sender: [UInt8] = [192, 0, 2, 20]) {
+    /// `reason` is byte 17, which only event `0x11` uses.
+    func sendNotice(_ event: UInt32, from sender: [UInt8] = [192, 0, 2, 20], reason: UInt8 = 0) {
         noticeCounter &+= 1
         let port = event == 0x21 ? VENS.startupNoticePort : notificationPort
         guard let port, let listener = noticeListeners[port] else { return }
-        var notice = VENS.bigEndian(UInt32(48)) + VENS.magic + VENS.bigEndian(event) + [0, 0, 0, 0, noticeCounter]
+        var notice = VENS.bigEndian(UInt32(48)) + VENS.magic + VENS.bigEndian(event) + [0, 0, 0, 0, noticeCounter, reason]
         notice += [UInt8](repeating: 0, count: 48 - notice.count)
         for _ in 0..<3 { listener.queue.push(notice + sender) }
+    }
+
+    /// Another client takes the scanner from the registered host, which gets event `0x11` with `reason` (`01` for a
+    /// mobile registration), as the iX500 sends it (2026-12-03).
+    func takeOver(reason: UInt8) {
+        holdForAnotherClient(ip: [192, 0, 2, 30])
+        sendNotice(0x11, reason: reason)
     }
 
     /// The scanner was turned off and on: the registration is gone.
