@@ -878,8 +878,9 @@ Over Wi-Fi (`--paired`: reserve mode 0, that host ID, the same MAC as client MAC
 
 - A registration with another host ID was refused −7 (unknown host).
 - With the paired ID it was accepted, and discovery read **state `00000004`** with the Mac's IP: ScanSnack's
-  ScanSnap Home state, now seen (`Holder.Kind.pairedHost`). The paired client got an unexplained notice 3.8 s after
-  registering, before anything else touched the scanner: event `0x11`, byte 9 `01` (counter 6).
+  ScanSnap Home state, now seen (`Holder.Kind.pairedHost`). The paired client got a notice 3.8 s after
+  registering: event `0x11` with `01` at byte 17 (counter 6), unexplained then. It means a mobile registration took
+  the scanner (see "Notice `0x11`: the scanner was taken" below).
 - **A mobile registration takes the scanner from a paired host.** `scansnip info` (mobile, another MAC) was accepted
   while the paired client held it; after its release discovery read `00000001`, no holder, though the paired client
   was still sending heartbeats. The reverse does not happen: while a mobile registration held it (state `00000003`),
@@ -1009,7 +1010,9 @@ feeder, left about 5 s and taken out brought no notice at all. Nor does an empty
 bytes, count 0), Home's ID paired again (24 bytes, count 1), then a paired registration as Home, 45 s, no notice.
 
 **Where `0x11` stands:** not a paired registration, not a rewritten, changed or newly filled host table, not paper
-in the feeder, and not a power-off write by Home (next section). What caused it on 2026-12-01 is still unknown.
+in the feeder, and not a power-off write by Home (next section). Settled later the same day: `0x11` means another
+client took the scanner (see "Notice `0x11`: the scanner was taken"). "Byte 9" above counts from byte 8 as `listen`
+prints it, so it is byte 17, the reason.
 
 ### ScanSnap Home's Scanner settings over Wi-Fi (2026-12-03)
 
@@ -1128,3 +1131,43 @@ answered `00`, is still not known.
 **Checked on hardware** (`scansnip usb power-off --set`, iX500 firmware 0U00, 2026-12-03): read `10 00`, set 1 h
 (`SET POWOFF TIME ` with `04 1e`, status good), read back `04 1e`; then set 4 h (`10 1e`) and read back `10 1e`. The
 setting ended where it started, 4 h, now with byte 1 `1e` as Home leaves it.
+
+### Notice `0x11`: the scanner was taken (2026-12-03)
+
+**ScanSnap Home's names for the notices.** In ScanSnap Home 4.2.0 for macOS, the Wi-Fi framework
+(`SsSvcPCWIFIFrmwk.framework`, `-[SsSvcPCWIFISCTriggerController triggerTransceiverProcess]`, read as disassembly;
+facts only) logs each notice by name. It reads the 48 bytes as data size (0), key `VENS` (4), command code (8, the
+event), SensorCondition1 and 2 (12, 13), operationPanelCondition1 and 2 (14, 15) and SequenceID (16, our counter):
+
+| Event | Home's name | Seen here |
+|---|---|---|
+| `0x01` | StartScan | Scan button, press or hold |
+| `0x10000001` | StartScanLGSW | no; perhaps a long press on another model (the iX500 sends `0x01` for a hold) |
+| `0x10` | ReleaseForPowerDown | lid closed |
+| `0x11` | ReleaseForForceRelease | another client took the scanner (below) |
+| `0x20` | BeforeLot6Timeout | no |
+| `0x21` | PowerOn | lid opened |
+| `0x22` | BeforeBatterySaveMode | no |
+| `0x23` | HostIDRegist | no; the host-table writes above sent nothing |
+| `0x30` | ProfileUpdate | no; matches the iX1500's notice after profile writes |
+
+For `0x11` only, Home reads **byte 17** as a reason: 0 to 3 become `0x00010011`, `0x00020011`, `0x00100011` and
+`0x00110011`, anything else stays `0x11`, and each reaches the app as its own callback (3 to 7). In every case Home
+first stops its heartbeats and all work: it no longer holds the scanner. For the iX500 (not `ssNR` or `V2ss`) it
+does this the same way for each reason.
+
+**On hardware** (iX500, firmware 0U00, ScanSnap Home quit on both computers): this Mac paired over USB (`scansnip
+usb hosts --pair`, which unpaired the Windows PC), then held the scanner as the paired host with `scansnip listen
+--paired`, and 10 s later something else took it. Each time the paired client got one `0x11` within 0.1 s, and
+discovery then read no holder (state 1); nothing else reached it.
+
+| What took it | Bytes 8-17 | Reason (byte 17) |
+|---|---|---|
+| A mobile registration (`scansnip info`, another MAC) | `00 00 00 11 00 00 00 00 02 01` | `01` |
+| A USB session (`scansnip usb hosts`, a read) | `00 00 00 11 00 00 00 00 03 00` | `00` |
+
+So the 2026-12-01 notice (reason `01`, 3.8 s after a paired registration) was a mobile registration taking the
+scanner; what made it is not recorded. Reasons `02` and `03` were not seen (ScanSnap Cloud or another paired host are
+guesses), nor whether a mobile holder gets `0x11` when USB takes it. `VENS.Notice.Event.taken(by:)` parses it;
+`WiFiScanner.standby` reports it and does nothing else yet, so a standby that was taken keeps sending heartbeats for
+a reservation it no longer has.

@@ -114,6 +114,14 @@ private func announcement(name: String = "iX500-A0XX012345", hostID: [UInt8] = [
         #expect(VENS.Notice(notice)?.event == .lidClosed)
         notice[11] = 0x21
         #expect(VENS.Notice(notice)?.event == .lidOpened)
+        // Event 0x11 as the iX500 sent it when a USB session took it (2026-12-03): reason 00 at byte 17.
+        notice[11] = 0x11
+        #expect(VENS.Notice(notice)?.event == .taken(by: .usb))
+        notice[17] = 0x01  // a mobile registration took it
+        #expect(VENS.Notice(notice)?.event == .taken(by: .mobileRegistration))
+        notice[17] = 0x03
+        #expect(VENS.Notice(notice)?.event == .taken(by: .other(3)))
+        notice[17] = 0
         notice[11] = 0x55
         #expect(VENS.Notice(notice)?.event == .other(0x55))
         #expect(VENS.Notice(Array(notice.prefix(40))) == nil)
