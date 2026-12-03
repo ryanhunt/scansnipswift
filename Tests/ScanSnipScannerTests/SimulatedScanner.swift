@@ -38,6 +38,9 @@ actor SimulatedScanner {
     private(set) var stuck = false
 
     var model = "ScanSnap iX100"
+    /// The automatic power-off bytes `E6` reads and writes: the iX500's 4-hour default as seen (2026-12-03); the iX100
+    /// answered zeros.
+    private(set) var powerOff: [UInt8] = [0x10, 0x1E, 0, 0]
     var batteryPercent: UInt8 = 0x64
     var pagesScanned: UInt32 = 206
     var serial = "A0XX012345"
@@ -451,6 +454,13 @@ actor SimulatedScanner {
             data.replaceSubrange(16..<32, with: product)
             data.replaceSubrange(32..<36, with: Array("0V00".utf8))
             reply(0, data)
+        case 0xE6 where cdb.count >= 8 && cdb[2] == 1:
+            events.append("E6 read")
+            reply(0, isIX500 ? powerOff : [0, 0, 0, 0])
+        case 0xE6 where cdb.count >= 8 && cdb[2] == 0 && output.count == 4:
+            events.append("E6 write")
+            powerOff = output
+            reply(0)
         case 0xD9:
             events.append("D9")
             let count = VENS.bigEndian(pagesScanned)

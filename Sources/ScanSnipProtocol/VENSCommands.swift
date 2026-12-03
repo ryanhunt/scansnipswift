@@ -31,6 +31,10 @@ extension VENS {
         /// Page counters, 0x20 bytes back: three u32 and 20 reserved bytes. ScanSnap Manager calls it GET
         /// CONSUMABLES INFO; see `VENS.PageCounters`.
         public static let counters: [UInt8] = [0xD9, 0, 0, 0, 0x20, 0]
+        /// Read the automatic power-off setting, 4 bytes back (`VENS.PowerOff`). As ScanSnap Home sends it.
+        public static let getPowerOff: [UInt8] = [0xE6, 0, 1, 0, 0, 0, 0, 4]
+        /// Write the automatic power-off setting: 4 bytes out (`VENS.PowerOff.writing(_:)`). As ScanSnap Home sends it.
+        public static let setPowerOff: [UInt8] = [0xE6, 0, 0, 0, 0, 4, 0, 0]
     }
 
     /// Bytes asked for per image read. A whole 300 dpi colour side has fitted in one read so far.

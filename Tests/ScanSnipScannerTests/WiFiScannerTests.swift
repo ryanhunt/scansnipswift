@@ -173,6 +173,14 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         await #expect(throws: ScannerError.noSheet) { try await collect(wifi.scan()) }
     }
 
+    @Test func powerOffIsNotWrittenToAnIX100() async throws {
+        let scanner = SimulatedScanner()
+        let wifi = try await client(scanner)
+        #expect(try await wifi.readPowerOff().bytes == [0, 0, 0, 0])
+        await #expect(throws: ScannerError.unsupportedModel("ScanSnap iX100")) { try await wifi.setPowerOff(.oneHour) }
+        #expect(await scanner.events == ["register", "status", "E6 read", "release"])
+    }
+
     @Test func readNetworkSetupReadsOverControlCommand0x40AndReleases() async throws {
         let scanner = SimulatedScanner()
         let wifi = try await client(scanner)

@@ -230,7 +230,7 @@ pages: on the computer over USB, on the scanner over Wi-Fi".)
 | Counters | `d9 00 00 00 20 00` | u32 total pages, then two u32 (UNVERIFIED: pick and brake roller) |
 | Firmware modules | `e7 00 00 00 00 00 00 50 00 00` | firmware (`0U00`), module versions |
 | Serial | `e7 00 01 00 00 00 00 0c 00 00` | u32 number, then the letters around zero padding |
-| Auto power-off | `e6 00 01 00 00 00 00 04` | 4 B; `10 1e 00 00` observed. UNVERIFIED: byte 1 in minutes |
+| Auto power-off | `e6 00 01 00 00 00 00 04` | 4 B; byte 0 the time in 15-minute steps, bit 7 for Never (below) |
 | Battery save | `eb 00 01 00 00 00 00 04` | 0 (no battery) |
 
 Not supported on the iX500 (sense 5/20/00): `dd` (read time) and the `dc` host-ID commands of newer models.
@@ -245,7 +245,7 @@ product `ScanSnap iX500  `. The serial number is then only in the discovery name
 2. Images larger than one read (0x300000 B): the client repeats the read, never observed.
 3. Labels of the second and third counters.
 4. Sense texts other than 3/80/01 and 3/80/03.
-5. The E6 power-off block: whether byte 1 is minutes and what byte 0 (0x10) means.
+5. The E6 power-off block: byte 0 is answered (see "ScanSnap Home's Scanner settings over Wi-Fi"); byte 1 (`0x1e`) is not.
 6. The one-byte image index after 128 sheets in one job (the client wraps it at 256).
 7. Discovery state 2: seen only while connected over USB; other meanings unknown.
 8. Whether renaming the scanner changes its discovery name (offset 40) and so hides the serial number.
@@ -986,3 +986,68 @@ and opened again, then left alone for 37 s after it connected:
   `0x30` to UDP 53220 after each accepted write, and once event `0x11` to the client's notification port with the IP
   and MAC fields zero; ScanSnack does not know what either means. Both sightings followed a change to what the scanner
   stores, which fits the guess above; neither proves it.
+
+### A paired registration with nothing changed: no notice `0x11` (2026-12-03)
+
+ScanSnap Home quit (menu bar Quit; closing its window left it holding the scanner, state 4), the iX500 (firmware 0U00)
+free (state 1). `scansnip listen --paired` with the Mac's `en1` address, so Home's own host ID, the table unchanged
+since Home paired: accepted, and in 45 s nothing reached notification port 55265; released cleanly (state 1 again).
+So a paired host's registration alone does not bring `0x11`, matching Home's reconnect.
+
+Then the host table rewritten over USB with the same single host (`scansnip usb hosts --pair` with the same address:
+`CLR`, then `REG`; 24 bytes, count 1, before and after), and the same paired registration over Wi-Fi a second later:
+accepted, and again nothing in 45 s. So writing the table is not enough when its contents stay the same.
+
+Then the table changed to a new host ID (a made-up locally administered address), a paired registration as that host,
+then back to Home's ID and a registration as Home: each accepted, each 45 s with no notice, the scanner free after each
+release, and Home's pairing left as it was. **So a change to the host table does not bring `0x11` either**, and the
+guess above is wrong for the iX500. What else happened in the 3.8 s on 2026-12-01 is not recorded. The notice's event
+word was `0x11` with byte 9 `01` (the button's is `00 00 00 01` at bytes 8-11), and `0x10` is the lid closing, so `0x11` may be
+another sensor event. Paper is not it: standing by as the paired host for 90 s while a blank sheet was put in the
+feeder, left about 5 s and taken out brought no notice at all. Nor does an empty table: emptied (`--unpair-all`, 8
+bytes, count 0), Home's ID paired again (24 bytes, count 1), then a paired registration as Home, 45 s, no notice.
+
+**Where `0x11` stands:** not a paired registration, not a rewritten, changed or newly filled host table, not paper
+in the feeder, and not a power-off write by Home (next section). What caused it on 2026-12-01 is still unknown.
+
+### ScanSnap Home's Scanner settings over Wi-Fi (2026-12-03)
+
+A capture on the Mac (`tcpdump` on the Wi-Fi interface, the scanner's address only) of Home 4.2.0 holding the iX500
+(firmware 0U00) over Wi-Fi as its paired host, while Preferences > Scanner's Details, consumable status and automatic
+power-off windows were opened, and the power-off time was set to 1 h, 2 h, 4 h, 8 h, Never and back to 4 h.
+
+**Automatic power off** is `E6` on the scan channel, an 8-byte CDB:
+
+| | CDB | Data |
+|---|---|---|
+| Read | `e6 00 01 00 00 00 00 04` | 4 bytes in |
+| Write | `e6 00 00 00 00 04 00 00` | 4 bytes out |
+
+Home reads, then writes all four bytes back with byte 0 changed; each write answered GOOD with no data. Home offered
+1, 2, 4 and 8 hours and Never for the iX500 (no minute values):
+
+| Setting | Bytes |
+|---|---|
+| 1 h | `04 1e 00 00` |
+| 2 h | `08 1e 00 00` |
+| 4 h (the default, and what was there) | `10 1e 00 00` |
+| 8 h | `20 1e 00 00` |
+| Never, set from 8 h | `a0 1e 00 00` |
+
+So byte 0's low seven bits are the time in 15-minute steps and bit 7 turns power-off off. Never was set only from 8 h,
+so whether Home keeps the earlier time under bit 7 or always sends `a0` is not known; this package sends `a0` for
+Never, the value seen. Byte 1 stayed `0x1e` (30) throughout; what it is is not known. Home also read and wrote the
+value back unchanged (`10 1e 00 00`) when it connected. Over USB, `GET POWOFF TIME ` answers the first two bytes
+(`10 1e`); the USB write has not been captured.
+
+This package does the same (`WiFiScanner.readPowerOff()`, `setPowerOff(_:)`, `scansnip power-off --set`), as a mobile
+registration with Home quit: it read 4 h (`10 1e 00 00`), set 2 h (`08 1e 00 00`, read back the same in a new session),
+then set 4 h again (2026-12-03, firmware 0U00). A mobile registration may write it; no pairing is needed.
+
+**Consumable status** read `D9` (three u32, `0x0d5b` = 3419 each) several times while the window was open, and Home
+showed 3419 for both the total page count and the roller set count. With all three equal, which is which is not
+shown; a reset would tell, but loses the roller count. **Details** brought nothing new on the wire.
+
+No notice of any kind reached the Mac during the capture: no `0x11` to the notification port and no `0x30` to 53220,
+so on the iX500 a power-off write does not bring them as profile writes did on the iX1500. Home polled the status
+request (control `0x30`), answered with status word 3 each time.

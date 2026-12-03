@@ -167,6 +167,18 @@ import ScanSnipProtocol
         #expect(await scanner.events.isEmpty)
     }
 
+    @Test func powerOffIsReadAndSetAsHomeDoes() async throws {
+        let scanner = await iX500([])
+        let wifi = try await client(scanner)
+        #expect(try await wifi.readPowerOff().choice == .fourHours)
+        let change = try await wifi.setPowerOff(.never)
+        #expect(change.before.bytes == [0x10, 0x1E, 0, 0])
+        #expect(change.after.bytes == [0xA0, 0x1E, 0, 0])
+        #expect(await scanner.powerOff == [0xA0, 0x1E, 0, 0])
+        #expect(await scanner.events == ["register", "status", "E6 read", "release",
+                                         "register", "status", "E6 read", "E6 write", "E6 read", "release"])
+    }
+
     @Test func infoIsReadFromAnIX500() async throws {
         let scanner = await iX500([])
         let info = try await client(scanner).readInfo()
