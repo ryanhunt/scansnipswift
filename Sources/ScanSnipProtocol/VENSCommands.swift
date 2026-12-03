@@ -155,12 +155,26 @@ extension VENS {
             self.removesBlankPages = removesBlankPages
         }
 
-        public var isValid: Bool { Self.resolutions.contains(resolution) }
+        /// A resolution the iX500 takes, and not blank-page removal at 600 dpi: with byte 8 `E0` at 600 dpi the
+        /// first read waited 45 s, came back empty, and the scanner dropped off Wi-Fi until it was power-cycled
+        /// (firmware 0U00, 2026-12-04, from a Mac and an iPhone, three times); the same scan with `80` worked.
+        public var isValid: Bool { invalidReason == nil }
+
+        /// Why these parameters cannot be sent, or nil if they can.
+        public var invalidReason: String? {
+            if !Self.resolutions.contains(resolution) {
+                return "a resolution of \(resolution) dpi (the iX500 takes 150, 200, 300 or 600)"
+            }
+            if removesBlankPages && resolution == 600 {
+                return "blank-page removal at 600 dpi (it stops the iX500's Wi-Fi until it is turned off and on)"
+            }
+            return nil
+        }
     }
 
     /// `setPreReadMode` data:`u16 dpi x | u16 dpi y | u32 width | u32 height | 05`, padded to 32 bytes.
     public static func windowBlock(_ parameters: ScanParameters) -> [UInt8] {
-        precondition(parameters.isValid, "Unsupported resolution \(parameters.resolution)")
+        precondition(parameters.isValid, "Unsupported: \(parameters.invalidReason ?? "")")
         let dpi = UInt16(parameters.resolution)
         let size = parameters.pageSize.size
         let block = bigEndian(dpi) + bigEndian(dpi) + bigEndian(size.width) + bigEndian(size.height) + [0x05]
@@ -170,7 +184,7 @@ extension VENS {
     /// `setParameters` data: 32 bytes of scan parameters, then a 48-byte window descriptor.
     /// The colour / 300 dpi / automatic block matches ScanSnap Home's byte for byte (per ScanSnack's captures).
     public static func parameterBlock(_ parameters: ScanParameters) -> [UInt8] {
-        precondition(parameters.isValid, "Unsupported resolution \(parameters.resolution)")
+        precondition(parameters.isValid, "Unsupported: \(parameters.invalidReason ?? "")")
         let dpi = parameters.resolution
         let automatic: UInt8 = [.automatic, .longPage].contains(parameters.pageSize) ? 1 : 0
         var block = [UInt8](repeating: 0, count: 32)

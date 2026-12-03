@@ -72,6 +72,9 @@ actor SimulatedScanner {
     /// The image indexes of the reads, in order, "F0" for the front of index 0, "B1" for the back of index 1.
     private(set) var duplexReads: [String] = []
     private var isIX500: Bool { model == "ScanSnap iX500" }
+    /// How many of the last `duplexSheets` the iX500 has already picked: they have left its feeder sensor, which
+    /// reads empty once only those are left, though a feed still scans them (iX500 over Wi-Fi, 2026-12-04).
+    var sheetsPickedAhead = 0
     /// The iX500's next feed answers 3/80/01 (a jam).
     var jamOnFeed = false
     /// Hardware status byte 4 on the iX500: `01` after a press of the Scan button, `21` after a hold.
@@ -125,6 +128,10 @@ actor SimulatedScanner {
 
     func setDuplexSheets(_ sheets: [(front: [UInt8], back: [UInt8])]) {
         duplexSheets = sheets
+    }
+
+    func setSheetsPickedAhead(_ count: Int) {
+        sheetsPickedAhead = count
     }
 
     func setSerial(_ serial: String) {
@@ -349,7 +356,7 @@ actor SimulatedScanner {
         case 0xC2 where isIX500:
             statusPolls += 1
             var status = [UInt8](repeating: 0, count: 32)
-            status[3] = duplexSheets.isEmpty ? 0x80 : 0
+            status[3] = duplexSheets.count > sheetsPickedAhead ? 0 : 0x80
             status[4] = buttonByte
             reply(0, status)
         case 0xE9:

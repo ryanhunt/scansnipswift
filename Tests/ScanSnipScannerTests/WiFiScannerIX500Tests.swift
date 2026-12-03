@@ -37,6 +37,18 @@ import ScanSnipProtocol
         return pages
     }
 
+    /// The iX500 picks the next sheet while it reads one, so the last sheet can leave the feeder sensor before the
+    /// sheet before it is read (iX500 over Wi-Fi, 2026-12-04: the job ended with the third sheet left half picked).
+    @Test func aSheetAlreadyPickedIsStillScanned() async throws {
+        let scanner = await iX500([(front1, back1), (front2, back2)])
+        await scanner.setSheetsPickedAhead(1)
+        let client = try await client(scanner)
+        let pages = try await collect(await client.scan(VENS.ScanParameters(resolution: 300)))
+        await client.waitUntilIdle()
+        #expect(pages.map { [UInt8]($0.data) } == [front1, back1, front2, back2])
+        #expect(await scanner.duplexReads == ["F0", "B1", "F2", "B3"])
+    }
+
     @Test func bothSidesOfEachSheetComeInOneJob() async throws {
         let scanner = await iX500([(front1, back1), (front2, back2)])
         let client = try await client(scanner)
@@ -54,7 +66,7 @@ import ScanSnipProtocol
         #expect(events.filter { $0 == "D5" }.count == 1)
         let start = try #require(events.firstIndex(of: "D5"))
         #expect(Array(events[start...(start + 3)]) == ["D5", "D8", "E9(32)", "D4(80)"])
-        #expect(events.filter { $0 == "E0" }.count == 2)
+        #expect(events.filter { $0 == "E0" }.count == 3)
         #expect(events.contains("info#1") && events.contains("info#3"))
         // The end of the job goes on a new connection, never the job's own (which would not be answered), and
         // is answered there; then the release.

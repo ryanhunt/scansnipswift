@@ -163,16 +163,16 @@ public actor WiFiScanner {
     /// then back (`includeBacks` false drops the backs; the scanner reads them anyway). Grey and black and white
     /// are the app's to make, as ScanSnap Home makes them. Ends once the feeder has been empty for
     /// `nextSheetTimeout` after a sheet, then ends the job on a new connection and releases the scanner. Checked
-    /// on hardware at 150 dpi (2026-11-30); 200, 300 and 600 dpi and sides larger than one read are not yet.
+    /// on hardware at 150 dpi (2026-11-30), 300 and 600 dpi (2026-12-04, from a Mac and an iPhone); 200 dpi and sides
+    /// larger than one read (3 MB) are not yet. Blank-page removal at 600 dpi is refused (`ScanParameters.invalidReason`).
     ///
     /// Stopping (`stopAfterCurrentSheet()` or cancelling) with paper left in the feeder ends the job with `D6` on a
     /// new connection. Over USB the iX500 had already started picking the next sheet by then, and a job left open
     /// jammed it on the next scan; whether `D6` over Wi-Fi leaves that sheet ready is not yet checked.
     public func scan(_ parameters: VENS.ScanParameters, includeBacks: Bool = true) -> AsyncThrowingStream<Page, Error> {
-        guard parameters.isValid else {
+        if let reason = parameters.invalidReason {
             let (stream, continuation) = AsyncThrowingStream.makeStream(of: Page.self)
-            continuation.finish(throwing: ScannerError.commandFailed(
-                "a resolution of \(parameters.resolution) dpi (the iX500 takes 150, 200, 300 or 600)", nil))
+            continuation.finish(throwing: ScannerError.commandFailed(reason, nil))
             return stream
         }
         return start(.iX500(parameters, includeBacks: includeBacks))
@@ -494,6 +494,10 @@ public actor WiFiScanner {
     public func standby(scanOnButton: ButtonScan? = nil, noticePort: UInt16 = VENS.notificationPort)
         -> AsyncThrowingStream<StandbyEvent, Error> {
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: StandbyEvent.self)
+        if case .iX500(let parameters, _) = scanOnButton, let reason = parameters.invalidReason {
+            continuation.finish(throwing: ScannerError.commandFailed(reason, nil))
+            return stream
+        }
         guard !scanning else {
             continuation.finish(throwing: ScannerError.alreadyScanning)
             return stream
@@ -900,7 +904,17 @@ public actor WiFiScanner {
         try await startDuplexJob(stream, parameters)
         var sheet = 0, sheetsInJob = 0, index = 0
         while !stopRequested {
-            if sheet > 0 {
+            // The scanner picks the next sheet while it reads one, so the last sheet of a stack can have left the
+            // feeder sensor already: feed once before trusting it. "Feeder empty" then means none was picked.
+            // Ending the job instead left that sheet half picked (iX500 over Wi-Fi, firmware 0U00, 2026-12-04).
+            var fed = false
+            if sheet > 0, sheetsInJob < VENS.maximumSheetsPerJob {
+                let status = try await command(stream, VENS.Command.hardwareStatus, inputLength: 0x20)
+                if VENS.hopperHasPaper(status.data) == false {
+                    fed = try await feedSheet(stream, firstSheet: false)
+                }
+            }
+            if sheet > 0, !fed {
                 guard try await waitForPaper(stream, timeout: configuration.nextSheetTimeout) else { return }
             }
             if sheetsInJob == VENS.maximumSheetsPerJob {
@@ -912,23 +926,7 @@ public actor WiFiScanner {
                 try await startDuplexJob(stream, parameters)
                 sheetsInJob = 0
             }
-            let feed = try await command(stream, VENS.Command.startPaper)
-            if feed.isCheckCondition {
-                let sense = try await requestSense(stream)
-                if sense.paperProblem == .feederEmpty {
-                    // The end of the job, or the paper was taken out after the sensor saw it. On the first sheet,
-                    // paper still in the feeder means it did not feed: report the feed's sense, not an empty feeder.
-                    if sheet == 0 {
-                        let status = try await command(stream, VENS.Command.hardwareStatus, inputLength: 0x20)
-                        if VENS.hopperHasPaper(status.data) == true { throw ScannerError.paper(sense) }
-                        throw ScannerError.noSheet
-                    }
-                    return
-                }
-                throw sense.paperProblem != nil ? ScannerError.paper(sense) : ScannerError.commandFailed("StartPaper", sense)
-            } else if !feed.isGood {
-                throw ScannerError.unexpectedStatus("StartPaper", feed.status)
-            }
+            if !fed, try await !feedSheet(stream, firstSheet: sheet == 0) { return }
             let imageIndex = sheetsInJob * 2
             configuration.onProgress?(.reading(page: index))
             let front = try await readDuplexSide(stream, back: false, imageIndex: imageIndex)
@@ -950,6 +948,25 @@ public actor WiFiScanner {
             sheetsInJob += 1
             try Task.checkCancellation()
         }
+    }
+
+    /// Feeds an iX500 sheet (`E0`). False if the feeder was empty: the end of the job, or the paper was taken out
+    /// after the sensor saw it. On the first sheet, paper still in the feeder means it did not feed: that reports
+    /// the feed's sense, not an empty feeder.
+    private func feedSheet(_ stream: any VENSStream, firstSheet: Bool) async throws -> Bool {
+        let feed = try await command(stream, VENS.Command.startPaper)
+        if feed.isGood { return true }
+        guard feed.isCheckCondition else { throw ScannerError.unexpectedStatus("StartPaper", feed.status) }
+        let sense = try await requestSense(stream)
+        guard sense.paperProblem == .feederEmpty else {
+            throw sense.paperProblem != nil ? ScannerError.paper(sense) : ScannerError.commandFailed("StartPaper", sense)
+        }
+        if firstSheet {
+            let status = try await command(stream, VENS.Command.hardwareStatus, inputLength: 0x20)
+            if VENS.hopperHasPaper(status.data) == true { throw ScannerError.paper(sense) }
+            throw ScannerError.noSheet
+        }
+        return false
     }
 
     private func startDuplexJob(_ stream: any VENSStream, _ parameters: VENS.ScanParameters) async throws {

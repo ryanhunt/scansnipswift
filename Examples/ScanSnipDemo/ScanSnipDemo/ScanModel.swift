@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 ///
 /// Launch arguments (handy from `xcrun devicectl device process launch ... -- <args>`):
 /// `-scannerHost 192.0.2.20` sets the address, `-forgetScanner YES` forgets the remembered scanner,
-/// `-autoScan YES` starts a scan at launch, `-autoStandby YES` waits for the scanner's Scan button at launch, `-autoOwner YES` says who holds the scanner, `-autoUSB info` or `-autoUSB scan` runs a USB check at launch (the
+/// `-autoScan YES` starts a scan at launch, `-wiFiResolution 300` sets the iX500's Wi-Fi resolution, `-autoStandby YES` waits for the scanner's Scan button at launch, `-autoOwner YES` says who holds the scanner, `-autoUSB info` or `-autoUSB scan` runs a USB check at launch (the
 /// ScanSnipDemoUSB variant on an M-series iPad), with `-usbColor color|gray|bw` and `-usbResolution 300`. The log is also written to Documents/scansnip-log.txt.
 @MainActor
 final class ScanModel: ObservableObject {
@@ -33,6 +33,11 @@ final class ScanModel: ObservableObject {
     /// launch with `-removeBlankPages NO`.
     @Published var removeBlankPages = UserDefaults.standard.object(forKey: "removeBlankPages") as? Bool ?? true {
         didSet { UserDefaults.standard.set(removeBlankPages, forKey: "removeBlankPages") }
+    }
+    /// The iX500's resolution over Wi-Fi (`-wiFiResolution 300`); the iX100 picks its own on automatic.
+    @Published var wiFiResolution = [150, 200, 300, 600].contains(UserDefaults.standard.integer(forKey: "wiFiResolution"))
+        ? UserDefaults.standard.integer(forKey: "wiFiResolution") : 150 {
+        didSet { UserDefaults.standard.set(wiFiResolution, forKey: "wiFiResolution") }
     }
     /// The scanner's password, if it is not the factory one (a renamed scanner hides its serial, so the factory
     /// password cannot be worked out). Kept in the keychain, never logged.
@@ -398,8 +403,8 @@ final class ScanModel: ObservableObject {
     private func run(host: String, mode: VENS.IX100ScanParameters.ColorMode, removeBlanks: Bool) async {
         guard let scanner = await find(host: host) else { return }
         let transport = NetworkTransport(host: scanner.host, connectTimeout: .seconds(60))
-        guard scanner.model?.wiFi == .vens, scanner.model == .iX100 else {
-            return write("Only the iX100 is supported so far.")
+        guard scanner.model == .iX100 || scanner.model == .iX500 else {
+            return write("This scanner is not supported.")
         }
 
         var configuration = WiFiScanner.Configuration(clientMAC: clientMAC, password: password.isEmpty ? nil : password)
@@ -410,6 +415,9 @@ final class ScanModel: ObservableObject {
         let client = WiFiScanner(transport: transport, scanner: scanner, configuration: configuration)
         activeClient = client
         defer { activeClient = nil }
+        if scanner.model == .iX500 {
+            return await runIX500(client, resolution: wiFiResolution, removeBlanks: removeBlanks)
+        }
         write("Put a sheet in the scanner (\(mode))")
         do {
             for try await page in await client.scan(.init(colorMode: mode, removesBlankPages: removeBlanks)) {
@@ -424,6 +432,24 @@ final class ScanModel: ObservableObject {
             }
             let blanks = await client.blankPagesSkipped
             write("Done" + (blanks > 0 ? "; \(blanks) blank sheet(s) removed by the scanner" : ""))
+        } catch {
+            write("Scan ended: \(error)")
+        }
+        await client.waitUntilIdle()
+        write("Scanner released")
+    }
+
+    /// The iX500 over Wi-Fi: colour JPEGs, both sides of every sheet in the feeder, one job.
+    private func runIX500(_ client: WiFiScanner, resolution: Int, removeBlanks: Bool) async {
+        write("Scanning the iX500's feeder: both sides at \(resolution) dpi")
+        do {
+            // The iX500 drops off Wi-Fi with blank-page removal at 600 dpi (WiFiScanner refuses it).
+            let removeBlanks = removeBlanks && resolution != 600
+            for try await page in await client.scan(.init(resolution: resolution, removesBlankPages: removeBlanks)) {
+                keep(page)
+            }
+            let blanks = await client.blankPagesSkipped
+            write("Done" + (blanks > 0 ? "; \(blanks) blank side(s) removed by the scanner" : ""))
         } catch {
             write("Scan ended: \(error)")
         }

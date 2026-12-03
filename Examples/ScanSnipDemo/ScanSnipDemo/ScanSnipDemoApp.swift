@@ -41,6 +41,9 @@ struct ContentView: View {
                         Text("Grey").tag(VENS.IX100ScanParameters.ColorMode.gray)
                         Text("Black and white").tag(VENS.IX100ScanParameters.ColorMode.blackAndWhite)
                     }
+                    Picker("iX500 resolution", selection: $model.wiFiResolution) {
+                        ForEach([150, 200, 300, 600], id: \.self) { Text("\($0) dpi").tag($0) }
+                    }
                     Toggle("Remove blank pages", isOn: $model.removeBlankPages)
                     if model.standingBy {
                         Button("Stop waiting for the button", role: .destructive) { model.stop() }
