@@ -1114,7 +1114,7 @@ Wi-Fi tool or Scanner settings; settings files compared by key, secret values no
 This package sends the address write (`USBScanner.setAddressing(_:allowingOtherSubnet:)`, refusing an address outside
 the subnet the scanner is on unless told otherwise) and the power-off write over USB (`USBScanner.setPowerOff(_:)`,
 `80` for Never as Home for Windows wrote it), both built from these captures. The power-off write was then run on
-hardware (below); the address write has not been.
+hardware (below), and the address write after it (end of this section).
 
 Read from this Mac (`scansnip usb power-off`, twice, 2026-12-03, with Home for Windows holding the scanner over
 Wi-Fi): **`10 00`**, 4 h, but byte 1 `00` where every read by Home gave `1e`. What byte 1 is, and what sets it, is
@@ -1171,3 +1171,21 @@ scanner; what made it is not recorded. Reasons `02` and `03` were not seen (Scan
 guesses), nor whether a mobile holder gets `0x11` when USB takes it. `VENS.Notice.Event.taken(by:)` parses it;
 `WiFiScanner.standby` reports it, stops its heartbeats and ends with `ScannerError.taken(by:)`, sending no release
 (the reservation is the other client's now).
+
+**The address write from this package, on hardware** (iX500, firmware 0U00, 2026-12-03, `scansnip usb wifi`, on a
+/24 network; addresses here are stand-ins). The scanner was on DHCP at `192.0.2.63` (`DhcpMode=1`, the file's three
+addresses `0.0.0.0`).
+
+1. `--fixed 192.0.2.63 --netmask 255.255.255.0 --gateway 192.0.2.1`, its own leased address: accepted in about 7 s
+   for the whole session, read back as fixed with those three values (`DhcpMode=0`); over Wi-Fi it answered discovery
+   at its address and by broadcast, and a mobile registration (`scansnip info`) worked.
+2. `--fixed 192.0.2.230` (same mask and gateway, an address nothing answered at): the scanner **moved at once**. It
+   answered discovery at `.230` about 20 s after the write (the first tries, 5 s apart, got nothing), no longer at
+   `.63`, and by broadcast and `info` at `.230`.
+3. `--dhcp`: the reading straight after the write already gave DHCP at `.63` again, the old lease, and the file's
+   addresses went back to `0.0.0.0` (as in Home's capture); discovery found it at `.63` 5 s later and `info` worked.
+4. `--fixed 10.0.0.5 --netmask 255.255.255.0 --gateway 10.0.0.1`: refused before anything was written (`setupRefused`,
+   outside the subnet it is on); it stayed on DHCP.
+
+Not checked: a gateway that does not exist (only the scanner's reach to this Mac on the same subnet was tested), and
+the iX100.

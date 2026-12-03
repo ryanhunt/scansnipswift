@@ -471,7 +471,8 @@ public actor USBScanner {
     /// outside its network's subnet without complaint, 2026-12-03) until it is set back over USB. So before writing
     /// this throws `ScannerError.setupRefused` when a fixed address has a `problem`, and, unless `allowingOtherSubnet`,
     /// when the scanner is on its network and the address or gateway lies outside the subnet it has there. Does not
-    /// touch the network, its key or the host table. Checked on hardware only through Home's capture.
+    /// touch the network, its key or the host table. Checked on an iX500 (firmware 0U00, 2026-12-03): a fixed address
+    /// in its subnet, then another (it answered there about 20 s later), then DHCP again; not on the iX100.
     public func setAddressing(_ addressing: FujitsuUSB.NetworkSetup.Addressing, allowingOtherSubnet: Bool = false)
         async throws -> AddressChange {
         typealias Setup = FujitsuUSB.NetworkSetup

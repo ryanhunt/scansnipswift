@@ -92,7 +92,8 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 - **The scanner's address [HW]** (iX500 over USB, 2026-12-03): `SETUP NET CMD 0x1003`, DHCP or a fixed address,
   from a capture of ScanSnap Home for Windows; `USBScanner.setAddressing(_:allowingOtherSubnet:)`, `scansnip usb wifi
   --dhcp` / `--fixed`. It refuses a fixed address outside the scanner's current subnet (Home's capture showed the
-  scanner taking one and dropping out of reach). Not yet run on hardware.
+  scanner taking one and dropping out of reach). Run on an iX500 (2026-12-03): fixed, moved to another fixed
+  address, DHCP again, and an address outside the subnet refused; not on the iX100.
 - **Tools and CI:** the `scansnip` tool for hardware checks, `scansnip decode-usb` for USB captures; CI runs
   `swift test` on macOS and an iOS Simulator build.
 
