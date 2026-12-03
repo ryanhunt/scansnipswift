@@ -42,4 +42,27 @@ import Testing
         #expect(VENS.PowerOff(data: [0x01, 0x1E, 0, 0])?.minutes == 15)
         #expect(VENS.PowerOff(data: [0x10]) == nil)
     }
+
+    // USB capture of ScanSnap Home for Windows setting an iX500 (2026-12-03): `SET POWOFF TIME ` with two bytes.
+    @Test func usbWritesAreHomeForWindowsBytes() {
+        let fourHours = VENS.PowerOff(data: [0x10, 0x1E])
+        #expect(fourHours?.writingOverUSB(.oneHour) == [0x04, 0x1E])
+        #expect(fourHours?.writingOverUSB(.eightHours) == [0x20, 0x1E])
+        // Never over USB was 80 (from 8 h), not the a0 Home for macOS wrote over Wi-Fi.
+        #expect(VENS.PowerOff(data: [0x20, 0x1E])?.writingOverUSB(.never) == [0x80, 0x1E])
+        #expect(VENS.PowerOff(data: [0x80, 0x1E])?.choice == .never)
+        #expect(VENS.PowerOff(data: [0x80, 0x1E])?.writingOverUSB(.fourHours) == [0x10, 0x1E])
+        // Byte 1 is 1e whatever was read, as Home's helper writes it.
+        #expect(VENS.PowerOff(data: [0x10, 0x00])?.writingOverUSB(.twoHours) == [0x08, 0x1E])
+    }
+
+    @Test func usbCommandsAreSixteenCharactersThenTheValue() {
+        // "GET POWOFF TIME ": G E T sp P O W O F F sp T I M E sp.
+        #expect(FujitsuUSB.PowerOff.get == [0x47, 0x45, 0x54, 0x20, 0x50, 0x4F, 0x57, 0x4F, 0x46, 0x46, 0x20, 0x54,
+                                            0x49, 0x4D, 0x45, 0x20])
+        let set = FujitsuUSB.PowerOff.set([0x80, 0x1E])
+        #expect(set.count == 18)
+        #expect(Array(set.prefix(4)) == [0x53, 0x45, 0x54, 0x20])
+        #expect(Array(set.suffix(2)) == [0x80, 0x1E])
+    }
 }

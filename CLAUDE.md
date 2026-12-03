@@ -63,7 +63,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs, window data (colour or grey) and the limits page (`VitalProductData`) |
 | `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
 | `Sources/ScanSnipProtocol/VENSWiFiTool.swift` | Control command `0x40`: the same setup reads over Wi-Fi (iX100), request and reply framing |
-| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The Wi-Fi setup session over USB (`SETUP NET CMD`, iX500 and iX100): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, and the join (`0x1006`, its result code); `USBScanner.readNetworkSetup`, `reapplyNetwork` and `joinNetwork` send it |
+| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The Wi-Fi setup session over USB (`SETUP NET CMD`, iX500 and iX100): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, the join (`0x1006`, its result code) and the address (`0x1003`, DHCP or fixed); `USBScanner.readNetworkSetup`, `reapplyNetwork`, `joinNetwork` and `setAddressing` send it |
 | `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
 | `Sources/CScanSnipDriverKit/` | C client for the iPadOS driver (IOKit has no Swift module on iOS) and the selector contract the driver includes |
 | `Drivers/ScanSnipUSBDriver/` | The DriverKit driver extension for M-series iPads (C++ `.iig`/`.cpp`, personality, entitlements, Settings bundle); built and embedded by the demo's `ScanSnipDemoUSB` target |
@@ -105,6 +105,10 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   Windows; 2026-12-01) and gets the Scan button; Home takes it back once it is free; a mobile holder blocks everyone (−4). So `owner()` must not register over a paired holder.
   Pairing a device over USB works (`USBScanner.pair`, then `Configuration.pairedHostID`); `CLR` of an empty table
   answers `80 00`, which is success (byte 0 & 0x7F).
+- **Notice `0x11` means the scanner was taken** (iX500, 2026-12-03): sent to the holder's notification port the
+  moment another client takes it; byte 17 says who (`00` USB, `01` a mobile registration; `VENS.Notice.Event.taken`).
+  `standby` then ends with `ScannerError.taken` and sends no release. ScanSnap Home's Wi-Fi framework names every notice (`ReleaseForForceRelease` for this one; table in the protocol
+  notes). It cost several rounds of guessing (host table, paper, power-off) before the names were read from Home.
 - **Register before any other control command, and always end a job.** The iX100 closes a status request
   sent before registering. A job released without `D6` leaves it answering −4 (busy) to everyone until it is
   power-cycled.

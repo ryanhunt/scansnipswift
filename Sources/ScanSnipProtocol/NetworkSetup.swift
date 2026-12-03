@@ -3,8 +3,9 @@ extension FujitsuUSB {
     /// `SETUP NET CMD   ` commands each followed by RECEIVE DIAGNOSTIC (polled while the scanner is busy), then
     /// `SETUP NET END   `. Layouts from USB captures of ScanSnap Home for Windows setting up an iX500 (firmware
     /// 0U00, 2026-11-29); docs/PROTOCOL-iX500-WiFi.md, "Over USB: Wi-Fi setup and pairing". `USBScanner`'s
-    /// `readNetworkSetup(listNetworks:)` and `reapplyNetwork()` send them. The reads, and one write: the join
-    /// (`0x1006`), which can cut the scanner off its network if given the wrong network or key. No other writes.
+    /// `readNetworkSetup(listNetworks:)` and `reapplyNetwork()` send them. The reads, and two writes, either of which
+    /// can cut the scanner off its network: the join (`0x1006`), given the wrong network or key, and the address
+    /// (`0x1003`), given one the network does not route. No other writes.
     public enum NetworkSetup {
         /// SEND DIAGNOSTIC data that opens the session (answered by 1 byte, `00`).
         public static let start: [UInt8] = Array("SETUP NET START ".utf8)
@@ -394,6 +395,93 @@ extension FujitsuUSB {
                 guard let digits = value(key, in: section), !digits.isEmpty else { return nil }
                 return NetworkSetup.decodeSecret(digits)
             }
+        }
+
+        // MARK: The scanner's address on its network
+
+        /// The opcode that sets how the scanner gets its IPv4 address (a write: it rewrites `[wlan]`'s `DhcpMode`,
+        /// `IpAddress`, `IpNetmask` and `IpGateway` and takes the address at once). Answered busy about 1 s, then
+        /// done with no data (ScanSnap Home for Windows, iX500 firmware 0U00, 2026-12-03).
+        public static let addressOpcode: UInt32 = 0x1003
+        /// The RECEIVE DIAGNOSTIC length ScanSnap Home asks for its reply: the header alone.
+        public static let addressReplyLength = 20
+        /// The payload's length.
+        public static let addressPayloadLength = 140
+
+        /// How the scanner gets its IPv4 address on its network.
+        public enum Addressing: Sendable, Equatable {
+            /// From the network's DHCP server (the file's `DhcpMode` 1, the default).
+            case dhcp
+            /// A fixed address, netmask and gateway, dotted-quad text (`DhcpMode` 0).
+            case fixed(address: String, netmask: String, gateway: String)
+
+            /// Nil for `.dhcp`; else why the fixed address cannot work on its own terms: each field a dotted quad, a
+            /// contiguous netmask, the address neither the subnet's network nor its broadcast address, and the
+            /// gateway another address in the same subnet.
+            public var problem: String? {
+                guard case let .fixed(address, netmask, gateway) = self else { return nil }
+                guard let a = NetworkSetup.ipv4(address) else { return "the address is not a dotted quad" }
+                guard let m = NetworkSetup.ipv4(netmask) else { return "the netmask is not a dotted quad" }
+                guard let g = NetworkSetup.ipv4(gateway) else { return "the gateway is not a dotted quad" }
+                guard m != 0, m != .max, ~m & (~m &+ 1) == 0 else { return "the netmask is not a contiguous mask" }
+                guard a & ~m != 0, a & ~m != ~m else { return "the address is the subnet's network or broadcast address" }
+                guard g & m == a & m, g != a, g & ~m != ~m else { return "the gateway is not another address in the subnet" }
+                return nil
+            }
+        }
+
+        /// The address payload, as ScanSnap Home sent it: a u32 at 0, 1 for DHCP and 0 for a fixed address, then the
+        /// address, netmask and gateway as dotted-quad text in 16 bytes each (at 4, 20 and 36), NUL-padded, then 88
+        /// zero bytes. For DHCP Home sent the fixed address it had set before, and the scanner wrote `0.0.0.0` into
+        /// all three; `previous` carries those (the settings file's values), and empty or missing ones go as zeros.
+        /// Nil if a text does not fit 15 bytes, or a fixed address has a `problem`.
+        public static func addressPayload(_ addressing: Addressing,
+                                          previous: (address: String, netmask: String, gateway: String) = ("", "", ""))
+            -> [UInt8]? {
+            let dhcp: Bool
+            let texts: [String]
+            switch addressing {
+            case .dhcp:
+                dhcp = true
+                texts = [previous.address, previous.netmask, previous.gateway]
+            case let .fixed(address, netmask, gateway):
+                guard addressing.problem == nil else { return nil }
+                dhcp = false
+                texts = [address, netmask, gateway]
+            }
+            guard texts.allSatisfy({ $0.utf8.count < 16 }) else { return nil }
+            var payload: [UInt8] = littleEndian(dhcp ? 1 : 0)
+            for text in texts { payload += Array(text.utf8) + [UInt8](repeating: 0, count: 16 - text.utf8.count) }
+            payload += [UInt8](repeating: 0, count: addressPayloadLength - payload.count)
+            return payload
+        }
+
+        /// The SEND DIAGNOSTIC data that sets the address: the header (big-endian 156 at 0, `03 10 00 00`, 140 at 16)
+        /// and `payload`.
+        public static func addressRequest(_ payload: [UInt8]) -> [UInt8] {
+            precondition(payload.count == addressPayloadLength, "An address payload is 140 bytes")
+            return command(addressOpcode, dataLength: payload.count, payload: payload)
+        }
+
+        /// A dotted-quad IPv4 address as a big-endian u32: four decimal numbers 0 to 255, no leading zeros, nothing
+        /// else. Nil otherwise.
+        public static func ipv4(_ text: String) -> UInt32? {
+            let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.count == 4 else { return nil }
+            var value: UInt32 = 0
+            for part in parts {
+                guard (1...3).contains(part.count), part.allSatisfy(\.isASCII), part.allSatisfy(\.isNumber),
+                      part.count == 1 || part.first != "0", let byte = UInt8(part) else { return nil }
+                value = value << 8 | UInt32(byte)
+            }
+            return value
+        }
+
+        /// The network state's IPv4 address, netmask and gateway (text at 424, 440 and 456 of the `0x07` reply's
+        /// data; `0.0.0.0` before joining). Nil if the state is too short.
+        public static func stateAddresses(_ state: [UInt8]) -> (address: String, netmask: String, gateway: String)? {
+            guard state.count >= 472 else { return nil }
+            return (field(state, 424..<440), field(state, 440..<456), field(state, 456..<472))
         }
 
         static func littleEndian(_ value: UInt32) -> [UInt8] {

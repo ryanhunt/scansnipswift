@@ -19,6 +19,9 @@ public enum ScannerError: Error, Sendable, Equatable {
     case registrationRefused(VENS.RegistrationStatus)
     /// A scan is already running on this `WiFiScanner`.
     case alreadyScanning
+    /// Another client took the scanner while this one held it (notice `0x11`): its registration is gone. Standing
+    /// by ends with this; register again (stand by again) once the other client has let go.
+    case taken(by: VENS.Notice.Event.Taker)
     /// No sheet was put in before the first-sheet timeout.
     case noSheet
     /// A jam, cover open, double feed or other paper problem.

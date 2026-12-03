@@ -134,8 +134,14 @@ extension VENS {
         }
     }
 
-    /// A 48-byte UDP notice from the scanner: `u32 0x30 | VENS | u32 event | u32 0 | u8 counter`.
-    /// Each is sent three times about 0.5 s apart; the counter tells repeats apart.
+    /// A 48-byte UDP notice from the scanner: `u32 0x30 | VENS | u32 event | 4 condition bytes | u8 counter |
+    /// u8 reason`. ScanSnap Home names bytes 12-15 two sensor and two operation-panel conditions (zero in every
+    /// notice seen) and reads byte 17 only for `0x11`. Each is sent three times about 0.5 s apart; the counter
+    /// tells repeats apart.
+    ///
+    /// ScanSnap Home 4.2.0 for macOS also handles `0x10000001` (a Scan-switch variant), `0x20` (before a timeout),
+    /// `0x22` (before battery saving), `0x23` (host ID registered) and `0x30` (profiles updated); none was seen
+    /// from the iX500 or iX100, so they arrive as `.other`.
     public struct Notice: Sendable, Equatable {
         public enum Event: Sendable, Equatable {
             /// The Scan button (to `notificationPort` on the registered host).
@@ -144,12 +150,34 @@ extension VENS {
             case lidClosed
             /// The lid was opened, about 10 s earlier (to `startupNoticePort`, broadcast and registered host).
             case lidOpened
+            /// Event `0x11`, to the holder's `notificationPort` the moment another client takes the scanner: the
+            /// holder's reservation is gone, and its heartbeats no longer keep it. ScanSnap Home drops its session.
+            case taken(by: Taker)
             case other(UInt32)
 
-            init(_ code: UInt32) {
+            /// Who took the scanner, from byte 17 of event `0x11` (iX500, firmware 0U00, 2026-12-03).
+            public enum Taker: Sendable, Equatable {
+                /// `00`: a session over USB.
+                case usb
+                /// `01`: a mobile registration over Wi-Fi.
+                case mobileRegistration
+                /// `02` and `03` exist in ScanSnap Home but were not seen; meaning unknown.
+                case other(UInt8)
+
+                init(_ reason: UInt8) {
+                    switch reason {
+                    case 0: self = .usb
+                    case 1: self = .mobileRegistration
+                    default: self = .other(reason)
+                    }
+                }
+            }
+
+            init(_ code: UInt32, reason: UInt8) {
                 switch code {
                 case 0x01: self = .scanButton
                 case 0x10: self = .lidClosed
+                case 0x11: self = .taken(by: Taker(reason))
                 case 0x21: self = .lidOpened
                 default: self = .other(code)
                 }
@@ -171,7 +199,7 @@ extension VENS {
             guard data.count >= Self.length, readUInt32(data, at: 0) == UInt32(Self.length),
                 Array(data[4..<8]) == magic
             else { return nil }
-            event = Event(readUInt32(data, at: 8))
+            event = Event(readUInt32(data, at: 8), reason: data[17])
             counter = data[16]
         }
     }

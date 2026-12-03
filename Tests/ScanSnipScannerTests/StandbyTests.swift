@@ -78,6 +78,22 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
         #expect(await scanner.registeredMAC == nil)
     }
 
+    @Test func endsWithoutAReleaseWhenAnotherClientTakesTheScanner() async throws {
+        let scanner = SimulatedScanner()
+        let client = try await standbyClient(scanner)
+        let recorder = Recorder()
+        let task = record(await client.standby(noticePort: 0), into: recorder)
+        try await waitFor(recorder, line: "listening 61000")
+        await scanner.takeOver(reason: 1)
+        await #expect(throws: ScannerError.taken(by: .mobileRegistration)) { try await task.value }
+        await client.waitUntilIdle()
+        #expect(await recorder.lines == ["listening 61000", "notice taken(by: ScanSnipProtocol.VENS.Notice.Event.Taker.mobileRegistration) 1"])
+        // No release: the reservation is the other client's now.
+        let events = await scanner.events
+        #expect(events == ["register", "status"])
+        #expect(await scanner.registeredMAC == [0x02, 0x99, 0x99, 0x99, 0x99, 0x99])
+    }
+
     @Test func theScanButtonScansOnTheSameRegistration() async throws {
         let scanner = SimulatedScanner()
         let client = try await standbyClient(scanner)
@@ -204,7 +220,8 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
         await client.waitUntilIdle()
         #expect(await recorder.lines == ["listening 61000", "notice lidOpened 1 from 192.0.2.21"])
         // No registration again (the release goes to the old registration, which the scanner has dropped).
-        #expect(await scanner.events == ["register", "status"])
+        let events = await scanner.events
+        #expect(events == ["register", "status", "release, not the holder"])
     }
 
     @Test func refusesWhileAScanRuns() async throws {

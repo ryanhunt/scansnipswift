@@ -85,8 +85,15 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   black-and-white USB pages (PNG, stamped as encoded), and the iX100's Group 4 TIFFs over Wi-Fi.
 - **Automatic power-off [HW]** (iX500 over Wi-Fi, firmware 0U00, 2026-12-03): `E6` read and write, from a capture of
   ScanSnap Home for macOS (byte 0 in 15-minute steps, bit 7 for Never); `WiFiScanner.readPowerOff()` and
-  `setPowerOff(_:)`, `scansnip power-off`. Read, set to 2 h and back to 4 h on hardware. Not yet: the iX100's values,
-  and the USB write.
+  `setPowerOff(_:)`, `scansnip power-off`. Read, set to 2 h and back to 4 h on hardware. Not yet: the iX100's values.
+  Over USB (`USBScanner.readPowerOff()`, `setPowerOff(_:)`, `scansnip usb power-off`): `SET POWOFF TIME ` with two
+  bytes, from a capture of ScanSnap Home for Windows (`80` for Never, byte 1 always `1e` as Home writes it). Set to 1 h
+  and back to 4 h on hardware (2026-12-03).
+- **The scanner's address [HW]** (iX500 over USB, 2026-12-03): `SETUP NET CMD 0x1003`, DHCP or a fixed address,
+  from a capture of ScanSnap Home for Windows; `USBScanner.setAddressing(_:allowingOtherSubnet:)`, `scansnip usb wifi
+  --dhcp` / `--fixed`. It refuses a fixed address outside the scanner's current subnet (Home's capture showed the
+  scanner taking one and dropping out of reach). Run on an iX500 (2026-12-03): fixed, moved to another fixed
+  address, DHCP again, and an address outside the subnet refused; not on the iX100.
 - **Tools and CI:** the `scansnip` tool for hardware checks, `scansnip decode-usb` for USB captures; CI runs
   `swift test` on macOS and an iOS Simulator build.
 

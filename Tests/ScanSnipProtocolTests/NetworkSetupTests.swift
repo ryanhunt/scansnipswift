@@ -285,4 +285,71 @@ import Testing
         #expect(saved("WPA", "TKIP") == nil)
         #expect(saved("", "") == nil)
     }
+
+    // 0x1003 as ScanSnap Home for Windows sent it to an iX500 (USB capture, 2026-12-03), with documentation addresses.
+    @Test func fixedAddressRequest() throws {
+        let payload = try #require(Setup.addressPayload(.fixed(address: "192.0.2.10", netmask: "255.255.255.0",
+                                                               gateway: "192.0.2.1")))
+        #expect(payload.count == 140)
+        #expect(Array(payload[0..<4]) == [0, 0, 0, 0])   // 0: a fixed address
+        // "192.0.2.10" then six NULs.
+        #expect(Array(payload[4..<20]) == [0x31, 0x39, 0x32, 0x2E, 0x30, 0x2E, 0x32, 0x2E, 0x31, 0x30, 0, 0, 0, 0, 0, 0])
+        // "255.255.255.0" then three NULs.
+        #expect(Array(payload[20..<36]) == [0x32, 0x35, 0x35, 0x2E, 0x32, 0x35, 0x35, 0x2E, 0x32, 0x35, 0x35, 0x2E,
+                                            0x30, 0, 0, 0])
+        // "192.0.2.1" then seven NULs.
+        #expect(Array(payload[36..<52]) == [0x31, 0x39, 0x32, 0x2E, 0x30, 0x2E, 0x32, 0x2E, 0x31, 0, 0, 0, 0, 0, 0, 0])
+        #expect(payload[52...].allSatisfy { $0 == 0 })
+        // Header: big-endian 156 (16 + 140) = 00 9c, opcode 03 10 00 00, 140 = 8c at 16.
+        let request = Setup.addressRequest(payload)
+        #expect(request.count == 16 + 20 + 140)
+        #expect(Array(request[16..<36]) == [0x00, 0x9C, 0, 0, 0x03, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x8C, 0, 0, 0])
+    }
+
+    @Test func dhcpRequestCarriesThePreviousAddresses() throws {
+        let payload = try #require(Setup.addressPayload(.dhcp, previous: ("192.0.2.10", "255.255.255.0", "192.0.2.1")))
+        #expect(Array(payload[0..<4]) == [1, 0, 0, 0])
+        #expect(Array(payload[4..<14]) == [0x31, 0x39, 0x32, 0x2E, 0x30, 0x2E, 0x32, 0x2E, 0x31, 0x30])
+        let empty = try #require(Setup.addressPayload(.dhcp))
+        #expect(empty == [1, 0, 0, 0] + [UInt8](repeating: 0, count: 136))
+    }
+
+    @Test func fixedAddressesThatCannotWorkAreRefused() {
+        func problem(_ address: String, _ netmask: String, _ gateway: String) -> String? {
+            Setup.Addressing.fixed(address: address, netmask: netmask, gateway: gateway).problem
+        }
+        #expect(problem("192.0.2.10", "255.255.255.0", "192.0.2.1") == nil)
+        #expect(problem("192.0.2.10", "255.255.255.128", "192.0.2.1") == nil)
+        #expect(problem("192.0.2.256", "255.255.255.0", "192.0.2.1") != nil)
+        #expect(problem("192.0.2.010", "255.255.255.0", "192.0.2.1") != nil)
+        #expect(problem("192.0.2", "255.255.255.0", "192.0.2.1") != nil)
+        #expect(problem("192.0.2.10", "255.0.255.0", "192.0.2.1") != nil)      // not contiguous
+        #expect(problem("192.0.2.10", "255.255.255.255", "192.0.2.1") != nil)  // no hosts
+        #expect(problem("192.0.2.0", "255.255.255.0", "192.0.2.1") != nil)     // the network
+        #expect(problem("192.0.2.255", "255.255.255.0", "192.0.2.1") != nil)   // broadcast
+        #expect(problem("192.0.2.10", "255.255.255.0", "198.51.100.1") != nil) // gateway elsewhere
+        #expect(problem("192.0.2.10", "255.255.255.0", "192.0.2.10") != nil)   // gateway is the address
+        #expect(Setup.Addressing.dhcp.problem == nil)
+        #expect(Setup.addressPayload(.fixed(address: "192.0.2.0", netmask: "255.255.255.0", gateway: "192.0.2.1")) == nil)
+    }
+
+    @Test func ipv4Parsing() {
+        #expect(Setup.ipv4("192.0.2.1") == 0xC000_0201)
+        #expect(Setup.ipv4("0.0.0.0") == 0)
+        #expect(Setup.ipv4("255.255.255.255") == 0xFFFF_FFFF)
+        #expect(Setup.ipv4("1.2.3.") == nil)
+        #expect(Setup.ipv4("1.2.3.4.5") == nil)
+        #expect(Setup.ipv4("1.2.3.-4") == nil)
+        #expect(Setup.ipv4("１.2.3.4") == nil)
+    }
+
+    @Test func stateAddressesAreTextAt424() throws {
+        var state = [UInt8](repeating: 0, count: 560)
+        state.replaceSubrange(424..<434, with: Array("192.0.2.10".utf8))
+        state.replaceSubrange(440..<453, with: Array("255.255.255.0".utf8))
+        state.replaceSubrange(456..<465, with: Array("192.0.2.1".utf8))
+        let addresses = try #require(Setup.stateAddresses(state))
+        #expect([addresses.address, addresses.netmask, addresses.gateway] == ["192.0.2.10", "255.255.255.0", "192.0.2.1"])
+        #expect(Setup.stateAddresses([UInt8](repeating: 0, count: 471)) == nil)
+    }
 }

@@ -141,6 +141,13 @@ of the network the scanner had before and throws `ScannerError.networkJoinFailed
 whether the scanner is back on that network (checked on an iX500: `0x1000` after 14 s, then back on its network with
 the right key). `reapplyNetwork()` throws the same error if the scanner cannot rejoin.
 
+`setAddressing(_:allowingOtherSubnet:)` switches the scanner between DHCP and a fixed IPv4 address, netmask and gateway,
+as ScanSnap Home's Wi-Fi tool does (`0x1003`, from a capture; checked on an iX500, 2026-12-03: fixed, a new fixed address, DHCP again). The scanner takes
+the address at once and does not check it, so a fixed address outside its network's subnet leaves it out of reach over
+Wi-Fi until USB sets it back: this refuses one unless `allowingOtherSubnet` is set. `readPowerOff()` and
+`setPowerOff(_:)` read and set the iX500's automatic power-off time over USB, as Home for Windows does (set to 1 h
+and back to 4 h on an iX500, 2026-12-03).
+
 `recover()` gets a scanner that an earlier session left mid-command answering again, then identifies it. It clears
 halts, reads and drops anything still queued, wakes the scanner, reads any pending sense, then reads INQUIRY, the
 limits and the hardware status. ScanSnap Home's "Recover USB" button sends no USB reset (capture, 2026-11-30), only
