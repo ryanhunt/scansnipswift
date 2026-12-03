@@ -664,7 +664,10 @@ had set the scanner up again:
   above.
 - **Renaming hides the serial** (open question 8): Home's setup named the scanner `ix500`, and that is the name
   discovery announces, with no `iX500-<serial>`. The factory password cannot then be worked out from discovery
-  (`Announcement.factoryPassword` is nil), and the client needs `Configuration.password`.
+  (`Announcement.factoryPassword` is nil), and the client needs `Configuration.password`. A later name,
+  `ix500-scansnip` (2026-12-04), had a dash, so the client took `scansnip` as the serial and sent `snip`; the scanner
+  answered "wrong password". The factory name read over USB (`[ap] Essid`) is `iX500-` and ten capitals and digits,
+  and `serialNumber` now takes only that shape.
 - **A mobile registration** (reserve mode 1, zero host ID, a made-up client MAC) with the factory password was
   answered −3 (wrong password), not −6 or −7: the iX500 checked the password rather than the host table, as the
   iX100 does. This scanner's password had been changed from the factory one.
@@ -1189,3 +1192,20 @@ addresses `0.0.0.0`).
 
 Not checked: a gateway that does not exist (only the scanner's reach to this Mac on the same subnet was tested), and
 the iX100.
+
+**600 dpi, blank-page removal and the next sheet** (iX500, firmware 0U00, 2026-12-04, from an iPhone XR and a Mac).
+
+- 600 dpi works: three sheets gave six 5224 × 8808 JPEGs of 1.7-2.9 MB, each side in one `28` read (the read asks
+  for 3 MB, `30 00 00`), the front about 8 s after `E0` (the scanner scans while the read waits), the back 1 s later.
+- With blank-page removal on (`D4` byte 8 `E0`) at 600 dpi, the first read waited 45 s and answered with no data; the
+  scanner then stopped answering discovery, its Wi-Fi light turned orange, and over USB it refused `SETUP NET START`
+  until it was turned off and on. Seen three times (twice from the phone, once from the Mac with only that byte
+  changed). `ScanParameters.invalidReason` refuses the combination. 150 and 300 dpi with removal worked; 200 is
+  untested.
+- The scanner picks the next sheet while it reads one. With three sheets, the third left the feeder sensor (hardware
+  status byte 3 bit 7 set) before the second was read; the client took that as the end, waited, and ended the job
+  with the third sheet about 1 cm into the scanner, never read. An `E0` sent anyway feeds and scans that sheet, and
+  answers 3/80/03 when no sheet was picked; the job then still takes a sheet put in later (both checked with marked
+  sheets). `WiFiScanner` now feeds once before trusting an empty sensor.
+- A mobile registration's hold (discovery state `03`) lapsed 20-30 s after the app was killed mid-standby. While the
+  scanner was in the hung state above, the hold stayed listed for minutes, until it was power-cycled.

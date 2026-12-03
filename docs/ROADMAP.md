@@ -10,7 +10,7 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 | | iX500 | iX100 |
 |---|---|---|
 | Wi-Fi, Mac | both sides at 150 and 300 dpi (2026-11-30, 12-01) | automatic, colour, grey, black and white; pages larger than one read (2026-11-27) |
-| Wi-Fi, iPhone and iPad | not yet checked | scans, including in the background (2026-11-27 to 29) |
+| Wi-Fi, iPhone and iPad | iPhone XR: both sides at 150, 300 and 600 dpi, three sheets in one job, in the background, the Scan button with a long page (2026-12-04) | scans, including in the background (2026-11-27 to 29) |
 | USB, Mac | both sides, 150 to 600 dpi, grey and black and white made on the device, nine sheets in one job (2026-11-30) | colour, grey and black and white at 150 dpi, and a scan after a halt and cancel with a sheet loaded (2026-11-30, rechecked on main) |
 | USB, iPad (driver) | both sides at 150 and 300 dpi (2026-11-30) | colour, grey, black and white at 150 dpi, colour at 300 and 600 dpi, three sheets in one job (2026-11-29) |
 | Scan button, Wi-Fi standby | button scans, long pages (500 mm), standing by again (2026-11-30 to 12-01) | button scans, in Cloud mode and on battery (2026-11-30 to 12-01); long receipts jam |
@@ -44,6 +44,14 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   information, `D6` on a new connection), checked at 150 dpi with three sheets (2026-11-30). Pages came upright,
   not rotated as ScanSnack's notes say; the JPEG has the sheet's height. A mobile registration with the scanner's
   stored password (`PwdCode`) is accepted.
+- **The iX500 over Wi-Fi from an iPhone [HW]** (iPhone XR, `Examples/ScanSnipDemo`, firmware 0U00, 2026-12-04):
+  discovery by broadcast and by probing each address, both sides at 150, 300 and 600 dpi (600 also from the Mac:
+  5224 × 8808 JPEGs up to 2.9 MB, one read a side), three sheets in one job, the phone locked mid-stack (the pages
+  kept coming in the background, then the job ended and the scanner was released), and the Scan button (a press, and
+  a 3-second hold as a long page). A killed app's hold lapsed 20-30 s later. Two bugs found and fixed: blank-page
+  removal at 600 dpi stops the scanner's Wi-Fi (now refused), and a sheet the scanner had already picked was left
+  half fed (now fed). A renamed scanner (`ix500-scansnip`) gave a wrong factory password; only a factory-shaped name gives
+  one now, and a renamed scanner asks for the password (`passwordRequired`).
 - **USB on macOS [HW]** (`ScanSnipUSB`, IOUSBHost, no libusb, no driver): the 31-byte command wrapper, 13-byte
   status and REQUEST SENSE, written fresh from facts in Scan's `FujitsuSCSIOverUSB/` and SANE's documentation.
   - **iX500** (firmware 0U00, 2026-11-30): `USBScanner` runs ScanSnap Home's sequence from USB captures (two
@@ -149,7 +157,8 @@ In rough order of what an app needs most.
    gets it when USB takes the scanner; the iX100's pairing; a lapsed reservation; a stop mid-status-read and a scanner
    on a new address (simulator-tested only).
 5. **Checks still to run on existing code [HW]:**
-   - the iX500 over Wi-Fi at 200 and 600 dpi, a side larger than one read, and from an iPhone or iPad;
+   - the iX500 over Wi-Fi at 200 dpi (and whether blank-page removal is safe there), a side larger than one read
+     (3 MB), and from an iPad;
    - the iX500 on the iPad at 200 and 600 dpi, and several sheets in one job;
    - `recover()` on a scanner left stuck mid-read;
    - a fixed address with a gateway that does not exist;

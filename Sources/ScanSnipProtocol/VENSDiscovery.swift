@@ -33,7 +33,8 @@ extension VENS {
         /// (observed by ScanSnack; not fully understood; `holdStatus` has what we have seen). ScanSnap Manager's log names suggest these four bytes
         /// are set mode, Wi-Fi mode, cloud status and device status (unverified).
         public let state: UInt32
-        /// For example `iX500-A0XX012345`: the model and serial number, unless renamed (unverified).
+        /// For example `iX500-A0XX012345`: the model and serial number, unless renamed (ScanSnap Home can rename it;
+        /// an iX500 renamed `ix500-scansnip` announced that, 2026-12-04).
         public let name: String
         /// For example `ScanSnap iX500` (trailing spaces trimmed).
         public let model: String
@@ -60,14 +61,21 @@ extension VENS {
             registeredHostID = Array(data[124..<132])
         }
 
-        /// The serial number, taken from the name after its last `-`.
+        /// The serial number, if the scanner still has its factory name: the model's short name exactly as the
+        /// announced model gives it (`iX500` for `ScanSnap iX500`), a `-`, then at least four capital letters and
+        /// digits, at least one a digit. The iX500's is ten (`A0XX012345`, checked 2026-12-04). Nil for a renamed
+        /// scanner: `ix500-scansnip` once gave "scansnip", and `snip` as the password, which the scanner refused.
         public var serialNumber: String? {
-            guard let dash = name.lastIndex(of: "-") else { return nil }
+            guard let dash = name.firstIndex(of: "-"),
+                  let shortModel = model.split(separator: " ").last, name[..<dash] == shortModel else { return nil }
             let serial = name[name.index(after: dash)...]
-            return serial.isEmpty ? nil : String(serial)
+            guard serial.count >= 4, serial.contains(where: \.isNumber),
+                  serial.allSatisfy({ $0.isASCII && ($0.isUppercase || $0.isNumber) }) else { return nil }
+            return String(serial)
         }
 
-        /// The factory Wi-Fi password: the last four characters of the serial number.
+        /// The factory Wi-Fi password: the last four characters of the serial number. Nil when the name is not the
+        /// factory one (`serialNumber`), so a renamed scanner needs `WiFiScanner.Configuration.password`.
         public var factoryPassword: String? {
             guard let serial = serialNumber, serial.count >= 4 else { return nil }
             return String(serial.suffix(4))

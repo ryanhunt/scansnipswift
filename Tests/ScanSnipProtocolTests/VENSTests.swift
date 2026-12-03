@@ -68,6 +68,23 @@ private func announcement(name: String = "iX500-A0XX012345", hostID: [UInt8] = [
         #expect(info.factoryPassword == nil)
     }
 
+    /// A renamed scanner gives no serial and no factory password, rather than a wrong one (an iX500 renamed
+    /// `ix500-scansnip` gave `snip`, 2026-12-04).
+    @Test func onlyAFactoryNameGivesTheSerial() throws {
+        func serial(_ name: String) throws -> String? {
+            try #require(VENS.Announcement(announcement(name: name))).serialNumber
+        }
+        #expect(try serial("iX500-A0XX012345") == "A0XX012345")
+        #expect(try serial("ix500-scansnip") == nil)
+        #expect(try serial("iX500-OFFICE") == nil)
+        #expect(try serial("iX500-A0xx012345") == nil)
+        #expect(try serial("iX100-A0XX012345") == nil)
+        #expect(try serial("iX500-") == nil)
+        #expect(try serial("iX500-A0X") == nil)
+        #expect(try serial("Office-iX500-A0XX012345") == nil)
+        #expect(try VENS.Announcement(announcement(name: "ix500-scansnip")).map(\.factoryPassword) == .some(nil))
+    }
+
     @Test func holderFromTheStateAndAddress() throws {
         // Bytes 36-39 and 120-123 as the scanners sent them on 2026-12-01 (addresses replaced).
         func holder(state: [UInt8], ip: [UInt8]) throws -> VENS.Announcement {
@@ -328,6 +345,14 @@ private func announcement(name: String = "iX500-A0XX012345", hostID: [UInt8] = [
         #expect(Array(fixed[42..<50]) == [0, 0, 0x27, 0xD8, 0, 0, 0x33, 0x90])
         #expect(VENS.parameterBlock(.init(resolution: 150))[40] == 5)
         #expect(!VENS.ScanParameters(resolution: 400).isValid)
+    }
+
+    @Test func blankRemovalRefusedAt600() {
+        #expect(VENS.ScanParameters(resolution: 600).isValid)
+        #expect(VENS.ScanParameters(resolution: 300, removesBlankPages: true).isValid)
+        let hangs = VENS.ScanParameters(resolution: 600, removesBlankPages: true)
+        #expect(!hangs.isValid)
+        #expect(hangs.invalidReason?.contains("600 dpi") == true)
     }
 
     @Test func hopperSensor() {

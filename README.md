@@ -22,7 +22,7 @@ top.
 
 | Model | USB | Wi-Fi | Notes |
 |---|---|---|---|
-| iX500 (the iX500 EE is not yet checked on hardware) | scans both sides with `USBScanner` (macOS; iPadOS through `Drivers/ScanSnipUSBDriver`, checked at 150 and 300 dpi; colour pages are the scanner's JPEGs) | scans both sides with `WiFiScanner.scan(_:includeBacks:)` (checked at 150 and 300 dpi; 200 and 600 not yet) | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
+| iX500 (the iX500 EE is not yet checked on hardware) | scans both sides with `USBScanner` (macOS; iPadOS through `Drivers/ScanSnipUSBDriver`, checked at 150 and 300 dpi; colour pages are the scanner's JPEGs) | scans both sides with `WiFiScanner.scan(_:includeBacks:)` (checked at 150, 300 and 600 dpi from a Mac and an iPhone; 200 not yet; no blank-page removal at 600) | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
 | iX100 | scans with `USBScanner` (macOS; iPadOS on M-series iPads through `Drivers/ScanSnipUSBDriver`; ends ScanSnap Cloud's wait first) | scans with `WiFiScanner` (checked from a Mac, an iPhone and an iPad) | One sheet at a time, single-sided, battery. [Notes](docs/PROTOCOL-iX100-WiFi.md). |
 
 ## Packages
@@ -159,7 +159,7 @@ if let scanner = VENS.Announcement(replyBytes), scanner.knownModel?.wiFi == .ven
     // as `.pairedHost(hostID: VENS.hostID(mac: en1MAC))`.)
     let body = try VENS.registrationBody(
         interfaceVersion: scanner.interfaceVersion, hostIP: myIPv4,
-        password: scanner.factoryPassword ?? userPassword, registrant: .mobile, date: .now, timeZone: .current)
+        password: userPassword ?? scanner.factoryPassword, registrant: .mobile, date: .now, timeZone: .current)
     let frame = VENS.clientFrame(command: VENS.ControlCommand.register.rawValue, mac: clientMAC, body: body)
 }
 
@@ -335,7 +335,9 @@ iX500's host table just that one device, which unpairs every other computer, Sca
 worth knowing" above.
 
 **Name and password.** A scanner renamed in ScanSnap Home announces that name instead of `iX500-<serial>`, so its
-factory password cannot be worked out: pass `Configuration.password`. Home writes the name and password together
+factory password cannot be worked out: pass `Configuration.password` (without it, `WiFiScanner` throws
+`ScannerError.passwordRequired`). Only a name of the factory shape, `iX500-` and capitals and digits, gives a serial,
+so a name such as `ix500-scansnip` is not mistaken for one. Home writes the name and password together
 (`0x1002`, then the startup-notice port write); the layout is in the protocol notes, and this package does not write
 them yet.
 

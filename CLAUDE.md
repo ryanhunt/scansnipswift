@@ -185,6 +185,17 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   (`FujitsuUSB.settingJPEGHeight`). Over USB pages come upright, not rotated as over Wi-Fi.
 - **An iX100 that fails a USB read mid-page can stay stuck** (2026-11-30, cause unknown) until restarted with its cable
   unplugged; closing the feed guide was not enough. Run scans with `--trace`, which prints every USB command.
+- **iX500 over Wi-Fi: no blank-page removal at 600 dpi** (2026-12-04): `D4` byte 8 `E0` at 600 dpi made the first
+  read come back empty after 45 s and hung the scanner's Wi-Fi (orange light) until it was power-cycled; it looked
+  like an iPhone problem until the Mac did the same with only that byte changed. `ScanParameters.invalidReason`
+  refuses it.
+- **iX500 over Wi-Fi: an empty feeder sensor is not the end** (2026-12-04): the scanner picks the next sheet while
+  reading one, so the last sheet can leave the sensor early; the job ended with it half fed. Feed (`E0`) once more:
+  3/80/03 means nothing was picked. Test stacks with sheets labelled 1F/1B, 2F/2B, 3F/3B.
+- **A renamed scanner's factory password cannot be guessed** (2026-12-04): the factory name is `iX500-` and ten
+  capitals and digits (checked over USB, `[ap] Essid`); `ix500-scansnip` once made the client send `snip`, refused as a
+  wrong password. `Announcement.serialNumber` now takes only a factory-shaped name, so a renamed scanner gives
+  `ScannerError.passwordRequired`. Over USB the settings file still names the access point `iX500-<serial>`.
 - **iX500: never leave a job open with paper in the feeder** (2026-11-30). The scanner starts picking the next
   sheet while it reads one; a scan that stopped without ending the job was followed by a jam on the next scan (Scan
   button flashing orange; open the ADF, remove it, power-cycle). Halt and cancel instead, which ejects the sheet
