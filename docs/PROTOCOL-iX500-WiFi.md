@@ -1051,3 +1051,17 @@ shown; a reset would tell, but loses the roller count. **Details** brought nothi
 No notice of any kind reached the Mac during the capture: no `0x11` to the notification port and no `0x30` to 53220,
 so on the iX500 a power-off write does not bring them as profile writes did on the iX1500. Home polled the status
 request (control `0x30`), answered with status word 3 each time.
+
+### The paper chute closed and opened, captured (2026-12-03)
+
+With the iX500 (firmware 0U00) off at the start (it answered no discovery), a capture of everything to and from the
+scanner and to UDP 53220, while the paper chute was opened and, about 20 s later, closed again. ScanSnap Home's
+resident helper (`SshResident`) was running, though Home had been quit from its menu bar earlier in the evening; it
+had started again by itself at some point before the capture, for a reason not seen.
+
+- **Opening** powered the scanner up: about 20 s later it sent event `0x21` (counter 1, its IP and MAC) to 53220 five
+  times from two source ports. Home answered within a second: its three probes, a paired registration on notification
+  port 55265, its connect sequence (INQUIRY, serial, status, `E6` read and written back unchanged, `D5`, `D6`), then
+  heartbeats.
+- **Closing** sent event `0x10` (counter 2) to Home's 55265, three times about 0.5 s apart, and the scanner went off.
+- **No `0x11`** in either direction. So the chute (power on and off) is not what sent it on 2026-12-01 either.
