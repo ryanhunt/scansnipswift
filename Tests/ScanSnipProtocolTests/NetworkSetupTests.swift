@@ -368,3 +368,79 @@ import Testing
         #expect(Setup.stateMACAddress(Array(state[0..<320])) == nil)
     }
 }
+
+// The scanner's name: 0x1002 and 0x100A as ScanSnap Home for Windows sent them to an iX500 (USB captures, 2026-11-30
+// and 2026-12-03). Synthetic name, password and port; expected bytes worked out by hand.
+extension NetworkSetupTests {
+    @Test func nameRequest() throws {
+        let payload = try #require(Setup.namePayload(name: "Desk-2", encodedPassword: "157142"))
+        #expect(payload.count == 136)
+        // "Desk-2", then NULs up to 76.
+        #expect(Array(payload[0..<6]) == [0x44, 0x65, 0x73, 0x6B, 0x2D, 0x32])
+        #expect(payload[6..<76].allSatisfy { $0 == 0 })
+        #expect(Array(payload[76..<80]) == [1, 0, 0, 0])
+        // "157142", then NULs up to 132.
+        #expect(Array(payload[80..<86]) == [0x31, 0x35, 0x37, 0x31, 0x34, 0x32])
+        #expect(payload[86..<132].allSatisfy { $0 == 0 })
+        #expect(Array(payload[132..<136]) == [1, 0, 0, 0])
+        // Header: big-endian 152 (16 + 136) = 00 98, opcode 02 10 00 00, 136 = 88 at 16 (the capture's header bytes).
+        let request = Setup.nameRequest(payload)
+        #expect(request.count == 16 + 20 + 136)
+        #expect(Array(request[0..<16]) == Array("SETUP NET CMD   ".utf8))
+        #expect(Array(request[16..<36]) == [0x00, 0x98, 0, 0, 0x02, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x88, 0, 0, 0])
+    }
+
+    @Test func namePayloadRefusesWhatDoesNotFit() {
+        #expect(Setup.namePayload(name: "", encodedPassword: "157142") == nil)
+        #expect(Setup.namePayload(name: "Desk 2", encodedPassword: "157142") == nil)   // space
+        #expect(Setup.namePayload(name: "Desk_2", encodedPassword: "157142") == nil)   // underscore
+        #expect(Setup.namePayload(name: "Désk", encodedPassword: "157142") == nil)     // not ASCII
+        #expect(Setup.namePayload(name: String(repeating: "a", count: 65), encodedPassword: "157142") == nil)
+        #expect(Setup.namePayload(name: String(repeating: "a", count: 64), encodedPassword: "157142")?.count == 136)
+        #expect(Setup.namePayload(name: "Desk", encodedPassword: "") == nil)
+        #expect(Setup.namePayload(name: "Desk", encodedPassword: "15714") == nil)       // not whole groups
+        #expect(Setup.namePayload(name: "Desk", encodedPassword: "15714x") == nil)
+        // 17 characters (51 digits) leave a NUL before 132; 18 (54) do not fit.
+        #expect(Setup.namePayload(name: "Desk", encodedPassword: String(repeating: "157", count: 17)) != nil)
+        #expect(Setup.namePayload(name: "Desk", encodedPassword: String(repeating: "157", count: 18)) == nil)
+    }
+
+    @Test func scannerNameRule() {
+        #expect(Setup.isValidScannerName("ix500"))
+        #expect(Setup.isValidScannerName("iX500-AB12345678"))
+        #expect(Setup.isValidScannerName("Front-desk-9"))
+        #expect(!Setup.isValidScannerName("front desk"))
+        #expect(!Setup.isValidScannerName("desk."))
+        #expect(!Setup.isValidScannerName("desk\u{2011}2"))   // a non-breaking hyphen
+    }
+
+    @Test func portRequest() {
+        // 53220 = 0xCFE4, little-endian e4 cf, then 514 zero bytes.
+        let payload = Setup.portPayload(port: 53220)
+        #expect(payload.count == 516)
+        #expect(Array(payload[0..<2]) == [0xE4, 0xCF])
+        #expect(payload[2...].allSatisfy { $0 == 0 })
+        // Header: big-endian 532 (16 + 516) = 02 14, opcode 0a 10 00 00, 516 = 0x204 = 04 02 at 16.
+        let request = Setup.portRequest(payload)
+        #expect(request.count == 16 + 20 + 516)
+        #expect(Array(request[16..<36]) == [0x02, 0x14, 0, 0, 0x0A, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x04, 0x02, 0, 0])
+    }
+
+    @Test func renamePayloadKeepsThePassword() throws {
+        func file(mode: String = "PwdMode=1\n", display: String = "PwdDisp=1\n") -> String {
+            "[system]\nScannerName=iX500-AB12345678\n[conn]\n" + mode + "PwdCode=157142\n" + display
+                + "ReadyNotificationPort=53220\n[ap]\nEssid=iX500-AB12345678\n"
+        }
+        let settings = Setup.Settings(text: file())
+        #expect(settings.scannerName == "iX500-AB12345678")
+        #expect(settings.factoryName == "iX500-AB12345678")
+        #expect(settings.readyNotificationPort == 53220)
+        #expect(settings.renamePayload(to: "Desk") == Setup.namePayload(name: "Desk", encodedPassword: "157142"))
+        #expect(settings.renamePayload(to: "Desk 2") == nil)
+        // Only PwdMode 1 and PwdDisp 1 have been seen.
+        #expect(Setup.Settings(text: file(display: "PwdDisp=0\n")).renamePayload(to: "Desk") == nil)
+        #expect(Setup.Settings(text: file(mode: "")).renamePayload(to: "Desk") == nil)
+        #expect(Setup.Settings(text: "[conn]\nReadyNotificationPort=70000\n[ap]\nEssid=\n").readyNotificationPort == nil)
+        #expect(Setup.Settings(text: "[ap]\nEssid=\n").factoryName == nil)
+    }
+}

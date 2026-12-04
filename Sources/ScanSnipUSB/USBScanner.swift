@@ -529,6 +529,82 @@ public actor USBScanner {
         }
     }
 
+    /// What `rename(to:)` and `restoreFactoryName()` read before and after the change. The settings hold the
+    /// password, and a factory name the serial number: never log them.
+    public struct Renaming: Sendable, Equatable {
+        public let before: NetworkSetupReading
+        public let after: NetworkSetupReading
+    }
+
+    /// Renames the scanner, as ScanSnap Home's Wi-Fi tool does (USB capture of Home for Windows and an iX500, firmware
+    /// 0U00, 2026-12-03): in one setup session the reads, the name write (`0x1002`) carrying the new name and the
+    /// password exactly as the settings file holds it, the startup-notice port write (`0x100A`) carrying the file's
+    /// port unchanged, the reads again, then `SETUP NET END`, sent even when a step fails. Only `[system] ScannerName`
+    /// changes; the scanner's own access point keeps its factory name (`[ap] Essid`).
+    ///
+    /// Discovery then announces the new name, so a renamed scanner no longer shows its serial number and its factory
+    /// password cannot be worked out: pass `WiFiScanner.Configuration.password`. `restoreFactoryName()` renames it back.
+    ///
+    /// Throws `ScannerError.setupRefused` before writing unless `name` is `NetworkSetup.isValidScannerName` (1 to 64
+    /// letters, digits and `-`), and the settings file has the password, `PwdMode` and `PwdDisp` 1 (the only values
+    /// seen) and a startup-notice port. Checked on an iX500 (firmware 0U00, 2026-12-05): renamed and back, discovery
+    /// announcing each name at once, a Wi-Fi registration with the unchanged password accepted. The same on an
+    /// iX100 (firmware 0V00, 2026-12-05), though Home was not captured renaming one.
+    public func rename(to name: String) async throws -> Renaming {
+        guard FujitsuUSB.NetworkSetup.isValidScannerName(name) else {
+            throw ScannerError.setupRefused("a scanner name has 1 to 64 letters, digits and -")
+        }
+        return try await writeName { _ in name }
+    }
+
+    /// Renames the scanner back to its factory name, `[ap] Essid` (`iX500-<serial>`), as `rename(to:)` does, so
+    /// discovery shows the serial number again and the factory password can be derived (if it is still the
+    /// password). Throws `ScannerError.setupRefused` before writing if the settings file has no factory name.
+    /// Checked on an iX500 (0U00) and an iX100 (0V00), 2026-12-05: discovery showed the factory name again and the factory
+    /// password registered.
+    public func restoreFactoryName() async throws -> Renaming {
+        try await writeName { settings in
+            guard let name = settings.factoryName, FujitsuUSB.NetworkSetup.isValidScannerName(name) else {
+                throw ScannerError.setupRefused("the settings file has no factory name ([ap] Essid)")
+            }
+            return name
+        }
+    }
+
+    private func writeName(_ choose: @Sendable (FujitsuUSB.NetworkSetup.Settings) throws -> String) async throws
+        -> Renaming {
+        typealias Setup = FujitsuUSB.NetworkSetup
+        return try await inSetupSession {
+            let before = try await self.readSetup(listNetworks: false)
+            let name = try choose(before.settings)
+            guard let payload = before.settings.renamePayload(to: name) else {
+                throw ScannerError.setupRefused("the settings file's password fields are not the ones a rename was "
+                                                + "seen carrying (PwdCode, PwdMode 1, PwdDisp 1)")
+            }
+            guard let port = before.settings.readyNotificationPort else {
+                throw ScannerError.setupRefused("the settings file has no startup-notice port (ReadyNotificationPort)")
+            }
+            let named = try await self.setupCommand("SETUP NET CMD 1002", Setup.nameRequest(payload),
+                                                    opcode: Setup.nameOpcode, replyLength: Setup.nameReplyLength)
+            guard named.result == 0 else {
+                throw ScannerError.unexpectedReply(String(format: "the name write answered result 0x%x", named.result))
+            }
+            let ported = try await self.setupCommand("SETUP NET CMD 100a", Setup.portRequest(Setup.portPayload(port: port)),
+                                                     opcode: Setup.portOpcode, replyLength: Setup.portReplyLength)
+            guard ported.result == 0 else {
+                throw ScannerError.unexpectedReply(String(format: "the port write answered result 0x%x", ported.result))
+            }
+            let after = try await self.readSetup(listNetworks: false)
+            guard after.settings.scannerName == name else {
+                throw ScannerError.unexpectedReply("ScannerName did not change to the name written")
+            }
+            guard after.settings.value("PwdCode", in: "conn") == before.settings.value("PwdCode", in: "conn") else {
+                throw ScannerError.unexpectedReply("the scanner's password changed with its name")
+            }
+            return Renaming(before: before, after: after)
+        }
+    }
+
     /// The host table before and after a change to it.
     public struct HostTableChange: Sendable, Equatable {
         public let before: FujitsuUSB.NetworkSetup.HostTable

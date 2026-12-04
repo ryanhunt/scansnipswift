@@ -1082,7 +1082,9 @@ Wi-Fi tool or Scanner settings; settings files compared by key, secret values no
   `0x100A` with `e5 cf` (53221) at 0 and the rest zero. Only `[conn] ReadyNotificationPort` changed, 53220 to 53221.
   So `0x100A` is the port, and Home sends `0x1002` with it even when only the port changes.
 - **Scanner name.** The same pair: `0x1002` with the new name (14 characters, NUL-padded; 76 and 132 still `01`, the
-  password unchanged), then `0x100A` with the current port. Only `[system] ScannerName` changed (the file 2 bytes
+  password unchanged), then `0x100A` with the current port. `USBScanner.rename(to:)` sends this pair (checked on
+  an iX500 (firmware 0U00, 2026-12-05): renamed, discovery announced the new name at once, a Wi-Fi registration with the unchanged password worked, then renamed back; about 6 s for the session): the name NUL-padded to 76, `PwdCode` at 80 NUL-padded to 132; names of 1 to 64 letters, digits and `-`
+  (the Wireless Setup Tool's help). Only `[system] ScannerName` changed (the file 2 bytes
   shorter, as the new name was). Discovery announces this name, so a renamed scanner no longer shows its serial.
 - **A fixed address, then DHCP again: `0x1003`**, 140 bytes, busy about 1 s:
 
@@ -1209,3 +1211,11 @@ the iX100.
   sheets). `WiFiScanner` now feeds once before trusting an empty sensor.
 - A mobile registration's hold (discovery state `03`) lapsed 20-30 s after the app was killed mid-standby. While the
   scanner was in the hung state above, the hold stayed listed for minutes, until it was power-cycled.
+
+### ScanSnap Home for macOS: no rename over Wi-Fi (2026-12-05)
+
+With the iX500 (firmware 0U00) unplugged from USB, ScanSnap Home 4.2.0 for macOS connected over Wi-Fi, and the user
+looked for a way to rename the scanner while everything to and from it was captured. Home offered none. On the wire it
+released (`0x12`), registered (`0x11`), read the name (`0x13`) and status (`0x30`), and sent scan-channel commands; no
+control command `0x40` (Wi-Fi setup) at all. So the rename is a USB write (`SETUP NET CMD 0x1002`, above) as far as
+Home goes; whether the iOS app can rename an iX500 or an iX100 over Wi-Fi has not been looked at.
