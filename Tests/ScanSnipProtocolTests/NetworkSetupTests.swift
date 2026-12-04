@@ -352,4 +352,19 @@ import Testing
         #expect([addresses.address, addresses.netmask, addresses.gateway] == ["192.0.2.10", "255.255.255.0", "192.0.2.1"])
         #expect(Setup.stateAddresses([UInt8](repeating: 0, count: 471)) == nil)
     }
+
+    @Test func stateMACAddressIsTextAt304() throws {
+        var state = [UInt8](repeating: 0, count: 560)
+        state.replaceSubrange(304..<321, with: Array("02:AA:bb:CC:dd:0E".utf8))
+        #expect(Setup.stateMACAddress(state) == [0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0x0E])
+        // The field one byte off is not a MAC address.
+        var shifted = [UInt8](repeating: 0, count: 560)
+        shifted.replaceSubrange(305..<322, with: Array("02:aa:bb:cc:dd:0e".utf8))
+        #expect(Setup.stateMACAddress(shifted) == nil)
+        #expect(Setup.stateMACAddress([UInt8](repeating: 0, count: 560)) == nil)
+        var zeros = [UInt8](repeating: 0, count: 560)
+        zeros.replaceSubrange(304..<321, with: Array("00:00:00:00:00:00".utf8))
+        #expect(Setup.stateMACAddress(zeros) == nil)
+        #expect(Setup.stateMACAddress(Array(state[0..<320])) == nil)
+    }
 }

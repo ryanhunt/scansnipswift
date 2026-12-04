@@ -58,6 +58,26 @@ private func announcement(name: String = "iX500-A0XX012345", hostID: [UInt8] = [
         #expect(info.knownModel == .iX500)
     }
 
+    @Test func macAddressText() {
+        #expect(VENS.macAddress("02:aa:BB:0c:dd:ee") == [0x02, 0xAA, 0xBB, 0x0C, 0xDD, 0xEE])
+        #expect(VENS.macAddress("02-AA-BB-0C-DD-EE") == [0x02, 0xAA, 0xBB, 0x0C, 0xDD, 0xEE])
+        for bad in ["", "02:aa:bb:cc:dd", "02:aa:bb:cc:dd:ee:ff", "2:aa:bb:cc:dd:ee", "02:aa:bb:cc:dd:eg", "02aabbccddee",
+                    "02::aa:bb:cc:dd"] {
+            #expect(VENS.macAddress(bad) == nil, "\(bad)")
+        }
+        #expect(VENS.macAddressText([0x02, 0xAA, 0x0B, 0xCC, 0xDD, 0x00]) == "02:aa:0b:cc:dd:00")
+    }
+
+    @Test func announcementMatchesTheMACReadOverUSB() throws {
+        let info = try #require(VENS.Announcement(announcement()))
+        #expect(info.hasMACAddress([0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE]))
+        #expect(!info.hasMACAddress([0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEF]))
+        #expect(!info.hasMACAddress([0x02, 0xAA, 0xBB, 0xCC, 0xDD]))
+        var unnamed = announcement()
+        unnamed.replaceSubrange(28..<34, with: [UInt8](repeating: 0, count: 6))
+        #expect(try !#require(VENS.Announcement(unnamed)).hasMACAddress([UInt8](repeating: 0, count: 6)))
+    }
+
     @Test func announcementWithoutHostOrSerial() throws {
         let info = try #require(VENS.Announcement(announcement(name: "Office", hostID: [0, 0, 0, 0, 0, 0, 0, 0])))
         #expect(!info.hasRegisteredHost)

@@ -572,7 +572,7 @@ position `i` using key character `i`. The same digits appear as `SecKey` in the 
 | 217 | | Authentication (`WPA2`) |
 | 224 | | Cipher (`AES`) |
 | 248 | 4 | `FF FF FF FF` once joined, 0 before |
-| 304 | 17 | A MAC address as text; unchanged when the network changed, so probably the scanner's own |
+| 304 | 17 | The scanner's own Wi-Fi MAC address as text, `xx:xx:xx:xx:xx:xx`: the same as the discovery reply's at 28 (checked on the iX500, firmware 0U00, 2026-12-05), and unchanged when the network changed. It links a scanner on USB to the same scanner on Wi-Fi (`USBScanner.readWiFiMACAddress`). It carries no part of the serial number (compared by the maintainer, 2026-12-05), so the factory password cannot be worked out from it |
 | 324 | | Mode: `Managed` |
 | 332 | | Frequency as text, `N.NNN GHz` |
 | 344 | 4 | 1 |

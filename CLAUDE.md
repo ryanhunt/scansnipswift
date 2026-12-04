@@ -43,6 +43,7 @@ Tools/scansnip/.build/debug/scansnip usb wifi --reapply      # rejoin its curren
 Tools/scansnip/.build/debug/scansnip usb wifi --join <SSID>  # join another network; the user types the passphrase (a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb wifi --dhcp | --fixed <ip> --netmask <m> --gateway <g>   # the scanner's address (a write; ask first)
 Tools/scansnip/.build/debug/scansnip [usb] power-off [--set 1h|2h|4h|8h|never]   # iX500 automatic power-off, Wi-Fi or USB (--set is a write; ask first)
+Tools/scansnip/.build/debug/scansnip usb mac                 # the scanner's Wi-Fi MAC over USB (no writes), then find it on Wi-Fi
 Tools/scansnip/.build/debug/scansnip usb recover             # drop what a killed session left queued, then identify (no writes)
 Tools/scansnip/.build/debug/scansnip decode-usb captures/<file>.pcapng   # commands in a USB capture
 cd Examples/ScanSnipDemo && xcodegen generate && xcodebuild -project ScanSnipDemo.xcodeproj -target ScanSnipUSBDriver -sdk driverkit build CODE_SIGNING_ALLOWED=NO   # the iPad driver, unsigned
@@ -67,7 +68,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
 | `Sources/ScanSnipProtocol/VENSPowerOff.swift` | Automatic power-off: `E6` over Wi-Fi, `GET`/`SET POWOFF TIME ` over USB, the values Home writes |
 | `Sources/ScanSnipProtocol/VENSWiFiTool.swift` | Control command `0x40`: the same setup reads over Wi-Fi (iX100), request and reply framing |
-| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The Wi-Fi setup session over USB (`SETUP NET CMD`, iX500 and iX100): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, the join (`0x1006`, its result code) and the address (`0x1003`, DHCP or fixed); `USBScanner.readNetworkSetup`, `reapplyNetwork`, `joinNetwork` and `setAddressing` send it |
+| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The Wi-Fi setup session over USB (`SETUP NET CMD`, iX500 and iX100): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, the join (`0x1006`, its result code) and the address (`0x1003`, DHCP or fixed), the scanner's Wi-Fi MAC in the network state; `USBScanner.readNetworkSetup`, `readWiFiMACAddress`, `reapplyNetwork`, `joinNetwork` and `setAddressing` send it |
 | `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
 | `Sources/CScanSnipDriverKit/` | C client for the iPadOS driver (IOKit has no Swift module on iOS) and the selector contract the driver includes |
 | `Drivers/ScanSnipUSBDriver/` | The DriverKit driver extension for M-series iPads (C++ `.iig`/`.cpp`, personality, entitlements, Settings bundle); built and embedded by the demo's `ScanSnipDemoUSB` target |
@@ -99,6 +100,9 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   and feeds over Wi-Fi. The notice is the same for a press and a 3-second hold: read the hardware status after
   it (byte 4 `21`, `VENS.scanButton`) and scan the iX500 with `PageSize.longPage`, or a receipt over 373 mm is cut. Holding it makes the scanner busy (−4) for everyone else; on iOS it works only
   while the app runs.
+- **The same scanner on USB and Wi-Fi: its MAC address** (iX500, firmware 0U00, 2026-12-05): the network state
+  (`SETUP NET CMD` `0x07`) holds the scanner's Wi-Fi MAC as text at 304, the same as the discovery reply's at 28
+  (`USBScanner.readWiFiMACAddress`, `Announcement.hasMACAddress`). The serial would not do: a renamed scanner hides it. The MAC holds no part of the serial, so it gives no factory password.
 - **Discovery names the Wi-Fi holder** (iX500 and iX100, 2026-12-01): the IP at 120 is the holder's from registration
   until release, then 0.0.0.0; the state word's last byte is `03` for a mobile registration (`VENS.Announcement.holder`).
   The host ID at 124 is no guide. ScanSnap Home holding the iX100's or iX500's USB showed as `02`

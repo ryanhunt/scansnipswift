@@ -44,6 +44,8 @@ let usage = """
                                                     give the scanner a fixed address (a write); refused outside
                                                     the subnet it is on now, where it would be out of reach over
                                                     Wi-Fi, unless --other-subnet
+           scansnip usb mac                         read the scanner's Wi-Fi MAC address over USB (no writes),
+                                                    then find the same scanner on Wi-Fi by it
            scansnip usb power-off [--set 1h|2h|4h|8h|never]
                                                     read the iX500's automatic power-off time over USB; --set
                                                     writes it as ScanSnap Home for Windows does (a write)
@@ -130,7 +132,7 @@ func describe(_ scanner: DiscoveredScanner) -> String {
         : a.registeredHostIP.map(String.init).joined(separator: ".")
     return "\(model) at \(ip), found \(how), interface version \(a.interfaceVersion), "
         + "\(a.hasRegisteredHost ? "a host ID is on record" : "no host ID on record"), Wi-Fi holder \(lastHost), state "
-        + String(format: "%08x", a.state) + "; this Mac is \(local)"
+        + String(format: "%08x", a.state) + ", MAC \(VENS.macAddressText(a.macAddress)); this Mac is \(local)"
 }
 
 /// Saves a USB page as a PNG (colour, grey, or 1-bit black and white), with `provenance` in it when given.
@@ -576,6 +578,25 @@ do {
             print("on a network before: \(result.before.isJoined ? "yes" : "no"), after: \(result.after.isJoined ? "yes" : "no")")
             break
         }
+        if givenHost == "mac" {
+            let mac: [UInt8]
+            do {
+                mac = try await USBScanner(channel: channel).readWiFiMACAddress()
+            } catch {
+                await channel.close()
+                throw error
+            }
+            await channel.close()
+            print("Wi-Fi MAC address: \(VENS.macAddressText(mac))")
+            let found = try await BroadcastBrowser(alwaysProbeSubnet: arguments.contains("--probe-subnet"))
+                .browse(timeout: .seconds(5))
+            if let same = found.first(where: { $0.announcement.hasMACAddress(mac) }) {
+                print("the same scanner on Wi-Fi: " + describe(same))
+            } else {
+                print("not found on Wi-Fi (\(found.count) other scanner\(found.count == 1 ? "" : "s") answered)")
+            }
+            break
+        }
         if givenHost == "wifi" {
             let reading: USBScanner.NetworkSetupReading
             do {
@@ -588,6 +609,7 @@ do {
             printNetworkSetup(version: reading.version, settings: reading.settings, isJoined: reading.isJoined,
                               networks: reading.networks, pairedHosts: reading.hostCount.map(String.init) ?? "unknown",
                               reveal: arguments.contains("--reveal"))
+            print("Wi-Fi MAC address: " + (reading.macAddress.map(VENS.macAddressText) ?? "not found"))
             break
         }
         guard givenHost == "scan" else {

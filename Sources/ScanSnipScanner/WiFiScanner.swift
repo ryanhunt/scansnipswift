@@ -379,6 +379,8 @@ public actor WiFiScanner {
 
         /// Whether the scanner is on its network (byte 116 of the network state is 1).
         public var isJoined: Bool { networkState.count > 116 && networkState[116] == 1 }
+        /// The scanner's own Wi-Fi MAC address (`FujitsuUSB.NetworkSetup.stateMACAddress`).
+        public var macAddress: [UInt8]? { FujitsuUSB.NetworkSetup.stateMACAddress(networkState) }
     }
 
     /// Reads the scanner's Wi-Fi setup over Wi-Fi with control command 0x40 (`VENS.WiFiTool`) and changes nothing:
