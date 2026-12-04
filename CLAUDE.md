@@ -196,7 +196,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 - **Renaming changes `[system] ScannerName` only** (Home for Windows over USB, 2026-12-03): `0x1002` (name, and
   `PwdCode` as the file holds it) then `0x100A` (the port, unchanged); the scanner's own access point keeps
   `iX500-<serial>` (`[ap] Essid`), which `scansnip usb rename --factory` renames back to. Checked on the iX500 (2026-12-05: discovery
-  showed the new name at once, the password still registered); `--factory` and the iX100 not yet run.
+  showed the new name at once, the password still registered); the iX100 the same, and `--factory` back on it (its factory password worked again).
 - **A renamed scanner's factory password cannot be guessed** (2026-12-04): the factory name is `iX500-` and ten
   capitals and digits (checked over USB, `[ap] Essid`); `ix500-scansnip` once made the client send `snip`, refused as a
   wrong password. `Announcement.serialNumber` now takes only a factory-shaped name, so a renamed scanner gives
