@@ -9,8 +9,8 @@ import ScanSnipScanner
 /// first, then the 20-byte header (opcode echoed at 4, data length at 16) and the data, zero-padded to the length
 /// asked. Synthetic values only.
 actor SimulatedSetupScanner: SCSIChannel {
-    static let settings = "[system]\nScannerName=Desk\nWifiMode=0\n[conn]\nPwdMode=1\nPwdCode=157142\n"
-        + "[wlan]\nEssid=Net-A\nApAuth=WPA2\nApCiphers=AES\nSecKey=205190\n"
+    static let settings = "[system]\nScannerName=Desk\nWifiMode=0\n[conn]\nPwdMode=1\nPwdCode=157142\nPwdDisp=1\n"
+        + "ReadyNotificationPort=53220\n[ap]\nEssid=iX500-AB12345678\n[wlan]\nEssid=Net-A\nApAuth=WPA2\nApCiphers=AES\nSecKey=205190\n"
     var baseSettings = SimulatedSetupScanner.settings
     /// The settings file: `baseSettings` with `[wlan]`'s address keys after it, as `0x1003` rewrites them.
     var settings: String {
@@ -29,6 +29,10 @@ actor SimulatedSetupScanner: SCSIChannel {
     private(set) var powerOffWrites: [[UInt8]] = []
     var busyReplies = 1
     var echoWrongOpcode = false
+    /// The payload of each name write (`0x1002`), which renames the scanner in `baseSettings`.
+    private(set) var nameWrites: [[UInt8]] = []
+    /// The payload of each startup-notice port write (`0x100A`).
+    private(set) var portWrites: [[UInt8]] = []
     /// The payload of each join (`0x1006`).
     private(set) var joins: [[UInt8]] = []
     /// The host table's host IDs, in the layout the iX500 answered with one host. `REG HOSTID DATA ` adds to it
@@ -102,6 +106,15 @@ actor SimulatedSetupScanner: SCSIChannel {
                     dhcp = payload[0] == 1
                     fixed = dhcp ? ("0.0.0.0", "0.0.0.0", "0.0.0.0") : (text(4..<20), text(20..<36), text(36..<52))
                 }
+                if opcode == 0x1002 {
+                    let payload = Array(output[36...])
+                    nameWrites.append(payload)
+                    let name = String(decoding: payload[0..<76].prefix { $0 != 0 }, as: UTF8.self)
+                    baseSettings = baseSettings.split(separator: "\n", omittingEmptySubsequences: false)
+                        .map { $0.hasPrefix("ScannerName=") ? "ScannerName=" + name : String($0) }
+                        .joined(separator: "\n")
+                }
+                if opcode == 0x100A { portWrites.append(Array(output[36...])) }
                 if opcode == 0x1006 {
                     joins.append(Array(output[36...]))
                     if !joinResults.isEmpty { result = joinResults.removeFirst() }
@@ -142,7 +155,7 @@ actor SimulatedSetupScanner: SCSIChannel {
         if missing { scansMissing -= 1 }
         let data: [UInt8] = switch opcode {
         case 0x0A: Array("02.02".utf8) + [UInt8](repeating: 0, count: 11)
-        case 0x01: [UInt8(settings.utf8.count), 0, 0, 0]
+        case 0x01: le(UInt32(settings.utf8.count))
         case 0x02: Array(settings.utf8)
         case 0x07: {
             var state = [UInt8](repeating: 0, count: 560)
@@ -534,5 +547,60 @@ actor SimulatedSetupScanner: SCSIChannel {
         let change = try await scanner.setPowerOff(.oneHour)
         #expect(change.before.bytes == [0x10, 0x00])
         #expect(await device.powerOffWrites == [[0x04, 0x1E]])
+    }
+}
+
+// Renaming, as ScanSnap Home's Wi-Fi tool does (0x1002 then 0x100A, USB capture of Home for Windows, 2026-12-03).
+extension NetworkSetupReadTests {
+    @Test func renamesKeepingThePasswordAndPort() async throws {
+        let device = SimulatedSetupScanner()
+        let change = try await USBScanner(channel: device).rename(to: "Front-desk")
+        #expect(change.before.settings.scannerName == "Desk")
+        #expect(change.after.settings.scannerName == "Front-desk")
+        #expect(change.after.password == change.before.password)
+        #expect(await device.sent == ["SETUP NET START "] + Self.readsOnly
+                + ["SETUP NET CMD   1002", "SETUP NET CMD   100a"] + Self.readsOnly + ["SETUP NET END   "])
+        #expect(await device.nameWrites == [FujitsuUSB.NetworkSetup.namePayload(name: "Front-desk",
+                                                                               encodedPassword: "157142")])
+        #expect(await device.portWrites == [FujitsuUSB.NetworkSetup.portPayload(port: 53220)])
+    }
+
+    @Test func restoresTheFactoryName() async throws {
+        let device = SimulatedSetupScanner()
+        let scanner = USBScanner(channel: device)
+        _ = try await scanner.rename(to: "Front-desk")
+        let change = try await scanner.restoreFactoryName()
+        #expect(change.after.settings.scannerName == "iX500-AB12345678")
+    }
+
+    @Test func refusesABadNameBeforeOpeningASession() async throws {
+        let device = SimulatedSetupScanner()
+        await #expect(throws: ScannerError.self) { try await USBScanner(channel: device).rename(to: "front desk") }
+        #expect(await device.sent.isEmpty)
+    }
+
+    @Test func refusesToRenameWithPasswordFieldsNotSeen() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setSettings("[system]\nScannerName=Desk\nWifiMode=0\n[conn]\nPwdMode=1\nPwdCode=157142\nPwdDisp=0\n"
+                                 + "ReadyNotificationPort=53220\n[wlan]\n")
+        await #expect(throws: ScannerError.self) { try await USBScanner(channel: device).rename(to: "Front-desk") }
+        #expect(await device.nameWrites.isEmpty)
+        #expect(await device.sent.last == "SETUP NET END   ")
+    }
+
+    @Test func refusesToRenameWithoutAPort() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setSettings("[system]\nScannerName=Desk\nWifiMode=0\n[conn]\nPwdMode=1\nPwdCode=157142\nPwdDisp=1\n"
+                                 + "[wlan]\n")
+        await #expect(throws: ScannerError.self) { try await USBScanner(channel: device).rename(to: "Front-desk") }
+        #expect(await device.nameWrites.isEmpty)
+    }
+
+    @Test func refusesToRestoreWithoutAFactoryName() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setSettings("[system]\nScannerName=Desk\nWifiMode=0\n[conn]\nPwdMode=1\nPwdCode=157142\nPwdDisp=1\n"
+                                 + "ReadyNotificationPort=53220\n[wlan]\n")
+        await #expect(throws: ScannerError.self) { try await USBScanner(channel: device).restoreFactoryName() }
+        #expect(await device.nameWrites.isEmpty)
     }
 }

@@ -42,6 +42,7 @@ Tools/scansnip/.build/debug/scansnip usb wifi [--networks]   # iX500's Wi-Fi set
 Tools/scansnip/.build/debug/scansnip usb wifi --reapply      # rejoin its current network (a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb wifi --join <SSID>  # join another network; the user types the passphrase (a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb wifi --dhcp | --fixed <ip> --netmask <m> --gateway <g>   # the scanner's address (a write; ask first)
+Tools/scansnip/.build/debug/scansnip usb rename <name> | --factory   # the name discovery announces (a write; ask first)
 Tools/scansnip/.build/debug/scansnip [usb] power-off [--set 1h|2h|4h|8h|never]   # iX500 automatic power-off, Wi-Fi or USB (--set is a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb recover             # drop what a killed session left queued, then identify (no writes)
 Tools/scansnip/.build/debug/scansnip decode-usb captures/<file>.pcapng   # commands in a USB capture
@@ -67,7 +68,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
 | `Sources/ScanSnipProtocol/VENSPowerOff.swift` | Automatic power-off: `E6` over Wi-Fi, `GET`/`SET POWOFF TIME ` over USB, the values Home writes |
 | `Sources/ScanSnipProtocol/VENSWiFiTool.swift` | Control command `0x40`: the same setup reads over Wi-Fi (iX100), request and reply framing |
-| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The Wi-Fi setup session over USB (`SETUP NET CMD`, iX500 and iX100): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, the join (`0x1006`, its result code) and the address (`0x1003`, DHCP or fixed); `USBScanner.readNetworkSetup`, `reapplyNetwork`, `joinNetwork` and `setAddressing` send it |
+| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The Wi-Fi setup session over USB (`SETUP NET CMD`, iX500 and iX100): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, the join (`0x1006`, its result code), the address (`0x1003`, DHCP or fixed) and the name (`0x1002` with the port write `0x100A`); `USBScanner.readNetworkSetup`, `reapplyNetwork`, `joinNetwork`, `setAddressing` and `rename` send it |
 | `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
 | `Sources/CScanSnipDriverKit/` | C client for the iPadOS driver (IOKit has no Swift module on iOS) and the selector contract the driver includes |
 | `Drivers/ScanSnipUSBDriver/` | The DriverKit driver extension for M-series iPads (C++ `.iig`/`.cpp`, personality, entitlements, Settings bundle); built and embedded by the demo's `ScanSnipDemoUSB` target |
@@ -192,6 +193,10 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 - **iX500 over Wi-Fi: an empty feeder sensor is not the end** (2026-12-04): the scanner picks the next sheet while
   reading one, so the last sheet can leave the sensor early; the job ended with it half fed. Feed (`E0`) once more:
   3/80/03 means nothing was picked. Test stacks with sheets labelled 1F/1B, 2F/2B, 3F/3B.
+- **Renaming changes `[system] ScannerName` only** (Home for Windows over USB, 2026-12-03): `0x1002` (name, and
+  `PwdCode` as the file holds it) then `0x100A` (the port, unchanged); the scanner's own access point keeps
+  `iX500-<serial>` (`[ap] Essid`), which `scansnip usb rename --factory` renames back to. Checked on the iX500 (2026-12-05: discovery
+  showed the new name at once, the password still registered); `--factory` on both, and the iX100 the same (its factory password worked again).
 - **A renamed scanner's factory password cannot be guessed** (2026-12-04): the factory name is `iX500-` and ten
   capitals and digits (checked over USB, `[ap] Essid`); `ix500-scansnip` once made the client send `snip`, refused as a
   wrong password. `Announcement.serialNumber` now takes only a factory-shaped name, so a renamed scanner gives

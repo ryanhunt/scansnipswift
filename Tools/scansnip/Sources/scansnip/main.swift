@@ -44,6 +44,9 @@ let usage = """
                                                     give the scanner a fixed address (a write); refused outside
                                                     the subnet it is on now, where it would be out of reach over
                                                     Wi-Fi, unless --other-subnet
+           scansnip usb rename <name> | --factory   rename the scanner (a write): 1 to 64 letters, digits and
+                                                    -, the name discovery announces; --factory renames it back to
+                                                    its factory name (model and serial number)
            scansnip usb power-off [--set 1h|2h|4h|8h|never]
                                                     read the iX500's automatic power-off time over USB; --set
                                                     writes it as ScanSnap Home for Windows does (a write)
@@ -128,7 +131,9 @@ func describe(_ scanner: DiscoveredScanner) -> String {
     }
     let lastHost = a.registeredHostIP.allSatisfy { $0 == 0 } ? "none"
         : a.registeredHostIP.map(String.init).joined(separator: ".")
-    return "\(model) at \(ip), found \(how), interface version \(a.interfaceVersion), "
+    // A factory name holds the serial number: only a name the owner gave is printed.
+    let name = a.serialNumber == nil ? "named \(a.name)" : "factory name"
+    return "\(model) (\(name)) at \(ip), found \(how), interface version \(a.interfaceVersion), "
         + "\(a.hasRegisteredHost ? "a host ID is on record" : "no host ID on record"), Wi-Fi holder \(lastHost), state "
         + String(format: "%08x", a.state) + "; this Mac is \(local)"
 }
@@ -523,6 +528,40 @@ do {
             }
             print("before: \(shown(change.before))")
             print("now: \(shown(change.after))")
+            break
+        }
+        if givenHost == "rename" {
+            let newName = arguments.first.flatMap { $0.hasPrefix("--") ? nil : $0 }
+            let factory = arguments.contains("--factory")
+            guard (newName == nil) != !factory else {
+                await channel.close()
+                fail("usb rename takes a new name, or --factory")
+            }
+            let change: USBScanner.Renaming
+            do {
+                let scanner = USBScanner(channel: channel)
+                if let newName {
+                    change = try await scanner.rename(to: newName)
+                } else {
+                    change = try await scanner.restoreFactoryName()
+                }
+            } catch {
+                await channel.close()
+                throw error
+            }
+            await channel.close()
+            // The factory name holds the serial number: name it, never print it.
+            func shown(_ settings: FujitsuUSB.NetworkSetup.Settings) -> String {
+                guard let name = settings.scannerName else { return "none" }
+                return name == settings.factoryName ? "the factory name (model and serial number)" : name
+            }
+            print("name before: \(shown(change.before.settings))")
+            print("name now: \(shown(change.after.settings))")
+            print("password unchanged; discovery announces the new name once the scanner is back on Wi-Fi")
+            if change.after.settings.scannerName != change.after.settings.factoryName {
+                print("the factory password cannot be derived from this name: pass the scanner's password "
+                      + "(--password); `scansnip usb rename --factory` renames it back")
+            }
             break
         }
         if givenHost == "recover" {
