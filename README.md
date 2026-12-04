@@ -290,7 +290,7 @@ The scanner's own ports are fixed (`VENS`): discovery and heartbeats on UDP **52
 | IP address: DHCP or fixed | `addresses` in the read | `USBScanner.setAddressing(_:allowingOtherSubnet:)`, `scansnip usb wifi --dhcp`, `--fixed … --netmask … --gateway …` | iX500 (2026-12-03); not the iX100 |
 | Automatic power-off | `WiFiScanner.readPowerOff()`, `USBScanner.readPowerOff()` | `setPowerOff(_:)` on either (1, 2, 4, 8 h or never), `scansnip power-off --set`, `scansnip usb power-off --set` | iX500 over Wi-Fi and USB (2026-12-03); not the iX100 |
 | Paired computers (host table) | `USBScanner.readHostTable()`, `scansnip usb hosts` | `pair(hostID:)`, `unpairAll()`, `replaceHosts(with:)`, `scansnip usb hosts --pair`, `--unpair-all` | iX500 (2026-11-30 to 12-01) |
-| Scanner name | in the read (`[system] ScannerName`) | `USBScanner.rename(to:)`, `restoreFactoryName()`, `scansnip usb rename <name>`, `--factory` | not yet checked on hardware |
+| Scanner name | in the read (`[system] ScannerName`) | `USBScanner.rename(to:)`, `restoreFactoryName()`, `scansnip usb rename <name>`, `--factory` | iX500 (2026-12-05); `--factory` and the iX100 not yet |
 | Scanner password | in the read (`password`) | not yet: Home sends it in the same write (`0x1002`), captured | — |
 | Startup-notice port | in the read (`[conn] ReadyNotificationPort`) | sent unchanged with a rename (`0x100A`); not changed on its own yet | — |
 | Wi-Fi mode, the scanner's own access point, reset | in the read (`WifiMode`, `[ap]`) | not planned without a capture; opcodes are never tried blind | — |
@@ -349,8 +349,9 @@ the port unchanged. Names are 1 to 64 letters, digits and `-` (the Wireless Setu
 `[system] ScannerName` changes: the scanner's own access point keeps `iX500-<serial>` (`[ap] Essid`). **After a rename
 the factory password can no longer be worked out from discovery**, so Wi-Fi clients need `Configuration.password`
 (the settings file's `PwdCode`, which `readNetworkSetup` returns as `password`). `restoreFactoryName()` (`scansnip usb
-rename --factory`) renames it back to `[ap] Essid`, after which the serial shows again. Not yet checked on hardware;
-renaming over Wi-Fi is not supported (no capture shows the write there).
+rename --factory`) renames it back to `[ap] Essid`, after which the serial shows again. Checked on an iX500 (firmware 0U00, 2026-12-05): renamed, discovery announced the new name at once, a Wi-Fi registration with the unchanged password worked, then renamed back
+(`restoreFactoryName()` and the iX100 not yet). `scansnip discover` prints a name the owner gave, never a factory one.
+Renaming over Wi-Fi is not supported (no capture shows the write there).
 
 **Recovering.** `recover()` gets a scanner that an earlier session left mid-command answering again, then identifies
 it. It clears halts, reads and drops anything still queued, wakes the scanner, reads any pending sense, then reads

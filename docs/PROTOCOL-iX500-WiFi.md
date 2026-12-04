@@ -1082,8 +1082,8 @@ Wi-Fi tool or Scanner settings; settings files compared by key, secret values no
   `0x100A` with `e5 cf` (53221) at 0 and the rest zero. Only `[conn] ReadyNotificationPort` changed, 53220 to 53221.
   So `0x100A` is the port, and Home sends `0x1002` with it even when only the port changes.
 - **Scanner name.** The same pair: `0x1002` with the new name (14 characters, NUL-padded; 76 and 132 still `01`, the
-  password unchanged), then `0x100A` with the current port. `USBScanner.rename(to:)` sends this pair (not yet run on
-  hardware): the name NUL-padded to 76, `PwdCode` at 80 NUL-padded to 132; names of 1 to 64 letters, digits and `-`
+  password unchanged), then `0x100A` with the current port. `USBScanner.rename(to:)` sends this pair (checked on
+  an iX500 (firmware 0U00, 2026-12-05): renamed, discovery announced the new name at once, a Wi-Fi registration with the unchanged password worked, then renamed back; about 6 s for the session): the name NUL-padded to 76, `PwdCode` at 80 NUL-padded to 132; names of 1 to 64 letters, digits and `-`
   (the Wireless Setup Tool's help). Only `[system] ScannerName` changed (the file 2 bytes
   shorter, as the new name was). Discovery announces this name, so a renamed scanner no longer shows its serial.
 - **A fixed address, then DHCP again: `0x1003`**, 140 bytes, busy about 1 s:

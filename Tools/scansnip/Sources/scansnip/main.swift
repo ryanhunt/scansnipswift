@@ -131,7 +131,9 @@ func describe(_ scanner: DiscoveredScanner) -> String {
     }
     let lastHost = a.registeredHostIP.allSatisfy { $0 == 0 } ? "none"
         : a.registeredHostIP.map(String.init).joined(separator: ".")
-    return "\(model) at \(ip), found \(how), interface version \(a.interfaceVersion), "
+    // A factory name holds the serial number: only a name the owner gave is printed.
+    let name = a.serialNumber == nil ? "named \(a.name)" : "factory name"
+    return "\(model) (\(name)) at \(ip), found \(how), interface version \(a.interfaceVersion), "
         + "\(a.hasRegisteredHost ? "a host ID is on record" : "no host ID on record"), Wi-Fi holder \(lastHost), state "
         + String(format: "%08x", a.state) + "; this Mac is \(local)"
 }
@@ -529,7 +531,7 @@ do {
             break
         }
         if givenHost == "rename" {
-            let newName = arguments.dropFirst().first.flatMap { $0.hasPrefix("--") ? nil : $0 }
+            let newName = arguments.first.flatMap { $0.hasPrefix("--") ? nil : $0 }
             let factory = arguments.contains("--factory")
             guard (newName == nil) != !factory else {
                 await channel.close()

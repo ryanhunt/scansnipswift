@@ -530,8 +530,9 @@ public actor USBScanner {
     ///
     /// Throws `ScannerError.setupRefused` before writing unless `name` is `NetworkSetup.isValidScannerName` (1 to 64
     /// letters, digits and `-`), and the settings file has the password, `PwdMode` and `PwdDisp` 1 (the only values
-    /// seen) and a startup-notice port. **Not yet checked on hardware**; the iX100's settings file has the same keys,
-    /// but Home was not captured renaming one.
+    /// seen) and a startup-notice port. Checked on an iX500 (firmware 0U00, 2026-12-05): renamed and back, discovery
+    /// announcing each name at once, a Wi-Fi registration with the unchanged password accepted. Not yet run on the
+    /// iX100, whose settings file has the same keys; Home was not captured renaming one.
     public func rename(to name: String) async throws -> Renaming {
         guard FujitsuUSB.NetworkSetup.isValidScannerName(name) else {
             throw ScannerError.setupRefused("a scanner name has 1 to 64 letters, digits and -")
@@ -542,7 +543,7 @@ public actor USBScanner {
     /// Renames the scanner back to its factory name, `[ap] Essid` (`iX500-<serial>`), as `rename(to:)` does, so
     /// discovery shows the serial number again and the factory password can be derived (if it is still the
     /// password). Throws `ScannerError.setupRefused` before writing if the settings file has no factory name.
-    /// **Not yet checked on hardware.**
+    /// Not yet checked on hardware (it is `rename(to:)` with the name from `[ap] Essid`).
     public func restoreFactoryName() async throws -> Renaming {
         try await writeName { settings in
             guard let name = settings.factoryName, FujitsuUSB.NetworkSetup.isValidScannerName(name) else {
