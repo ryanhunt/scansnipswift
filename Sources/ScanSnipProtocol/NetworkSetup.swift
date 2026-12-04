@@ -388,6 +388,26 @@ extension FujitsuUSB {
                 return (authentication, cipher)
             }
 
+            /// `[system] ScannerName`: the name discovery announces. The factory one holds the serial number: never log it.
+            public var scannerName: String? { value("ScannerName", in: "system") }
+
+            /// The factory name, `[ap] Essid` (`iX500-<serial>`, the scanner's own access point, which a rename leaves
+            /// alone; Initialize set `ScannerName` back to it, 2026-11-30). It holds the serial number: never log it.
+            public var factoryName: String? { value("Essid", in: "ap").flatMap { $0.isEmpty ? nil : $0 } }
+
+            /// `[conn] ReadyNotificationPort`, the startup-notice port; nil if missing or not a port number.
+            public var readyNotificationPort: UInt16? { value("ReadyNotificationPort", in: "conn").flatMap { UInt16($0) } }
+
+            /// The name write that renames the scanner to `name` and changes nothing else: the password as the file
+            /// holds it (`PwdCode`), exactly as ScanSnap Home sent it when renaming (2026-12-03). Nil if the name is
+            /// not valid, the file has no password, or `PwdMode` or `PwdDisp` is not 1, the only value seen (the u32s
+            /// at 76 and 132 are thought to be those two, so another value could not be carried with confidence).
+            public func renamePayload(to name: String) -> [UInt8]? {
+                guard value("PwdMode", in: "conn") == "1", value("PwdDisp", in: "conn") == "1",
+                      let password = value("PwdCode", in: "conn") else { return nil }
+                return NetworkSetup.namePayload(name: name, encodedPassword: password)
+            }
+
             /// An encoded value decoded (`decodeSecret`): `PwdCode` in `conn` is the scanner's password (the one Wi-Fi
             /// registration asks for), `SecKey` in `ap` the key of its own access point and in `wlan` the key of the
             /// network it joins. Nil if the key is missing, empty or not encoded. Never log the result.
@@ -482,6 +502,81 @@ extension FujitsuUSB {
         public static func stateAddresses(_ state: [UInt8]) -> (address: String, netmask: String, gateway: String)? {
             guard state.count >= 472 else { return nil }
             return (field(state, 424..<440), field(state, 440..<456), field(state, 456..<472))
+        }
+
+        // MARK: The scanner's name (and password)
+
+        /// The opcode that writes the scanner's name and password (a write: it rewrites `[system] ScannerName` and
+        /// `[conn]`'s `PwdMode`, `PwdCode` and `PwdDisp`). ScanSnap Home sends it, then `portOpcode`, both to rename the
+        /// scanner and to change its password or startup-notice port (USB captures of Home for Windows and an iX500,
+        /// firmware 0U00, 2026-11-30 and 2026-12-03). Answered done with no data.
+        public static let nameOpcode: UInt32 = 0x1002
+        /// The RECEIVE DIAGNOSTIC length Home asks for its reply: the header alone.
+        public static let nameReplyLength = 20
+        /// The payload's length.
+        public static let namePayloadLength = 136
+        /// The name field: text at 0, NUL-padded, up to the u32 at 76.
+        static let nameFieldLength = 76
+        /// The password field: the encoded password at 80 (three digits a character), NUL-padded, up to the u32 at 132.
+        static let passwordFieldLength = 52
+
+        /// Whether the scanner can take `name`: 1 to 64 characters, ASCII letters, digits and `-`, as the Wireless
+        /// Setup Tool's help allows ("within 64 characters"; alphanumerics and `-`). The name is what discovery
+        /// announces (64 bytes at 40) and the start of the network state. Home has been seen writing names of 14
+        /// and 16 characters, letters, digits and `-`.
+        public static func isValidScannerName(_ name: String) -> Bool {
+            (1...64).contains(name.utf8.count) && name.utf8.allSatisfy { byte in
+                (0x30...0x39).contains(byte) || (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte) || byte == 0x2D
+            }
+        }
+
+        /// The name payload, as ScanSnap Home sent it: the name as text at 0, NUL-padded to 76; a u32 at 76 (1 in every
+        /// capture, probably `PwdMode`); the password encoded as the settings file's `PwdCode` holds it, at 80,
+        /// NUL-padded to 132; a u32 at 132 (1 in every capture, probably `PwdDisp`). Nil if the name is not
+        /// `isValidScannerName`, or the encoded password is empty, not whole three-digit groups or does not fit with a
+        /// NUL after it.
+        public static func namePayload(name: String, encodedPassword: String, passwordMode: UInt32 = 1,
+                                       passwordDisplay: UInt32 = 1) -> [UInt8]? {
+            let password = Array(encodedPassword.utf8)
+            guard isValidScannerName(name), !password.isEmpty, password.count % 3 == 0,
+                  password.count < passwordFieldLength, password.allSatisfy({ (0x30...0x39).contains($0) }) else {
+                return nil
+            }
+            let text = Array(name.utf8)
+            var payload = text + [UInt8](repeating: 0, count: nameFieldLength - text.count)
+            payload += littleEndian(passwordMode)
+            payload += password + [UInt8](repeating: 0, count: passwordFieldLength - password.count)
+            payload += littleEndian(passwordDisplay)
+            assert(payload.count == namePayloadLength)
+            return payload
+        }
+
+        /// The SEND DIAGNOSTIC data that writes the name: the header (big-endian 152 at 0, `02 10 00 00`, 136 at 16)
+        /// and `payload`.
+        public static func nameRequest(_ payload: [UInt8]) -> [UInt8] {
+            precondition(payload.count == namePayloadLength, "A name payload is 136 bytes")
+            return command(nameOpcode, dataLength: payload.count, payload: payload)
+        }
+
+        /// The opcode that writes the startup-notice port (`[conn] ReadyNotificationPort`), which Home sends after
+        /// `nameOpcode` even when the port is unchanged (2026-12-03). Answered done with no data.
+        public static let portOpcode: UInt32 = 0x100A
+        /// The RECEIVE DIAGNOSTIC length Home asks for its reply: the header alone.
+        public static let portReplyLength = 20
+        /// The payload's length.
+        public static let portPayloadLength = 516
+
+        /// The port payload: the port at 0, u16 little-endian, then zeros (the other fields are not known, and were
+        /// zero in every capture).
+        public static func portPayload(port: UInt16) -> [UInt8] {
+            [UInt8(port & 0xFF), UInt8(port >> 8)] + [UInt8](repeating: 0, count: portPayloadLength - 2)
+        }
+
+        /// The SEND DIAGNOSTIC data that writes the port: the header (big-endian 532 at 0, `0a 10 00 00`, 516 at 16)
+        /// and `payload`.
+        public static func portRequest(_ payload: [UInt8]) -> [UInt8] {
+            precondition(payload.count == portPayloadLength, "A port payload is 516 bytes")
+            return command(portOpcode, dataLength: payload.count, payload: payload)
         }
 
         static func littleEndian(_ value: UInt32) -> [UInt8] {
