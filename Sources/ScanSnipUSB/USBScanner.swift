@@ -543,7 +543,7 @@ public actor USBScanner {
     /// Renames the scanner back to its factory name, `[ap] Essid` (`iX500-<serial>`), as `rename(to:)` does, so
     /// discovery shows the serial number again and the factory password can be derived (if it is still the
     /// password). Throws `ScannerError.setupRefused` before writing if the settings file has no factory name.
-    /// Checked on an iX100 (firmware 0V00, 2026-12-05): discovery showed the factory name again and the factory
+    /// Checked on an iX500 (0U00) and an iX100 (0V00), 2026-12-05: discovery showed the factory name again and the factory
     /// password registered.
     public func restoreFactoryName() async throws -> Renaming {
         try await writeName { settings in

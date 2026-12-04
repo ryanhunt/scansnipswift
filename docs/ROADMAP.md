@@ -104,7 +104,7 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   --dhcp` / `--fixed`. It refuses a fixed address outside the scanner's current subnet (Home's capture showed the
   scanner taking one and dropping out of reach). Run on an iX500 (2026-12-03): fixed, moved to another fixed
   address, DHCP again, and an address outside the subnet refused; not on the iX100.
-- **Renaming the scanner [HW]** (over USB; checked on an iX500 (firmware 0U00, 2026-12-05): renamed, discovery announced the new name at once, a Wi-Fi registration with the unchanged password worked, then renamed back; and on the iX100 (firmware 0V00, 2026-12-05): renamed from its factory name, discovery announced the new name, registration needed the password and took it, then `--factory` put the factory name back and the factory password worked again): `SETUP NET CMD 0x1002` with the new name and the
+- **Renaming the scanner [HW]** (over USB; checked on an iX500 (firmware 0U00, 2026-12-05): renamed, discovery announced the new name at once, a Wi-Fi registration with the unchanged password worked, then renamed back, `--factory` included; and on the iX100 (firmware 0V00, 2026-12-05): renamed from its factory name, discovery announced the new name, registration needed the password and took it, then `--factory` put the factory name back and the factory password worked again): `SETUP NET CMD 0x1002` with the new name and the
   settings file's `PwdCode`, then `0x100A` with its port, as ScanSnap Home for Windows sent them (2026-12-03);
   `USBScanner.rename(to:)`, `restoreFactoryName()`, `scansnip usb rename <name>` / `--factory`. Refused unless
   `PwdMode` and `PwdDisp` are 1, the only values seen. Not over Wi-Fi: no capture of `0x40` carrying a write.
@@ -148,7 +148,7 @@ In rough order of what an app needs most.
    - CI building the demo app.
 3. **The scanner's remaining settings [HW]**, each from a capture already taken (docs/PROTOCOL-iX500-WiFi.md, "ScanSnap
    Home's Wi-Fi tool over USB"), never by trying opcodes:
-   - `--factory` on the iX500, and renaming over Wi-Fi (`0x40` with a write;
+   - renaming over Wi-Fi (`0x40` with a write;
      needs a capture of the iOS app or the Wi-Fi tool doing it over Wi-Fi, never a blind try);
    - the scanner's password (the same `0x1002`, a new `PwdCode`), so an app can set one and register with it;
    - the startup-notice port on its own (`0x100A`, the settings file's `ReadyNotificationPort`);
