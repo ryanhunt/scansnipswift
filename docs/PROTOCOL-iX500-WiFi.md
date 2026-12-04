@@ -1211,3 +1211,11 @@ the iX100.
   sheets). `WiFiScanner` now feeds once before trusting an empty sensor.
 - A mobile registration's hold (discovery state `03`) lapsed 20-30 s after the app was killed mid-standby. While the
   scanner was in the hung state above, the hold stayed listed for minutes, until it was power-cycled.
+
+### ScanSnap Home for macOS: no rename over Wi-Fi (2026-12-05)
+
+With the iX500 (firmware 0U00) unplugged from USB, ScanSnap Home 4.2.0 for macOS connected over Wi-Fi, and the user
+looked for a way to rename the scanner while everything to and from it was captured. Home offered none. On the wire it
+released (`0x12`), registered (`0x11`), read the name (`0x13`) and status (`0x30`), and sent scan-channel commands; no
+control command `0x40` (Wi-Fi setup) at all. So the rename is a USB write (`SETUP NET CMD 0x1002`, above) as far as
+Home goes; whether the iOS app can rename an iX500 or an iX100 over Wi-Fi has not been looked at.

@@ -351,7 +351,7 @@ the factory password can no longer be worked out from discovery**, so Wi-Fi clie
 (the settings file's `PwdCode`, which `readNetworkSetup` returns as `password`). `restoreFactoryName()` (`scansnip usb
 rename --factory`) renames it back to `[ap] Essid`, after which the serial shows again. Checked on an iX500 (firmware 0U00, 2026-12-05): renamed, discovery announced the new name at once, a Wi-Fi registration with the unchanged password worked, then renamed back and to its factory name and again (`--factory` gave the factory name and password back),
 and on the iX100 (firmware 0V00, 2026-12-05): renamed from its factory name, discovery announced the new name, registration needed the password and took it, then `--factory` put the factory name back and the factory password worked again. `scansnip discover` prints a name the owner gave, never a factory one.
-Renaming over Wi-Fi is not supported (no capture shows the write there).
+Renaming over Wi-Fi is not supported: ScanSnap Home for macOS, connected to the iX500 over Wi-Fi, offered no way to rename it and sent no setup command (2026-12-05).
 
 **Recovering.** `recover()` gets a scanner that an earlier session left mid-command answering again, then identifies
 it. It clears halts, reads and drops anything still queued, wakes the scanner, reads any pending sense, then reads
