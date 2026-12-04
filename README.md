@@ -9,14 +9,14 @@ power-off (see [Configuration and setup](#configuration-and-setup)).
 This is a library, not an app: it has no UI. Apps add it as a Swift package and build their own interface on
 top.
 
-> **Status: early.** On hardware so far: the iX100 over Wi-Fi, scanning through `ScanSnipScanner` from a Mac
-> (automatic, colour, grey and black-and-white pages, and pages larger than one read) and from an iPhone
-> and an iPad (the demo app), including in the background; and the iX100 over USB from a Mac (`ScanSnipUSB`,
-> colour, grey, black and white) and from an M1 iPad Pro through the driver extension (colour, grey, black and white); and
-> the iX500 over USB from a Mac (both sides, colour JPEG at 150, 200, 300 and 600 dpi, grey, black and white) and from
-> the iPad through the driver extension (both sides at 150 and 300 dpi), and over Wi-Fi (both sides at 150 and 300 dpi); the Scan button over Wi-Fi on both; and the iX500's setup over USB (joining a network, a fixed address or DHCP, pairing, automatic power-off, also over Wi-Fi). The maintainer tests with a
-> **ScanSnap iX500** and a **ScanSnap iX100**, so those are the only models this package aims to support.
-> Other models may be added by people who own them. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> **Status: pre-1.0.** Every path works on hardware for both scanners: Wi-Fi from a Mac, an iPhone and an
+> iPad (in the background too), USB from a Mac and, through the driver extension, from an M-series iPad, the Scan
+> button over Wi-Fi, and the iX500's setup (network, address, pairing, automatic power-off). The roadmap's
+> [table](docs/ROADMAP.md#where-each-path-stands) gives what was checked, and when. Until 1.0 the API may change
+> between minor versions (0.1 to 0.2), and shipping on the App Store needs Apple entitlements not yet requested
+> (multicast for broadcast discovery, DriverKit USB for the iPad driver; see the roadmap). The maintainer tests
+> with a **ScanSnap iX500** and a **ScanSnap iX100**, so those are the only models this package aims to support.
+> Other models may be added by people who own them.
 
 ## Supported models
 
@@ -41,12 +41,15 @@ Requires iOS 16 / macOS 13 or later and Swift 6.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/scansnipswift.git", branch: "main"),
+    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.1.0")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "ScanSnipScanner", package: "scansnipswift")]),
 ]
 ```
+
+Before 1.0 a minor version (0.2) may change the API. `.upToNextMinor` takes 0.1 fixes only; plain `from:` would
+also take 0.2 and later.
 
 ## Usage
 
