@@ -204,6 +204,10 @@ Things worth knowing (details in [docs/PROTOCOL-iX500-WiFi.md](PROTOCOL-iX500-Wi
   white as a Group 4 TIFF.
 - **One client at a time.** While ScanSnap Home or another computer holds the scanner, registration
   answers −4 (busy).
+- **A held Scan button** (iX500, held until the light flashes): `WiFiScanner.standby(scanOnButton:onHold:noticePort:)`
+  scans `onHold` for a hold, and without it scans `scanOnButton` as a long page when its page size is automatic.
+  `.scanStarted(longPage:held:)` reports both: `held` for a hold, `longPage` for a long-page job. Pass the same job as
+  both to scan a hold like a press and tell them apart by `held` (simulated tests only, not yet on hardware).
 - **Who holds it, and so gets the Scan button.** `WiFiScanner.owner()` registers and releases at once: `.nobody`,
   `.thisClient` (scanning or standing by), `.computerOnUSB`, or `.anotherClient(holder)`, where the holder comes from
   discovery (`VENS.Announcement.holder`: its address, and `.mobile` or `.pairedHost`, a computer ScanSnap Home
@@ -271,7 +275,8 @@ background, 2026-12-06).
 
 Every scan asks for a long page (863 mm, `PageSize.longPage`): with the automatic size the iX1500 stops a longer
 sheet, such as a receipt, with a jam rather than cutting it. Holding a tile's Scan for 3 s or more (the button turns
-yellow) is reported as `scanStarted(_, longPage: true)` and scans a long page whatever the settings say; in
+yellow) is reported as `scanStarted(_, longPage: true, held: true)` and scans a long page whatever the settings say
+(with the default settings a press is `longPage: true, held: false`); in
 `.scanButton` mode a hold reads as a press, so that mode relies on the default.
 A long page's JPEG has the window's height, so `IX1500Scanner` cuts it to the sheet's length from the image
 information; shorter sheets come back at their own length (checked at 300 dpi, 2026-12-06). Each scan also restarts
@@ -371,7 +376,7 @@ The scanner's own ports are fixed (`VENS`): discovery and heartbeats on UDP **52
 
 - **The notification port** (`VENS.notificationPort`, 55265, ScanSnap Home's): where the scanner sends the Scan
   button, the lid closing and notice `0x11` (taken by another client) to the client holding it. The client names it
-  when it registers, so any port works: `WiFiScanner.standby(scanOnButton:noticePort:)` takes it, and 0 picks a free
+  when it registers, so any port works: `WiFiScanner.standby(scanOnButton:onHold:noticePort:)` takes it, and 0 picks a free
   one. ScanSnap Home's helper has 55265 on a Mac where it runs; `scansnip listen --port n` sets it.
 - **The startup-notice port** (`VENS.startupNoticePort`, 53220): where the scanner announces itself after the lid is
   opened, broadcast and to the registered host. This one is a **stored setting** (`[conn] ReadyNotificationPort` in

@@ -109,9 +109,10 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   settings file's `PwdCode`, then `0x100A` with its port, as ScanSnap Home for Windows sent them (2026-12-03);
   `USBScanner.rename(to:)`, `restoreFactoryName()`, `scansnip usb rename <name>` / `--factory`. Refused unless
   `PwdMode` and `PwdDisp` are 1, the only values seen. Not over Wi-Fi: ScanSnap Home for macOS offered no rename over Wi-Fi, and its capture held no `0x40` (2026-12-05).
-- **The Scan button over Wi-Fi [HW]:** `WiFiScanner.standby(scanOnButton:noticePort:)` registers as a mobile client
+- **The Scan button over Wi-Fi [HW]:** `WiFiScanner.standby(scanOnButton:onHold:noticePort:)` registers as a mobile client
   with a notification port, keeps heartbeats going and scans on event `0x01`; on the iX500 it reads the hardware
-  status after the notice and scans a held button as a long page (500 mm checked). Checked on the iX500 and the iX100
+  status after the notice and scans a held button as a long page (500 mm checked), or as the caller's `onHold`
+  job (simulated only; `.scanStarted` reports `held`). Checked on the iX500 and the iX100
   (2026-11-30; the iX100 in Cloud mode, on battery, and twice in one session), rechecked after #45 (2026-12-01): a
   button scan, standing by again, and the release on Ctrl-C. The demo app's "Scan with the scanner's button" does it
   (iPhone 15 Pro with the iX100, 2026-11-30); `scansnip listen --scan`.

@@ -407,9 +407,10 @@ final class ScanModel: ObservableObject {
                     break
                 case .registeredAgain:
                     write("The scanner was turned on again: registered again")
-                case .scanStarted(let longPage):
+                case .scanStarted(let longPage, let held):
                     buttonScanRunning = true
-                    write(longPage ? "Scan button held: scanning a long page" : "Scan button pressed: scanning")
+                    write(held ? "Scan button held: scanning" + (longPage ? " a long page" : "")
+                               : "Scan button pressed: scanning")
                 case .page(let page):
                     keep(page)
                 case .scanEnded(let error):

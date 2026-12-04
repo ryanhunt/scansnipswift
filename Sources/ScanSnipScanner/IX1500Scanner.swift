@@ -144,10 +144,12 @@ public actor IX1500Scanner {
         case scanButton(SSNR.Profile?)
         /// The profile belongs to another user, so nothing was scanned.
         case notOurProfile(SSNR.Profile?)
-        /// A scan began: from this profile, or nil in `.scanButton` mode. `longPage` when Scan was held for 3 s or more
-        /// (the button turns yellow), which asks for a long page; the scan then uses `PageSize.longPage` whatever
-        /// `Configuration.parameters` says. Only a tile's Scan can be held: in `.scanButton` mode a hold reads as a press.
-        case scanStarted(SSNR.Profile?, longPage: Bool)
+        /// A scan began: from this profile, or nil in `.scanButton` mode. `held` when Scan was held for 3 s or more
+        /// (the button turns yellow), which asks for a long page: the scan then uses `PageSize.longPage` whatever
+        /// `Configuration.parameters` says. `longPage` when the job is a long-page one (`PageSize.longPage`): after a
+        /// hold, and on every scan with the default parameters. As `WiFiScanner.StandbyEvent.scanStarted`. Only a
+        /// tile's Scan can be held: in `.scanButton` mode a hold reads as a press.
+        case scanStarted(SSNR.Profile?, longPage: Bool, held: Bool)
         case page(WiFiScanner.Page)
         /// The scan ended: nil when the feeder ran empty, else why it stopped. Standing by goes on.
         case scanEnded((any Error)?)
@@ -755,10 +757,11 @@ public actor IX1500Scanner {
         // (checked from a tile, 2026-12-06). A status that cannot be read counts as a press.
         let status = try? await command(stream, SSNR.hardwareStatus, inputLength: 0x30).data
         try Task.checkCancellation()
-        let longPage = status.flatMap(VENS.scanButton) == .held
-        continuation.yield(.scanStarted(profile, longPage: longPage))
+        let held = status.flatMap(VENS.scanButton) == .held
+        continuation.yield(.scanStarted(profile, longPage: held || configuration.parameters.pageSize == .longPage,
+                                        held: held))
         do {
-            try await scanJob(stream, longPage: longPage) { continuation.yield(.page($0)) }
+            try await scanJob(stream, longPage: held) { continuation.yield(.page($0)) }
             continuation.yield(.scanEnded(nil))
         } catch let error as CancellationError {
             await endJob(stream)

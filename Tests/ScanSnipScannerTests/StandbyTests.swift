@@ -35,7 +35,8 @@ private actor Recorder {
             lines.append("notice \(notice.event) \(notice.counter) from \(sender.map(String.init).joined(separator: "."))")
         case .hardwareStatus: lines.append("hardware status")
         case .registeredAgain: lines.append("registered again")
-        case .scanStarted(let longPage): lines.append(longPage ? "long scan started" : "scan started")
+        case .scanStarted(let longPage, let held):
+            lines.append((longPage ? "long scan started" : "scan started") + (held ? " (held)" : ""))
         case .page(let page):
             lines.append("page \(page.index)")
             pages.append(page)
@@ -121,7 +122,7 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
     }
 
     @Test func holdingTheButtonScansAnIX500AsALongPage() async throws {
-        for (byte, expected, height) in [(UInt8(0x21), "long scan started", [UInt8(0), 0, 0x9F, 0x44]),
+        for (byte, expected, height) in [(UInt8(0x21), "long scan started (held)", [UInt8(0), 0, 0x9F, 0x44]),
                                          (0x01, "scan started", [0, 0, 0x44, 0xDC])] {
             let scanner = SimulatedScanner()
             await scanner.setModel("ScanSnap iX500")
@@ -141,6 +142,42 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
             #expect(await recorder.pages.count == 2)
             #expect(Array(await scanner.lastParameters[46..<50]) == height)
         }
+    }
+
+    @Test func onHoldChoosesTheJobForAHold() async throws {
+        // A hold scanned like a press (Each Sheet as a Separate Document): standard height, reported as held;
+        // a press still scans the press job.
+        for (byte, expected) in [(UInt8(0x21), "scan started (held)"), (0x01, "scan started")] {
+            let scanner = SimulatedScanner()
+            await scanner.setModel("ScanSnap iX500")
+            let client = try await standbyClient(scanner)
+            let recorder = Recorder()
+            let job = WiFiScanner.ButtonScan.iX500(.init(resolution: 150))
+            let task = record(await client.standby(scanOnButton: job, onHold: job, noticePort: 0), into: recorder)
+            try await waitFor(recorder, line: "listening 61000")
+            await scanner.setDuplexSheets([(front: jpeg, back: jpeg)])
+            await scanner.setButtonByte(byte)
+            await scanner.sendNotice(0x01)
+            try await waitFor(recorder, line: "scan ended")
+            task.cancel()
+            _ = await task.result
+            await client.waitUntilIdle()
+            #expect(await recorder.lines.contains(expected))
+            #expect(Array(await scanner.lastParameters[46..<50]) == [0, 0, 0x44, 0xDC])
+        }
+    }
+
+    @Test func onHoldWithoutAPressJobIsRefused() async throws {
+        let scanner = SimulatedScanner()
+        let client = try await standbyClient(scanner)
+        var thrown: Error?
+        do {
+            for try await _ in await client.standby(onHold: .iX100(.init()), noticePort: 0) {}
+        } catch {
+            thrown = error
+        }
+        #expect(thrown != nil)
+        #expect(await scanner.events.isEmpty)
     }
 
     @Test func registersAgainWhenTheScannerIsTurnedOn() async throws {

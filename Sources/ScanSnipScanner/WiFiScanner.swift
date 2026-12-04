@@ -122,6 +122,10 @@ public actor WiFiScanner {
 
         /// The iX500's job with long-page detection, when the Scan button was held and the page size is automatic.
         /// The iX100's long-page settings are not known, so its job is unchanged.
+        var isLongPage: Bool {
+            if case .iX500(let parameters, _) = self { parameters.pageSize == .longPage } else { false }
+        }
+
         var forLongPage: Job {
             guard case .iX500(var parameters, let includeBacks) = self, parameters.pageSize == .automatic else {
                 return self
@@ -443,7 +447,7 @@ public actor WiFiScanner {
 
     // MARK: Standby
 
-    /// What `standby(scanOnButton:noticePort:)` scans when the Scan button is pressed.
+    /// What `standby(scanOnButton:onHold:noticePort:)` scans when the Scan button is pressed.
     public enum ButtonScan: Sendable {
         case iX100(VENS.IX100ScanParameters)
         /// Both sides as colour JPEGs, as `scan(_:includeBacks:)`.
@@ -472,8 +476,9 @@ public actor WiFiScanner {
         case hardwareStatus([UInt8])
         /// Registered again after the scanner announced it was turned on (the lid-opened notice).
         case registeredAgain
-        /// The Scan button started a scan; `longPage` when it was held (iX500: `VENS.PageSize.longPage`).
-        case scanStarted(longPage: Bool)
+        /// The Scan button started a scan. `held` when it was held until the light flashed (iX500); `longPage`
+        /// when the job is a long-page one (`VENS.PageSize.longPage`), as a hold gives by default.
+        case scanStarted(longPage: Bool, held: Bool)
         case page(Page)
         /// The scan the button started is over and its job ended; the error, if it failed. Standing by goes on.
         case scanEnded((any Error)?)
@@ -483,6 +488,9 @@ public actor WiFiScanner {
     /// mobile client, as every session here does) with `noticePort` as the notification port, sends heartbeats,
     /// and reports the scanner's notices until the stream is dropped or its task cancelled. With `scanOnButton`,
     /// a Scan-button notice starts that scan on the same registration and its pages arrive as `.page` events.
+    /// `onHold` is the scan for a held button (the iX500; the iX100's button has no hold). Without it, a hold scans
+    /// `scanOnButton` as a long page when its page size is automatic, and as it is otherwise. Pass the same job as
+    /// `scanOnButton` to scan a hold like a press and tell them apart by `.scanStarted`'s `held`.
     ///
     /// While standing by, other computers and phones get "busy" (-4) from the scanner. Also listens on
     /// `VENS.startupNoticePort` for the lid-opened notice, when that port is free, and registers again on it.
@@ -493,11 +501,18 @@ public actor WiFiScanner {
     /// Checked on the iX500 (firmware 0U00) and the iX100 (0V00, in ScanSnap Cloud mode) on 2026-11-30: both send
     /// the Scan-button notice to this mobile registration, on any port it names, and a scan started by it worked at
     /// 150 dpi, on the iX100 on battery too, and twice in one session.
-    public func standby(scanOnButton: ButtonScan? = nil, noticePort: UInt16 = VENS.notificationPort)
-        -> AsyncThrowingStream<StandbyEvent, Error> {
+    public func standby(scanOnButton: ButtonScan? = nil, onHold: ButtonScan? = nil,
+                        noticePort: UInt16 = VENS.notificationPort) -> AsyncThrowingStream<StandbyEvent, Error> {
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: StandbyEvent.self)
-        if case .iX500(let parameters, _) = scanOnButton, let reason = parameters.invalidReason {
-            continuation.finish(throwing: ScannerError.commandFailed(reason, nil))
+        for case .iX500(let parameters, _) in [scanOnButton, onHold].compactMap({ $0 }) {
+            if let reason = parameters.invalidReason {
+                continuation.finish(throwing: ScannerError.commandFailed(reason, nil))
+                return stream
+            }
+        }
+        if onHold != nil, scanOnButton == nil || onHold?.job.model != scanOnButton?.job.model {
+            continuation.finish(throwing: ScannerError.commandFailed("onHold needs a scanOnButton for the same model",
+                                                                     nil))
             return stream
         }
         guard !scanning else {
@@ -505,12 +520,19 @@ public actor WiFiScanner {
             return stream
         }
         scanning = true
-        let task = Task { await self.runStandby(scanOnButton?.job, noticePort, continuation) }
+        let jobs = scanOnButton.map { press in ButtonJobs(press: press.job, hold: onHold?.job ?? press.job.forLongPage) }
+        let task = Task { await self.runStandby(jobs, noticePort, continuation) }
         continuation.onTermination = { _ in task.cancel() }
         return stream
     }
 
-    private func runStandby(_ job: Job?, _ port: UInt16,
+    /// The jobs a standing registration scans: one for a press, one for a hold.
+    struct ButtonJobs: Sendable {
+        let press: Job
+        let hold: Job
+    }
+
+    private func runStandby(_ jobs: ButtonJobs?, _ port: UInt16,
                             _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async {
         defer {
             scanning = false
@@ -519,16 +541,16 @@ public actor WiFiScanner {
             for waiter in waiters { waiter.resume() }
         }
         do {
-            try await standbySession(job, port, continuation)
+            try await standbySession(jobs, port, continuation)
             continuation.finish()
         } catch {
             continuation.finish(throwing: error)
         }
     }
 
-    private func standbySession(_ job: Job?, _ port: UInt16,
+    private func standbySession(_ jobs: ButtonJobs?, _ port: UInt16,
                                 _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws {
-        guard let model = scanner.model, model.wiFi == .vens, job == nil || job?.model == model else {
+        guard let model = scanner.model, model.wiFi == .vens, jobs == nil || jobs?.press.model == model else {
             throw ScannerError.unsupportedModel(scanner.announcement.model)
         }
         endsJobOnNewConnection = model == .iX500
@@ -588,9 +610,9 @@ public actor WiFiScanner {
                     // A stop while the status was read must not feed a sheet (the `try?` hides its cancellation).
                     try Task.checkCancellation()
                     if let status { continuation.yield(.hardwareStatus(status)) }
-                    if let job {
+                    if let jobs {
                         let held = status.flatMap(VENS.scanButton) == .held
-                        try await buttonScan(held ? job.forLongPage : job, longPage: held, continuation)
+                        try await buttonScan(held ? jobs.hold : jobs.press, held: held, continuation)
                     }
                 case .lidOpened:
                     // The scanner was off, so its registration is gone; it may take a moment to answer.
@@ -651,11 +673,11 @@ public actor WiFiScanner {
     /// One scan started by the Scan button, on the standing registration. A failure is reported and standing by
     /// goes on, once the job is ended; a job that cannot be ended stops it (the clean-up then tries again, and
     /// does not release the scanner if that fails too).
-    private func buttonScan(_ job: Job, longPage: Bool,
+    private func buttonScan(_ job: Job, held: Bool,
                             _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws {
         stopRequested = false
         blankPagesSkipped = 0
-        continuation.yield(.scanStarted(longPage: longPage))
+        continuation.yield(.scanStarted(longPage: job.isLongPage, held: held))
         var failure: Error?
         do {
             switch job {
