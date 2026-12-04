@@ -155,7 +155,7 @@ actor SimulatedSetupScanner: SCSIChannel {
         if missing { scansMissing -= 1 }
         let data: [UInt8] = switch opcode {
         case 0x0A: Array("02.02".utf8) + [UInt8](repeating: 0, count: 11)
-        case 0x01: [UInt8(settings.utf8.count), 0, 0, 0]
+        case 0x01: le(UInt32(settings.utf8.count))
         case 0x02: Array(settings.utf8)
         case 0x07: {
             var state = [UInt8](repeating: 0, count: 560)
