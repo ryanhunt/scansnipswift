@@ -23,7 +23,7 @@ public actor IX1500Scanner {
         public var hostPort: UInt16
         /// The user's name on the touch panel.
         public var name: String
-        /// The user's colour on the touch panel, shared by all its tiles and its icon in the user list: one of
+        /// The user's colour on the touch panel, for its icon and for every tile without its own: one of
         /// `SSNR.userColorIDs` (1 blue, ScanSnap Home's; 2 red; 3 yellow-orange; 4 green; 5 teal; 6 royal blue;
         /// 7 purple; 8 pink).
         public var colorID: Int
@@ -379,9 +379,10 @@ public actor IX1500Scanner {
     /// first added (checked 2026-12-06): a plain write while connected is refused (a 20-byte reply), one inside a
     /// pairing registration is taken. Every user the scanner lists is written back with it.
     private func checkColor() throws {
-        guard SSNR.userColorIDs.contains(configuration.identity.colorID) else {
+        let colors = [configuration.identity.colorID] + configuration.profiles.compactMap(\.colorID)
+        if let bad = colors.first(where: { !SSNR.userColorIDs.contains($0) }) {
             // As `WiFiScanner` reports settings the scanner would refuse.
-            throw ScannerError.commandFailed("Colour \(configuration.identity.colorID) is not one the scanner takes "
+            throw ScannerError.commandFailed("Colour \(bad) is not one the scanner takes "
                                              + "(\(SSNR.userColorIDs.lowerBound) to \(SSNR.userColorIDs.upperBound))", nil)
         }
     }
@@ -395,8 +396,9 @@ public actor IX1500Scanner {
         let ours = list.profiles.filter { $0.userID == configuration.identity.userID }
         let color = configuration.identity.colorID
         let user = list.users?.users.first { $0.hostID == hostID }
-        guard Set(ours.map(\.id)) != Set(configuration.profiles.map(\.id))
-                || ours.contains(where: { $0.colorID != color }) || (user?.colorID).map({ $0 != color }) == true
+        let wanted = Dictionary(configuration.profiles.map { ($0.id, $0.colorID ?? color) }, uniquingKeysWith: { a, _ in a })
+        guard Set(ours.map(\.id)) != Set(wanted.keys)
+                || ours.contains(where: { $0.colorID != wanted[$0.id] }) || (user?.colorID).map({ $0 != color }) == true
         else { return }
 
         _ = try? await control(.cancel, extra: [0, 0, 0, 1], timeout: .seconds(2))

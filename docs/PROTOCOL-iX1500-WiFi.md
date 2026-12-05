@@ -179,7 +179,7 @@ do run A = 66 to Z = 91), and Scan on that tile scanned. Running it again for a 
 
 ## Colours, and how the scanner refuses a field (2026-12-06)
 
-A user's `color_id` colours its icon in the user list and all its tiles. The listener wrote each value in turn
+A user's `color_id` colours its icon in the user list; each profile's `color_id` colours its tile (below). The listener wrote each value in turn
 for one user (the user entry and its profile together) while that user was chosen:
 
 | `color_id` | Colour on the panel |
@@ -198,6 +198,12 @@ detected..." with `#color_id(Number:1,8):9#profiles[0]` (the field, its type and
 where). After OK the panel went back to the last colour written. So the scanner checks the list against a schema
 and names the broken rule on the panel, which is how to learn other limits. The refused write left no pairing
 behind: the next registration was accepted.
+
+**A tile can differ from its user.** Written with the user entry at 8 and its profile at 4, the scanner took the
+write and the panel drew the user's icon (top left, and in the user list) pink and the tile green. The user's
+`color_id` colours the user; each profile's colours its own tile. ScanSnap Home always gives its profiles the
+user's colour. `SSNR.PanelProfile.colorID` sets a tile's own (nil takes the user's), and the listener rewrites the
+tiles when a tile's colour on the scanner differs from it.
 
 The panel also shows the chosen tile's `prof_desc` on the Scan button ("Scan to ScanSnip").
 

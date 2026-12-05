@@ -26,7 +26,7 @@ let usage = """
                                                     0 for any free port). Other devices get "busy" meanwhile;
                                                     Ctrl-C releases the scanner
            scansnip ix1500 add-user <scanner address> --identity <file> [--name <user name>] [--color <id>] [--trace]
-           scansnip ix1500 listen <scanner address> --identity <file> [--color <id>] [--icon <id>] [--out <dir>] [--front-only] [--trace]
+           scansnip ix1500 listen <scanner address> --identity <file> [--color <id>] [--icon <id>] [--tile-color <id>] [--out <dir>] [--front-only] [--trace]
                                                     experimental, iX1500 over Wi-Fi: connect as the touch-panel user
                                                     in <file> (JSON: mac, user_id, host_port; its user and profiles
                                                     must already be on the scanner), and scan when Scan is pressed on
@@ -1101,7 +1101,13 @@ do {
         // One tile, named after the user, with a profile ID made from the user's so it stays the same across runs.
         let tile = SSNR.PanelProfile(id: String(identity.userID.uppercased().prefix(30)) + "01", name: identity.name,
                                      iconID: Int(option("--icon", in: arguments) ?? "") ?? 68,
-                                     description: "Scan to \(identity.name)")
+                                     description: "Scan to \(identity.name)",
+                                     colorID: option("--tile-color", in: arguments).map { text -> Int in
+                                         guard let value = Int(text), SSNR.userColorIDs.contains(value) else {
+                                             fail("--tile-color takes 1 to 8")
+                                         }
+                                         return value
+                                     })
         var configuration = IX1500Scanner.Configuration(identity: identity, profiles: [tile])
         configuration.includeBacks = !arguments.contains("--front-only")
         let client = IX1500Scanner(transport: makeTransport(host), configuration: configuration)

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import ScanSnipScanner
+import ScanSnipProtocol
 
 @Suite struct IX1500IdentityTests {
     @Test func aNewIdentityHasALocallyAdministeredUnicastMAC() {
@@ -39,5 +40,28 @@ import Testing
              "name" : "ScanSnip"}
             """.utf8)
         #expect(try JSONDecoder().decode(IX1500Scanner.Identity.self, from: json).colorID == 1)
+    }
+
+    /// A transport that records being used: a colour the scanner refuses must stop `addUser()` before any of it.
+    private final class UnusedTransport: VENSTransport, @unchecked Sendable {
+        private let lock = NSLock()
+        private var uses = 0
+        var used: Bool { lock.withLock { uses > 0 } }
+        private func use() -> ScannerError { lock.withLock { uses += 1 }; return .noAnswer }
+        func connect(port: UInt16) async throws -> any VENSStream { throw use() }
+        func datagramSocket(port: UInt16) async throws -> any VENSDatagramSocket { throw use() }
+        func noticeListener(port: UInt16) async throws -> any VENSNoticeListener { throw use() }
+    }
+
+    @Test(arguments: [(9, nil), (1, 9), (1, 0)] as [(Int, Int?)])
+    func aColourTheScannerRefusesIsRefusedBeforeConnecting(user: Int, tile: Int?) async {
+        let transport = UnusedTransport()
+        let identity = IX1500Scanner.Identity(mac: [0x02, 0x11, 0x22, 0x33, 0x44, 0x55],
+                                              userID: String(repeating: "C", count: 32), hostPort: 55266,
+                                              name: "ScanSnip", colorID: user)
+        let tiles = [SSNR.PanelProfile(id: String(repeating: "C", count: 30) + "01", name: "S", iconID: 84, colorID: tile)]
+        let scanner = IX1500Scanner(transport: transport, configuration: .init(identity: identity, profiles: tiles))
+        await #expect(throws: ScannerError.self) { try await scanner.addUser() }
+        #expect(!transport.used)
     }
 }

@@ -317,14 +317,18 @@ public enum SSNR {
         /// The tile's picture: 1 ScanSnap Home, 2 business cards, 3 email, 7 folder, 24 receipts, 66 to 91 the
         /// letters A to Z (68 is C).
         public var iconID: Int
-        /// The description under the tile, up to 48 characters.
+        /// The description, up to 48 characters; the panel shows the chosen tile's on the Scan button.
         public var description: String
+        /// The tile's own colour (one of `userColorIDs`), or nil for its user's. The panel draws each tile in its
+        /// own colour and the user's icon in the user's (checked 2026-12-06: a pink user with a green tile).
+        public var colorID: Int?
 
-        public init(id: String, name: String, iconID: Int, description: String = "") {
+        public init(id: String, name: String, iconID: Int, description: String = "", colorID: Int? = nil) {
             self.id = id
             self.name = name
             self.iconID = iconID
             self.description = description
+            self.colorID = colorID
         }
     }
 
@@ -369,7 +373,7 @@ public enum SSNR {
                   "user_id" : \(quoted(userID)),
                   "feed" : "normal",
                   "scan_limit" : 0,
-                  "color_id" : \(colorID),
+                  "color_id" : \(profile.colorID ?? colorID),
                   "prof_revision" : 1,
                   "prof_name" : \(quoted(profile.name)),
                   "classification_type" : 1,

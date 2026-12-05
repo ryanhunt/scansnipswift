@@ -330,6 +330,17 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         #expect(added.users?.users.map(\.colorID) == [1, 2])
     }
 
+    @Test func aTileCanHaveItsOwnColour() throws {
+        let green = SSNR.PanelProfile(id: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBB02", name: "Green", iconID: 67, colorID: 4)
+        let body = SSNR.profileWriteJSON(userName: "ScanSnip", userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+                                         hostID: "0211223344550000", colorID: 8, hostAddress: "192.0.2.20",
+                                         selection: SSNR.ProfileList.Selection(id: "0211223344550000", kind: 1),
+                                         profiles: [tile, green])
+        let list = try decode(body)
+        #expect(list.users?.users.map(\.colorID) == [8])
+        #expect(list.profiles.map(\.colorID) == [8, 4])
+    }
+
     @Test func notAProfileList() {
         #expect(SSNR.mergedProfileList(Array("[]".utf8), adding: ours([tile]), replacingProfiles: true) == nil)
     }
