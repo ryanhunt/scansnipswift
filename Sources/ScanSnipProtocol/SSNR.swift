@@ -253,10 +253,12 @@ public enum SSNR {
         public let iconID: Int?
         public let colorID: Int?
         public let displayOrder: Int?
+        /// `prof_desc`: the panel shows the chosen tile's on the Scan button.
+        public var description: String? = nil
 
         enum CodingKeys: String, CodingKey {
             case id = "prof_id", name = "prof_name", userID = "user_id", userName = "user_name", iconID = "icon_id"
-            case colorID = "color_id", displayOrder = "disp_order"
+            case colorID = "color_id", displayOrder = "disp_order", description = "prof_desc"
         }
     }
 
@@ -322,6 +324,13 @@ public enum SSNR {
         /// The tile's own colour (one of `userColorIDs`), or nil for its user's. The panel draws each tile in its
         /// own colour and the user's icon in the user's (checked 2026-12-06: a pink user with a green tile).
         public var colorID: Int?
+
+        /// The icon for a name's first letter (A = 66 to Z = 91, either case), or nil if it starts with no letter A to Z.
+        public static func letterIconID(for name: String) -> Int? {
+            guard let first = name.unicodeScalars.first?.properties.uppercaseMapping.unicodeScalars.first,
+                  ("A"..."Z").contains(first) else { return nil }
+            return 66 + Int(first.value - UnicodeScalar("A").value)
+        }
 
         public init(id: String, name: String, iconID: Int, description: String = "", colorID: Int? = nil) {
             self.id = id
@@ -417,11 +426,12 @@ public enum SSNR {
 
     /// The scanner's profile list (`readProfiles`' JSON) with one host's user and profiles (`profileWriteJSON`) merged
     /// in, for `JSONCall.writeProfiles`: the user is added if the list lacks its host ID, every other user and the
-    /// chosen user stay as they are, and with `replacingProfiles` that user's name, colour and profiles replace what
-    /// it had. Without it the list's profiles are left alone (adding a user while another one is chosen). Nil if either is not a
-    /// profile list.
-    public static func mergedProfileList(_ current: [UInt8], adding ours: [UInt8],
-                                         replacingProfiles: Bool) -> [UInt8]? {
+    /// chosen user stay as they are. With `updatingUser` (or `replacingProfiles`) that user's name and colour replace
+    /// what it had; with `replacingProfiles` its profiles replace its old ones (all of them: one left out is
+    /// removed). Without it the list's profiles are left alone (a user that is not the chosen one). Nil if either is
+    /// not a profile list.
+    public static func mergedProfileList(_ current: [UInt8], adding ours: [UInt8], userID: String,
+                                         updatingUser: Bool = false, replacingProfiles: Bool) -> [UInt8]? {
         guard var list = (try? JSONSerialization.jsonObject(with: Data(current))) as? [String: Any],
               let mine = (try? JSONSerialization.jsonObject(with: Data(ours))) as? [String: Any],
               let mineUsers = mine["conn_user"] as? [String: Any],
@@ -431,7 +441,7 @@ public enum SSNR {
         var users = list["conn_user"] as? [String: Any] ?? [:]
         var userList = users["users"] as? [[String: Any]] ?? []
         if let index = userList.firstIndex(where: { $0["host_id"] as? String == hostID }) {
-            if replacingProfiles {
+            if updatingUser || replacingProfiles {
                 userList[index]["name"] = user["name"]
                 userList[index]["color_id"] = user["color_id"]
             }
@@ -442,15 +452,43 @@ public enum SSNR {
         if users["select"] == nil { users["select"] = mineUsers["select"] }
         list["conn_user"] = users
         if replacingProfiles {
-            let userIDs = Set(myProfiles.compactMap { $0["user_id"] as? String })
-            let others = (list["profiles"] as? [[String: Any]] ?? [])
-                .filter { !userIDs.contains($0["user_id"] as? String ?? "") }
+            // By the user ID given, not the profiles': writing none must still remove the user's old ones.
+            let others = (list["profiles"] as? [[String: Any]] ?? []).filter { $0["user_id"] as? String != userID }
             list["profiles"] = others + myProfiles
         } else if list["profiles"] == nil {
             list["profiles"] = [[String: Any]]()
         }
         if list["version"] == nil { list["version"] = 3 }
         return (try? JSONSerialization.data(withJSONObject: list, options: [.prettyPrinted, .sortedKeys])).map(Array.init)
+    }
+
+    /// The scanner's profile list without one user: its entry (by host ID) and its profiles (by user ID). The chosen
+    /// user is left as it is; do not remove the chosen one. Nil if it is not a profile list.
+    public static func profileList(_ current: [UInt8], removingHostID hostID: String, userID: String) -> [UInt8]? {
+        guard var list = (try? JSONSerialization.jsonObject(with: Data(current))) as? [String: Any],
+              var users = list["conn_user"] as? [String: Any] else { return nil }
+        users["users"] = (users["users"] as? [[String: Any]] ?? []).filter { $0["host_id"] as? String != hostID }
+        list["conn_user"] = users
+        list["profiles"] = (list["profiles"] as? [[String: Any]] ?? []).filter { $0["user_id"] as? String != userID }
+        return (try? JSONSerialization.data(withJSONObject: list, options: [.prettyPrinted, .sortedKeys])).map(Array.init)
+    }
+
+    /// Whether the scanner's list differs from what one host would write: its user's name or colour, and, given
+    /// `profiles`, which of its tiles there are and their names, icons, colours (a tile without its own takes the
+    /// user's) and descriptions. A user the list lacks counts as differing.
+    public static func differs(_ list: ProfileList, hostID: String, userID: String, userName: String, colorID: Int,
+                               profiles: [PanelProfile]?) -> Bool {
+        guard let user = list.users?.users.first(where: { $0.hostID == hostID }) else { return true }
+        if user.name != userName || user.colorID.map({ $0 != colorID }) == true { return true }
+        guard let profiles else { return false }
+        let ours = Dictionary(list.profiles.filter { $0.userID == userID }.map { ($0.id, $0) },
+                              uniquingKeysWith: { first, _ in first })
+        guard Set(ours.keys) == Set(profiles.map(\.id)) else { return true }
+        return profiles.contains { wanted in
+            guard let have = ours[wanted.id] else { return true }
+            return have.name != wanted.name || have.iconID != wanted.iconID
+                || have.colorID != (wanted.colorID ?? colorID) || (have.description ?? "") != wanted.description
+        }
     }
 
     // MARK: Notices

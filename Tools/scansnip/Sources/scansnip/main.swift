@@ -26,7 +26,10 @@ let usage = """
                                                     0 for any free port). Other devices get "busy" meanwhile;
                                                     Ctrl-C releases the scanner
            scansnip ix1500 add-user <scanner address> --identity <file> [--name <user name>] [--color <id>] [--trace]
-           scansnip ix1500 listen <scanner address> --identity <file> [--color <id>] [--icon <id>] [--tile-color <id>] [--out <dir>] [--front-only] [--trace]
+           scansnip ix1500 update-user <scanner address> --identity <file> [--name <user name>] [--color <id>] [tile options] [--trace]
+           scansnip ix1500 remove-user <scanner address> --identity <file> [--trace]
+           scansnip ix1500 listen <scanner address> --identity <file> [--color <id>] [tile options] [--out <dir>] [--front-only] [--trace]
+             tile options: [--tile-name <name>] [--icon <id>] [--tile-color <id>] | --no-tile
                                                     experimental, iX1500 over Wi-Fi: connect as the touch-panel user
                                                     in <file> (JSON: mac, user_id, host_port; its user and profiles
                                                     must already be on the scanner), and scan when Scan is pressed on
@@ -1059,7 +1062,9 @@ do {
               + (skipped > 0 ? ", \(skipped) blank sheet\(skipped == 1 ? "" : "s") skipped (no image came back)" : ""))
 
     case "ix1500":
-        guard let action = givenHost, ["listen", "add-user"].contains(action) else { print(usage); exit(2) }
+        guard let action = givenHost, ["listen", "add-user", "update-user", "remove-user"].contains(action) else {
+            print(usage); exit(2)
+        }
         guard let host = arguments.first, !host.hasPrefix("--") else { fail("ix1500 \(action) needs the scanner's address") }
         guard let identityPath = option("--identity", in: arguments) else { fail("ix1500 \(action) needs --identity <file>") }
         let identityURL = URL(fileURLWithPath: identityPath)
@@ -1095,20 +1100,29 @@ do {
                 try saveIdentity()
                 print("colour \(color) saved to \(identityPath)" + (action == "listen" ? "; written when this user is chosen" : ""))
             }
+            if action == "update-user", let name = option("--name", in: arguments), name != identity.name {
+                identity.name = name
+                try saveIdentity()
+                print("name saved to \(identityPath)")
+            }
         }
         let directory = URL(fileURLWithPath: option("--out", in: arguments) ?? ".")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // One tile, named after the user, with a profile ID made from the user's so it stays the same across runs.
-        let tile = SSNR.PanelProfile(id: String(identity.userID.uppercased().prefix(30)) + "01", name: identity.name,
-                                     iconID: Int(option("--icon", in: arguments) ?? "") ?? 68,
-                                     description: "Scan to \(identity.name)",
+        // One tile (none with --no-tile), named after the user unless --tile-name names it, with its name's first
+        // letter as the icon unless --icon picks one, and a profile ID made from the user's so it stays the same.
+        let tileName = option("--tile-name", in: arguments) ?? identity.name
+        let tile = SSNR.PanelProfile(id: String(identity.userID.uppercased().prefix(30)) + "01", name: tileName,
+                                     iconID: Int(option("--icon", in: arguments) ?? "")
+                                         ?? SSNR.PanelProfile.letterIconID(for: tileName) ?? 68,
+                                     description: "Scan to \(tileName)",
                                      colorID: option("--tile-color", in: arguments).map { text -> Int in
                                          guard let value = Int(text), SSNR.userColorIDs.contains(value) else {
                                              fail("--tile-color takes 1 to 8")
                                          }
                                          return value
                                      })
-        var configuration = IX1500Scanner.Configuration(identity: identity, profiles: [tile])
+        var configuration = IX1500Scanner.Configuration(identity: identity,
+                                                        profiles: arguments.contains("--no-tile") ? [] : [tile])
         configuration.includeBacks = !arguments.contains("--front-only")
         let client = IX1500Scanner(transport: makeTransport(host), configuration: configuration)
         if action == "add-user" {
@@ -1117,6 +1131,20 @@ do {
                 print("user \"\(identity.name)\" added: choose it on the touch panel while `ix1500 listen` runs")
             case .alreadyAdded:
                 print("the scanner already lists this identity's user; nothing written")
+            }
+            exit(0)
+        }
+        if action == "update-user" {
+            switch try await client.updateUser() {
+            case .updated: print("user \"\(identity.name)\" updated on the panel")
+            case .unchanged: print("the panel already shows this user as configured; nothing written")
+            }
+            exit(0)
+        }
+        if action == "remove-user" {
+            switch try await client.removeUser() {
+            case .removed: print("user \"\(identity.name)\" and its tiles removed from the panel")
+            case .notOnPanel: print("the scanner does not list this identity's user; nothing written")
             }
             exit(0)
         }

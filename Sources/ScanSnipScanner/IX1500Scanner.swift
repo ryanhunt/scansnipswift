@@ -168,8 +168,86 @@ public actor IX1500Scanner {
     /// Quit ScanSnap Home first, and leave the panel's settings screen closed: the scanner pairs with one computer
     /// at a time. Not while standing by.
     public func addUser() async throws -> AddUserResult {
-        guard !running else { throw ScannerError.alreadyScanning }
         try checkColor()
+        return try await panelSession("Add user") { stream, list, selection in
+            let hostID = SSNR.hostIDText(mac: self.mac)
+            if list.users?.users.contains(where: { $0.hostID == hostID }) == true { return .alreadyAdded }
+            try await self.pairedWrite(stream, "Add user") { fresh in
+                try self.mergedProfiles(fresh, selection: selection, updatingUser: false, writingOurs: false)
+            }
+            return .added
+        }
+    }
+
+    /// What `updateUser()` did.
+    public enum UpdateUserResult: Sendable, Equatable {
+        /// The user's name or colour, or its tiles, were written.
+        case updated
+        /// The scanner already held them as configured; nothing was written.
+        case unchanged
+    }
+
+    /// Writes this identity's name and colour to its user on the panel, and its configured tiles if the user is the
+    /// chosen one (the scanner holds no other user's tiles; `standby()` writes them when the user is chosen). Use it
+    /// after renaming the user (`Identity.name`) or changing, renaming or removing tiles (`Configuration.profiles`).
+    /// Throws if the scanner does not list the user (`addUser()` first). Not while standing by; quit ScanSnap Home.
+    public func updateUser() async throws -> UpdateUserResult {
+        try checkColor()
+        return try await panelSession("Update user") { stream, list, selection in
+            let hostID = SSNR.hostIDText(mac: self.mac)
+            guard list.users?.users.contains(where: { $0.hostID == hostID }) == true else {
+                throw ScannerError.commandFailed("Update user: the scanner does not list this user; add it first", nil)
+            }
+            let chosen = selection.id == hostID
+            guard self.needsWrite(list, includingProfiles: chosen) else { return .unchanged }
+            try await self.pairedWrite(stream, "Update user") { fresh in
+                try self.mergedProfiles(fresh, selection: selection, updatingUser: true, writingOurs: chosen)
+            }
+            return .updated
+        }
+    }
+
+    /// What `removeUser()` did.
+    public enum RemoveUserResult: Sendable, Equatable {
+        /// The user and its tiles were taken off the panel.
+        case removed
+        /// The scanner does not list the user; nothing was written.
+        case notOnPanel
+    }
+
+    /// Takes this identity's user, and its tiles, off the touch panel: the scanner's list written back without
+    /// them. Refused while the user is the chosen one; choose another user on the panel first. Not while standing
+    /// by; quit ScanSnap Home.
+    public func removeUser() async throws -> RemoveUserResult {
+        try await panelSession("Remove user") { stream, list, selection in
+            let hostID = SSNR.hostIDText(mac: self.mac)
+            guard list.users?.users.contains(where: { $0.hostID == hostID }) == true else { return .notOnPanel }
+            guard selection.id != hostID else {
+                throw ScannerError.commandFailed("Remove user: the user is chosen on the panel; choose another first", nil)
+            }
+            try await self.pairedWrite(stream, "Remove user") { fresh in
+                guard let without = SSNR.profileList(fresh, removingHostID: hostID,
+                                                     userID: self.configuration.identity.userID) else {
+                    throw ScannerError.unexpectedReply("Remove user: not the expected JSON")
+                }
+                return without
+            }
+            let after = try await json(.readProfiles).json
+                .map { try JSONDecoder().decode(SSNR.ProfileList.self, from: Data($0)) }
+            guard after?.users?.users.contains(where: { $0.hostID == hostID }) != true else {
+                throw ScannerError.commandFailed("Remove user: the scanner took the write but still lists the user", nil)
+            }
+            return .removed
+        }
+    }
+
+    /// A one-off session with the panel, as ScanSnap Home opens one: the scan channel asked who it is, the name, the
+    /// profile list with its chosen user. Refused while standing by or while another computer is pairing.
+    private func panelSession<T: Sendable>(
+        _ name: String,
+        _ body: (any VENSStream, SSNR.ProfileList, SSNR.ProfileList.Selection) async throws -> T
+    ) async throws -> T {
+        guard !running else { throw ScannerError.alreadyScanning }
         running = true
         defer { running = false }
 
@@ -179,7 +257,22 @@ public actor IX1500Scanner {
 
         let stream = try await openScanChannel()
         do {
-            let result = try await addUser(on: stream)
+            _ = try await command(stream, VENS.Command.inquiry, inputLength: 0x60)
+            _ = try await command(stream, [0x12, 0x01, 0xF0, 0x00, 0x90, 0x00], inputLength: 0x90)
+            _ = try await command(stream, [0xE7, 0x00, 0x01, 0, 0, 0, 0, 0, 0x0C, 0], inputLength: 0x0C)
+            let before = SSNR.PanelState(status: try await command(stream, SSNR.hardwareStatus, inputLength: 0x30).data)
+            guard before != .pairing else {
+                throw ScannerError.unexpectedReply("\(name): the scanner is pairing with another computer")
+            }
+            _ = try await control(.name)
+            guard let text = try await json(.readProfiles).json else {
+                throw ScannerError.unexpectedReply("\(name): no profile list")
+            }
+            let list = try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(text))
+            guard let selection = list.users?.select else {
+                throw ScannerError.unexpectedReply("\(name): the profile list names no chosen user")
+            }
+            let result = try await body(stream, list, selection)
             await stream.close()
             return result
         } catch {
@@ -188,39 +281,24 @@ public actor IX1500Scanner {
         }
     }
 
-    private func addUser(on stream: any VENSStream) async throws -> AddUserResult {
-        _ = try await command(stream, VENS.Command.inquiry, inputLength: 0x60)
-        _ = try await command(stream, [0x12, 0x01, 0xF0, 0x00, 0x90, 0x00], inputLength: 0x90)
-        _ = try await command(stream, [0xE7, 0x00, 0x01, 0, 0, 0, 0, 0, 0x0C, 0], inputLength: 0x0C)
-        let before = SSNR.PanelState(status: try await command(stream, SSNR.hardwareStatus, inputLength: 0x30).data)
-        guard before != .pairing else {
-            throw ScannerError.unexpectedReply("Add user: the scanner is pairing with another computer")
-        }
-        _ = try await control(.name)
-        guard let text = try await json(.readProfiles).json else {
-            throw ScannerError.unexpectedReply("Add user: no profile list")
-        }
-        let list = try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(text))
-        let hostID = SSNR.hostIDText(mac: mac)
-        guard let selection = list.users?.select else {
-            throw ScannerError.unexpectedReply("Add user: the profile list names no chosen user")
-        }
-        if list.users?.users.contains(where: { $0.hostID == hostID }) == true { return .alreadyAdded }
-
+    /// A profile-list write inside a pairing registration, the only way the scanner takes one (checked 2026-12-06),
+    /// built from the list read while pairing; then back to a plain registration.
+    private func pairedWrite(_ stream: any VENSStream, _ name: String,
+                             _ build: ([UInt8]) throws -> [UInt8]) async throws {
         _ = try await control(.status)
         _ = try? await control(.cancel, extra: [0, 0, 0, 1], timeout: .seconds(2))
         let paired = SSNR.RegistrationResult(frame: try await control(.register, body: registration(.pair)))
-        guard paired == .accepted else { throw ScannerError.unexpectedReply("Add user: register to pair: \(paired)") }
+        guard paired == .accepted else { throw ScannerError.unexpectedReply("\(name): register to pair: \(paired)") }
         do {
             let state = SSNR.PanelState(status: try await command(stream, SSNR.hardwareStatus, inputLength: 0x30).data)
             guard state == .pairing else {
-                throw ScannerError.unexpectedReply("Add user: the scanner did not start pairing (\(state))")
+                throw ScannerError.unexpectedReply("\(name): the scanner did not start pairing (\(state))")
             }
             try await announce()
             guard let fresh = try await json(.readProfiles).json else {
-                throw ScannerError.unexpectedReply("Add user: no profile list while pairing")
+                throw ScannerError.unexpectedReply("\(name): no profile list while pairing")
             }
-            _ = try await json(.writeProfiles, try mergedProfiles(fresh, selection: selection, writingOurs: false))
+            _ = try await json(.writeProfiles, try build(fresh))
         } catch {
             await finishPairing()
             await cancelPairingIfStuck(stream)
@@ -228,7 +306,14 @@ public actor IX1500Scanner {
         }
         await finishPairing()
         await cancelPairingIfStuck(stream)
-        return .added
+    }
+
+    /// Whether the scanner's list differs from this configuration: the user's name or colour, and with
+    /// `includingProfiles` its tiles (which, their names, icons, colours and descriptions).
+    private func needsWrite(_ list: SSNR.ProfileList, includingProfiles: Bool) -> Bool {
+        SSNR.differs(list, hostID: SSNR.hostIDText(mac: mac), userID: configuration.identity.userID,
+                     userName: configuration.identity.name, colorID: configuration.identity.colorID,
+                     profiles: includingProfiles ? configuration.profiles : nil)
     }
 
     /// As the script that first added a user did, and as ScanSnap Home cancels a pairing: if the scanner still
@@ -393,13 +478,7 @@ public actor IX1500Scanner {
         let list = try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(text))
         let hostID = SSNR.hostIDText(mac: mac)
         guard let selection = list.users?.select, selection.id == hostID else { return }
-        let ours = list.profiles.filter { $0.userID == configuration.identity.userID }
-        let color = configuration.identity.colorID
-        let user = list.users?.users.first { $0.hostID == hostID }
-        let wanted = Dictionary(configuration.profiles.map { ($0.id, $0.colorID ?? color) }, uniquingKeysWith: { a, _ in a })
-        guard Set(ours.map(\.id)) != Set(wanted.keys)
-                || ours.contains(where: { $0.colorID != wanted[$0.id] }) || (user?.colorID).map({ $0 != color }) == true
-        else { return }
+        guard needsWrite(list, includingProfiles: true) else { return }
 
         _ = try? await control(.cancel, extra: [0, 0, 0, 1], timeout: .seconds(2))
         let paired = SSNR.RegistrationResult(frame: try await control(.register, body: registration(.pair)))
@@ -409,7 +488,8 @@ public actor IX1500Scanner {
             guard let fresh = try await json(.readProfiles).json else {
                 throw ScannerError.unexpectedReply("Profiles: no list while pairing")
             }
-            _ = try await json(.writeProfiles, try mergedProfiles(fresh, selection: selection, writingOurs: true))
+            _ = try await json(.writeProfiles, try mergedProfiles(fresh, selection: selection, updatingUser: true,
+                                                                  writingOurs: true))
         } catch {
             await finishPairing()
             throw error
@@ -418,13 +498,15 @@ public actor IX1500Scanner {
         continuation.yield(.profilesWritten)
     }
 
-    private func mergedProfiles(_ current: [UInt8], selection: SSNR.ProfileList.Selection,
+    private func mergedProfiles(_ current: [UInt8], selection: SSNR.ProfileList.Selection, updatingUser: Bool,
                                 writingOurs: Bool) throws -> [UInt8] {
         let ours = SSNR.profileWriteJSON(userName: configuration.identity.name, userID: configuration.identity.userID,
                                          hostID: SSNR.hostIDText(mac: mac), colorID: configuration.identity.colorID,
                                          hostAddress: hostIP.map(String.init).joined(separator: "."),
                                          selection: selection, profiles: configuration.profiles)
-        guard let merged = SSNR.mergedProfileList(current, adding: ours, replacingProfiles: writingOurs) else {
+        guard let merged = SSNR.mergedProfileList(current, adding: ours, userID: configuration.identity.userID,
+                                                  updatingUser: updatingUser,
+                                                  replacingProfiles: writingOurs) else {
             throw ScannerError.unexpectedReply("Profiles: not the expected JSON")
         }
         return merged
