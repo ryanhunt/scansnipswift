@@ -5,10 +5,13 @@ import ScanSnipScanner
 @testable import ScanSnipUSB
 
 @Suite struct IX500USBScannerTests {
-    private func configuration(_ resolution: Int = 150) -> USBScanner.Configuration {
+    /// The simulator shows a sheet as loaded at the first poll, so a sheet is never missed and only the wait that
+    /// ends a scan has to run out (`endOfScanWait`); a scan of an empty feeder passes `firstSheetTimeout:
+    /// emptyFeederWait`.
+    private func configuration(_ resolution: Int = 150, firstSheetTimeout: Duration = patience) -> USBScanner.Configuration {
         var configuration = USBScanner.Configuration(resolution: resolution)
-        configuration.firstSheetTimeout = .milliseconds(300)
-        configuration.nextSheetTimeout = .milliseconds(30)
+        configuration.firstSheetTimeout = firstSheetTimeout
+        configuration.nextSheetTimeout = endOfScanWait
         configuration.pollInterval = .milliseconds(1)
         return configuration
     }
@@ -123,7 +126,7 @@ import ScanSnipScanner
         let device = SimulatedIX500(sheets: [10])
         await device.setFaults(emptyReads: true)
         var configuration = configuration()
-        configuration.readTimeout = .milliseconds(200)
+        configuration.readTimeout = .milliseconds(200)  // a wait that has to run out: the reads never bring data
         await #expect(throws: ScannerError.timedOut("READ")) {
             _ = try await pages(USBScanner(channel: device, configuration: configuration))
         }
@@ -131,7 +134,7 @@ import ScanSnipScanner
 
     @Test func noSheetEndsWithAnError() async throws {
         await #expect(throws: ScannerError.noSheet) {
-            _ = try await pages(USBScanner(channel: SimulatedIX500(sheets: []), configuration: configuration()))
+            _ = try await pages(USBScanner(channel: SimulatedIX500(sheets: []), configuration: configuration(firstSheetTimeout: emptyFeederWait)))
         }
     }
 }
