@@ -23,17 +23,31 @@ public actor IX1500Scanner {
         public var hostPort: UInt16
         /// The user's name on the touch panel.
         public var name: String
+        /// The user's colour on the touch panel, shared by all its tiles and its icon in the user list: one of
+        /// `SSNR.userColorIDs` (1 blue, ScanSnap Home's; 2 red; 3 yellow-orange; 4 green; 5 teal; 6 royal blue;
+        /// 7 purple; 8 pink).
+        public var colorID: Int
 
-        public init(mac: [UInt8], userID: String, hostPort: UInt16, name: String) {
+        /// A new identity: a random locally administered MAC and a random user ID. Keep it (it is `Codable`): the
+        /// scanner's user and profiles name it, and a lost identity leaves a user on the panel nobody answers for.
+        public static func generate(name: String, colorID: Int = 1, hostPort: UInt16 = 55266) -> Identity {
+            var mac = (0..<6).map { _ in UInt8.random(in: 0...255) }
+            mac[0] = mac[0] & 0xFC | 0x02
+            let userID = UUID().uuidString.filter(\.isHexDigit).uppercased()
+            return Identity(mac: mac, userID: userID, hostPort: hostPort, name: name, colorID: colorID)
+        }
+
+        public init(mac: [UInt8], userID: String, hostPort: UInt16, name: String, colorID: Int = 1) {
             precondition(mac.count == 6, "A MAC address is 6 bytes")
             self.mac = mac
             self.userID = userID
             self.hostPort = hostPort
             self.name = name
+            self.colorID = colorID
         }
 
         enum CodingKeys: String, CodingKey {
-            case mac, userID = "user_id", hostPort = "host_port", name
+            case mac, userID = "user_id", hostPort = "host_port", name, colorID = "color_id"
         }
 
         public init(from decoder: any Decoder) throws {
@@ -50,6 +64,7 @@ public actor IX1500Scanner {
             userID = try container.decode(String.self, forKey: .userID)
             hostPort = try container.decode(UInt16.self, forKey: .hostPort)
             name = try container.decode(String.self, forKey: .name)
+            colorID = try container.decodeIfPresent(Int.self, forKey: .colorID) ?? 1
         }
 
         public func encode(to encoder: any Encoder) throws {
@@ -58,6 +73,7 @@ public actor IX1500Scanner {
             try container.encode(userID, forKey: .userID)
             try container.encode(hostPort, forKey: .hostPort)
             try container.encode(name, forKey: .name)
+            try container.encode(colorID, forKey: .colorID)
         }
     }
 
@@ -66,8 +82,6 @@ public actor IX1500Scanner {
         /// The tiles this user shows on the touch panel. The scanner keeps only the chosen user's profiles and drops
         /// them when another user is chosen, so they are written again whenever this user is chosen.
         public var profiles: [SSNR.PanelProfile]
-        /// The user's colour on the panel (2 is red).
-        public var colorID = 2
         /// The scan settings. The iX1500 scans colour and both sides; 300 dpi with automatic size is what ScanSnap
         /// Home sends from the panel, and the only setting checked on hardware.
         public var parameters = VENS.ScanParameters()
@@ -138,6 +152,94 @@ public actor IX1500Scanner {
         return stream
     }
 
+    /// What `addUser()` did.
+    public enum AddUserResult: Sendable, Equatable {
+        /// The user was written to the scanner; choose it on the touch panel to use it.
+        case added
+        /// The scanner already lists a user with this identity's host ID; nothing was written.
+        case alreadyAdded
+    }
+
+    /// Adds this identity's user to the scanner's touch panel, as ScanSnap Home adds a computer: a pairing
+    /// registration and a profile-list write with every user the scanner lists plus this one, the chosen user left
+    /// unchanged. Its profiles are not written now (the scanner keeps only the chosen user's, so they would show
+    /// on another user's panel); `standby()` writes them once the user is chosen on the panel.
+    ///
+    /// Quit ScanSnap Home first, and leave the panel's settings screen closed: the scanner pairs with one computer
+    /// at a time. Not while standing by.
+    public func addUser() async throws -> AddUserResult {
+        guard !running else { throw ScannerError.alreadyScanning }
+        try checkColor()
+        running = true
+        defer { running = false }
+
+        let socket = try await transport.datagramSocket(port: VENS.discoveryPort)
+        hostIP = socket.localIPv4
+        await socket.close()
+
+        let stream = try await openScanChannel()
+        do {
+            let result = try await addUser(on: stream)
+            await stream.close()
+            return result
+        } catch {
+            await stream.close()
+            throw error
+        }
+    }
+
+    private func addUser(on stream: any VENSStream) async throws -> AddUserResult {
+        _ = try await command(stream, VENS.Command.inquiry, inputLength: 0x60)
+        _ = try await command(stream, [0x12, 0x01, 0xF0, 0x00, 0x90, 0x00], inputLength: 0x90)
+        _ = try await command(stream, [0xE7, 0x00, 0x01, 0, 0, 0, 0, 0, 0x0C, 0], inputLength: 0x0C)
+        let before = SSNR.PanelState(status: try await command(stream, SSNR.hardwareStatus, inputLength: 0x30).data)
+        guard before != .pairing else {
+            throw ScannerError.unexpectedReply("Add user: the scanner is pairing with another computer")
+        }
+        _ = try await control(.name)
+        guard let text = try await json(.readProfiles).json else {
+            throw ScannerError.unexpectedReply("Add user: no profile list")
+        }
+        let list = try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(text))
+        let hostID = SSNR.hostIDText(mac: mac)
+        guard let selection = list.users?.select else {
+            throw ScannerError.unexpectedReply("Add user: the profile list names no chosen user")
+        }
+        if list.users?.users.contains(where: { $0.hostID == hostID }) == true { return .alreadyAdded }
+
+        _ = try await control(.status)
+        _ = try? await control(.cancel, extra: [0, 0, 0, 1], timeout: .seconds(2))
+        let paired = SSNR.RegistrationResult(frame: try await control(.register, body: registration(.pair)))
+        guard paired == .accepted else { throw ScannerError.unexpectedReply("Add user: register to pair: \(paired)") }
+        do {
+            let state = SSNR.PanelState(status: try await command(stream, SSNR.hardwareStatus, inputLength: 0x30).data)
+            guard state == .pairing else {
+                throw ScannerError.unexpectedReply("Add user: the scanner did not start pairing (\(state))")
+            }
+            try await announce()
+            guard let fresh = try await json(.readProfiles).json else {
+                throw ScannerError.unexpectedReply("Add user: no profile list while pairing")
+            }
+            _ = try await json(.writeProfiles, try mergedProfiles(fresh, selection: selection, writingOurs: false))
+        } catch {
+            await finishPairing()
+            await cancelPairingIfStuck(stream)
+            throw error
+        }
+        await finishPairing()
+        await cancelPairingIfStuck(stream)
+        return .added
+    }
+
+    /// As the script that first added a user did, and as ScanSnap Home cancels a pairing: if the scanner still
+    /// reads pairing after the registration back to connect, `leave` and `cancel`.
+    private func cancelPairingIfStuck(_ stream: any VENSStream) async {
+        guard let reply = try? await command(stream, SSNR.hardwareStatus, inputLength: 0x30),
+              SSNR.PanelState(status: reply.data) == .pairing else { return }
+        _ = try? await json(.leave, announceJSON)
+        _ = try? await control(.cancel, extra: [0, 0, 0, 1], timeout: .seconds(2))
+    }
+
     /// Returns once standing by has stopped and its clean-up (ending a job, leaving) is done.
     public func waitUntilIdle() async {
         guard running else { return }
@@ -175,7 +277,6 @@ public actor IX1500Scanner {
             var lastAnnounce = ContinuousClock.now
             var lastCounter: UInt8?
             var lastStatus: [UInt8] = []
-            var lastSelectionCheck = ContinuousClock.now
             var chosen = try await isChosen()
             while !Task.isCancelled {
                 if let (bytes, _) = try await listener.receive(timeout: configuration.statusInterval),
@@ -198,10 +299,9 @@ public actor IX1500Scanner {
                     lastStatus = status
                 }
                 // Choosing this user on the panel: the scanner then waits for this host to connect and write its
-                // profiles. No notice was seen for it reliably, so look on any status change and every 2 s.
-                if statusChanged || ContinuousClock.now - lastSelectionCheck >= .seconds(2) {
-                    lastSelectionCheck = .now
-                    let nowChosen = try await isChosen()
+                // profiles. The status names the chosen user (no notice comes reliably).
+                if statusChanged, let chosenID = SSNR.chosenHostID(status: status) {
+                    let nowChosen = chosenID == SSNR.hostID(mac: mac)
                     if nowChosen != chosen {
                         chosen = nowChosen
                         continuation.yield(nowChosen ? .chosenOnPanel : .notChosenOnPanel)
@@ -278,13 +378,26 @@ public actor IX1500Scanner {
     /// writes them. When this user is the chosen one and the scanner lacks its profiles, write them as the tile was
     /// first added (checked 2026-12-06): a plain write while connected is refused (a 20-byte reply), one inside a
     /// pairing registration is taken. Every user the scanner lists is written back with it.
+    private func checkColor() throws {
+        guard SSNR.userColorIDs.contains(configuration.identity.colorID) else {
+            // As `WiFiScanner` reports settings the scanner would refuse.
+            throw ScannerError.commandFailed("Colour \(configuration.identity.colorID) is not one the scanner takes "
+                                             + "(\(SSNR.userColorIDs.lowerBound) to \(SSNR.userColorIDs.upperBound))", nil)
+        }
+    }
+
     private func writeProfilesIfChosen(_ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async throws {
+        try checkColor()
         guard let text = try await json(.readProfiles).json else { return }
         let list = try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(text))
         let hostID = SSNR.hostIDText(mac: mac)
         guard let selection = list.users?.select, selection.id == hostID else { return }
-        let ours = Set(list.profiles.filter { $0.userID == configuration.identity.userID }.map(\.id))
-        guard ours != Set(configuration.profiles.map(\.id)) else { return }
+        let ours = list.profiles.filter { $0.userID == configuration.identity.userID }
+        let color = configuration.identity.colorID
+        let user = list.users?.users.first { $0.hostID == hostID }
+        guard Set(ours.map(\.id)) != Set(configuration.profiles.map(\.id))
+                || ours.contains(where: { $0.colorID != color }) || (user?.colorID).map({ $0 != color }) == true
+        else { return }
 
         _ = try? await control(.cancel, extra: [0, 0, 0, 1], timeout: .seconds(2))
         let paired = SSNR.RegistrationResult(frame: try await control(.register, body: registration(.pair)))
@@ -294,7 +407,7 @@ public actor IX1500Scanner {
             guard let fresh = try await json(.readProfiles).json else {
                 throw ScannerError.unexpectedReply("Profiles: no list while pairing")
             }
-            _ = try await json(.writeProfiles, try mergedProfiles(fresh, selection: selection))
+            _ = try await json(.writeProfiles, try mergedProfiles(fresh, selection: selection, writingOurs: true))
         } catch {
             await finishPairing()
             throw error
@@ -303,30 +416,16 @@ public actor IX1500Scanner {
         continuation.yield(.profilesWritten)
     }
 
-    /// The scanner's list with this user added if missing and this user's profiles replaced by the configured ones.
-    private func mergedProfiles(_ current: [UInt8], selection: SSNR.ProfileList.Selection) throws -> [UInt8] {
-        let hostID = SSNR.hostIDText(mac: mac)
-        let ourJSON = SSNR.profileWriteJSON(userName: configuration.identity.name, userID: configuration.identity.userID,
-                                            hostID: hostID, colorID: configuration.colorID,
-                                            hostAddress: hostIP.map(String.init).joined(separator: "."),
-                                            selection: selection, profiles: configuration.profiles)
-        guard var list = try JSONSerialization.jsonObject(with: Data(current)) as? [String: Any],
-              let ours = try JSONSerialization.jsonObject(with: Data(ourJSON)) as? [String: Any],
-              let ourUsers = (ours["conn_user"] as? [String: Any])?["users"] as? [[String: Any]],
-              let ourProfiles = ours["profiles"] as? [[String: Any]] else {
+    private func mergedProfiles(_ current: [UInt8], selection: SSNR.ProfileList.Selection,
+                                writingOurs: Bool) throws -> [UInt8] {
+        let ours = SSNR.profileWriteJSON(userName: configuration.identity.name, userID: configuration.identity.userID,
+                                         hostID: SSNR.hostIDText(mac: mac), colorID: configuration.identity.colorID,
+                                         hostAddress: hostIP.map(String.init).joined(separator: "."),
+                                         selection: selection, profiles: configuration.profiles)
+        guard let merged = SSNR.mergedProfileList(current, adding: ours, replacingProfiles: writingOurs) else {
             throw ScannerError.unexpectedReply("Profiles: not the expected JSON")
         }
-        var users = list["conn_user"] as? [String: Any] ?? [:]
-        var userList = users["users"] as? [[String: Any]] ?? []
-        if !userList.contains(where: { $0["host_id"] as? String == hostID }) { userList += ourUsers }
-        users["users"] = userList
-        if users["select"] == nil { users["select"] = ["id": selection.id, "kind": selection.kind ?? 1] }
-        list["conn_user"] = users
-        let others = (list["profiles"] as? [[String: Any]] ?? [])
-            .filter { $0["user_id"] as? String != configuration.identity.userID }
-        list["profiles"] = others + ourProfiles
-        if list["version"] == nil { list["version"] = 3 }
-        return Array(try JSONSerialization.data(withJSONObject: list, options: [.prettyPrinted]))
+        return merged
     }
 
     /// Back from pairing to a plain connection, as the tile was first added.

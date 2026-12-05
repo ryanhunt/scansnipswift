@@ -240,7 +240,7 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
             """.utf8)
         let list = try JSONDecoder().decode(SSNR.ProfileList.self, from: json)
         #expect(list.users?.select == SSNR.ProfileList.Selection(id: "02aabbccddee0000", kind: 1))
-        #expect(list.users?.users == [SSNR.ProfileList.User(name: "Mac", hostID: "02aabbccddee0000")])
+        #expect(list.users?.users == [SSNR.ProfileList.User(name: "Mac", hostID: "02aabbccddee0000", colorID: 1)])
         #expect(list.profiles.isEmpty)
     }
 
@@ -272,5 +272,84 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         let profile = try #require((object["profiles"] as? [[String: Any]])?.first)
         #expect(profile["prof_desc"] as? String == "Scan to it")
         #expect(profile["host_address"] as? String == "192.0.2.20")
+    }
+}
+
+@Suite struct SSNRMergeTests {
+    private let current = Array("""
+        {"conn_user" : {"users" : [{"name" : "Mac", "app_ver" : 1, "prof_stat" : 1, "scloud_user" : "",
+        "host_id" : "02aabbccddee0000", "icon_id" : 9, "color_id" : 1}], "select" : {"id" : "02aabbccddee0000",
+        "kind" : 1}}, "version" : 3, "profiles" : [{"prof_id" : "11111111111111111111111111111111",
+        "prof_name" : "Folder", "user_id" : "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "icon_id" : 7, "disp_order" : 1}]}
+        """.utf8)
+
+    private func ours(_ profiles: [SSNR.PanelProfile]) -> [UInt8] {
+        SSNR.profileWriteJSON(userName: "ScanSnip", userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+                              hostID: "0211223344550000", colorID: 2, hostAddress: "192.0.2.20",
+                              selection: SSNR.ProfileList.Selection(id: "0211223344550000", kind: 1),
+                              profiles: profiles)
+    }
+
+    private let tile = SSNR.PanelProfile(id: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBB01", name: "ScanSnip", iconID: 68)
+
+    private func decode(_ bytes: [UInt8]?) throws -> SSNR.ProfileList {
+        try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(try #require(bytes)))
+    }
+
+    @Test func addingAUserKeepsTheOthersTheChoiceAndTheProfiles() throws {
+        let list = try decode(SSNR.mergedProfileList(current, adding: ours([tile]), replacingProfiles: false))
+        #expect(list.users?.users.map(\.hostID) == ["02aabbccddee0000", "0211223344550000"])
+        #expect(list.users?.select == SSNR.ProfileList.Selection(id: "02aabbccddee0000", kind: 1))
+        #expect(list.profiles.map(\.name) == ["Folder"])
+        #expect(list.version == 3)
+    }
+
+    @Test func aUserAlreadyListedIsNotAddedTwice() throws {
+        let once = try #require(SSNR.mergedProfileList(current, adding: ours([tile]), replacingProfiles: false))
+        let list = try decode(SSNR.mergedProfileList(once, adding: ours([tile]), replacingProfiles: false))
+        #expect(list.users?.users.count == 2)
+    }
+
+    @Test func writingOurProfilesReplacesOnlyOurs() throws {
+        let first = try #require(SSNR.mergedProfileList(current, adding: ours([tile]), replacingProfiles: true))
+        let second = SSNR.PanelProfile(id: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBB02", name: "Two", iconID: 67)
+        let list = try decode(SSNR.mergedProfileList(first, adding: ours([second]), replacingProfiles: true))
+        #expect(list.profiles.map(\.name) == ["Folder", "Two"])
+    }
+
+    @Test func writingOurProfilesAlsoUpdatesOurUsersColour() throws {
+        let red = try #require(SSNR.mergedProfileList(current, adding: ours([tile]), replacingProfiles: true))
+        let green = SSNR.profileWriteJSON(userName: "ScanSnip", userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+                                          hostID: "0211223344550000", colorID: 5, hostAddress: "192.0.2.20",
+                                          selection: SSNR.ProfileList.Selection(id: "0211223344550000", kind: 1),
+                                          profiles: [tile])
+        let list = try decode(SSNR.mergedProfileList(red, adding: green, replacingProfiles: true))
+        #expect(list.users?.users.map(\.colorID) == [1, 5])
+        #expect(list.profiles.map(\.colorID) == [nil, 5])
+        let added = try decode(SSNR.mergedProfileList(red, adding: green, replacingProfiles: false))
+        #expect(added.users?.users.map(\.colorID) == [1, 2])
+    }
+
+    @Test func notAProfileList() {
+        #expect(SSNR.mergedProfileList(Array("[]".utf8), adding: ours([tile]), replacingProfiles: true) == nil)
+    }
+}
+
+@Suite struct SSNRStatusTests {
+    @Test func chosenHostIDIsBytes32To39() {
+        var status = [UInt8](repeating: 0, count: 0x30)
+        status.replaceSubrange(32..<40, with: [0x02, 0x11, 0x22, 0x33, 0x44, 0x55, 0, 0])
+        status[16] = 0xD0
+        #expect(SSNR.chosenHostID(status: status) == [0x02, 0x11, 0x22, 0x33, 0x44, 0x55, 0, 0])
+        #expect(SSNR.chosenHostID(status: status) == SSNR.hostID(mac: [0x02, 0x11, 0x22, 0x33, 0x44, 0x55]))
+        #expect(SSNR.PanelState(status: status) == .other(0xD0))
+    }
+
+    @Test func userColoursAreOneToEight() {
+        #expect(SSNR.userColorIDs == 1...8)
+    }
+
+    @Test func aShortStatusNamesNoOne() {
+        #expect(SSNR.chosenHostID(status: [UInt8](repeating: 0, count: 39)) == nil)
     }
 }
