@@ -44,6 +44,7 @@ Tools/scansnip/.build/debug/scansnip usb wifi --join <SSID>  # join another netw
 Tools/scansnip/.build/debug/scansnip usb wifi --dhcp | --fixed <ip> --netmask <m> --gateway <g>   # the scanner's address (a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb rename <name> | --factory   # the name discovery announces (a write; ask first)
 Tools/scansnip/.build/debug/scansnip [usb] power-off [--set 1h|2h|4h|8h|never]   # iX500 automatic power-off, Wi-Fi or USB (--set is a write; ask first)
+Tools/scansnip/.build/debug/scansnip usb listen --model ix500 [--scan]   # stand by for the Scan button over USB, print status changes
 Tools/scansnip/.build/debug/scansnip usb mac                 # the scanner's Wi-Fi MAC over USB (no writes), then find it on Wi-Fi
 Tools/scansnip/.build/debug/scansnip usb recover             # drop what a killed session left queued, then identify (no writes)
 Tools/scansnip/.build/debug/scansnip decode-usb captures/<file>.pcapng   # commands in a USB capture
@@ -104,6 +105,10 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 - **The same scanner on USB and Wi-Fi: its MAC address** (iX500, firmware 0U00, 2026-12-05): the network state
   (`SETUP NET CMD` `0x07`) holds the scanner's Wi-Fi MAC as text at 304, the same as the discovery reply's at 28
   (`USBScanner.readWiFiMACAddress`, `Announcement.hasMACAddress`). The serial would not do: a renamed scanner hides it. The MAC holds no part of the serial, so it gives no factory password.
+- **The Scan button over USB is a 0.1 s pulse** (iX500, firmware 0U00, 2026-12-05): no notices on USB, so poll the
+  hardware status (`USBScanner.standby`, every 40 ms). Byte 4 is `01` for about 0.1 s as a press is let go; a hold is
+  `20` while still down (once the button flashes), `21` for about 0.1 s on release, then `00`. A 100 ms poll caught
+  each pulse only once. A button scan must not wait for a next sheet: one put in for the next press was pulled in.
 - **Discovery names the Wi-Fi holder** (iX500 and iX100, 2026-12-01): the IP at 120 is the holder's from registration
   until release, then 0.0.0.0; the state word's last byte is `03` for a mobile registration (`VENS.Announcement.holder`).
   The host ID at 124 is no guide. ScanSnap Home holding the iX100's or iX500's USB showed as `02`

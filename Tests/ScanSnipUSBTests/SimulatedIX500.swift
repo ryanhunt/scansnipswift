@@ -40,6 +40,28 @@ actor SimulatedIX500: SCSIChannel {
     /// Answer every image read GOOD with no data, a scanner that never ends a side.
     var emptyReads = false
 
+    /// Hardware status byte 4 (the Scan button) for the next status reads, one value each; 0 once used up.
+    private var buttonReads: [UInt8] = []
+    /// Each SET WINDOW's length, in 1/1200 in.
+    private(set) var windowLengths: [Int] = []
+
+    /// Status reads to answer before the failures start, and how many fail (thrown, as a timed-out transfer).
+    private var statusReadsBeforeFailing: Int?
+    private var statusFailuresLeft = 0
+
+    func failStatusReads(afterReads: Int, count: Int) {
+        statusReadsBeforeFailing = afterReads
+        statusFailuresLeft = count
+    }
+
+    func pressButton(_ reads: [UInt8]) {
+        buttonReads += reads
+    }
+
+    func addSheets(_ more: [Int]) {
+        sheets += more
+    }
+
     func setFaults(shortPageSize: Bool = false, emptyReads: Bool = false) {
         self.shortPageSize = shortPageSize
         self.emptyReads = emptyReads
@@ -68,8 +90,16 @@ actor SimulatedIX500: SCSIChannel {
             data.replaceSubrange(8..<36, with: Array("FUJITSU ScanSnap iX500  0U00".utf8))
             return good(Array(data.prefix(inputLength)))
         case 0xC2:
+            if let before = statusReadsBeforeFailing {
+                if before == 0, statusFailuresLeft > 0 {
+                    statusFailuresLeft -= 1
+                    throw ScannerError.network("USB read of 32 bytes: Unable to send IO. (0xe00002d6)")
+                }
+                statusReadsBeforeFailing = max(0, before - 1)
+            }
             var status = [UInt8](repeating: 0, count: 0x20)
             status[3] = sheets.isEmpty ? 0x80 : 0
+            status[4] = buttonReads.isEmpty ? 0 : buttonReads.removeFirst()
             status[5] = 1
             status[16] = 0x80
             return good(status)
@@ -79,7 +109,9 @@ actor SimulatedIX500: SCSIChannel {
         case 0x24:
             dataOut.append(output)
             let resolution = Int(output[10]) << 8 | Int(output[11])
-            window = FujitsuUSB.DuplexJPEGWindow(resolution: resolution)
+            let length = output[(8 + 0x12)..<(8 + 0x16)].reduce(0) { $0 << 8 | Int($1) }
+            windowLengths.append(length)
+            window = FujitsuUSB.DuplexJPEGWindow(resolution: resolution, longPage: length > 20000)
             return good([])
         case 0x31 where cdb[1] == 0x01:
             guard !sheets.isEmpty else { return check(SimulatedUSBScanner.sense(key: 3, code: 0x80, qualifier: 0x03)) }

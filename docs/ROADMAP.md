@@ -14,6 +14,7 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 | USB, Mac | both sides, 150 to 600 dpi, grey and black and white made on the device, nine sheets in one job (2026-11-30) | colour, grey and black and white at 150 dpi, and a scan after a halt and cancel with a sheet loaded (2026-11-30, rechecked on main) |
 | USB, iPad (driver) | both sides at 150 and 300 dpi (2026-11-30) | colour, grey, black and white at 150 dpi, colour at 300 and 600 dpi, three sheets in one job (2026-11-29) |
 | Scan button, Wi-Fi standby | button scans, long pages (500 mm), standing by again (2026-11-30 to 12-01) | button scans, in Cloud mode and on battery (2026-11-30 to 12-01); long receipts jam |
+| Scan button, USB standby (Mac) | a press and a hold (long-page window) scanned at 150 dpi, standing by again (2026-12-05) | not yet checked on hardware |
 | Setup over USB | read; rejoin; join another network; DHCP or fixed address; pairing; power-off (2026-11-30 to 12-03) | read and rejoin (2026-11-30) |
 | Setup over Wi-Fi | power-off (2026-12-03) | read with control command 0x40 (2026-11-30) |
 
@@ -119,6 +120,14 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   the scanner's discovery reply (offset 28); `VENS.Announcement.hasMACAddress(_:)` matches them, renamed or not.
   `scansnip usb mac` reads it and finds the scanner on Wi-Fi. Not yet checked: the iX100, and a scanner that has never
   joined a network.
+- **The Scan button over USB [HW]** (iX500 on a Mac, 2026-12-05): USB has no notices, so `USBScanner.standby(scanOnButton:)`
+  reads the hardware status every 40 ms, as ScanSnap Home reads it over and over. Byte 4 on the iX500: `01` for about
+  0.1 s as a press is let go; `20` once a held button flashes (still down), `21` for about 0.1 s as it is let go, then
+  `00`. A hold scans once let go, with an 863 mm window (`DuplexJPEGWindow(longPage:)`; the pre-read setup is
+  unchanged, and Home's own long-page bytes are not captured). A button scan takes only what is in the feeder: with the
+  usual 10 s next-sheet wait, a sheet put in for the next press was pulled in. A failed status read (a timeout,
+  `0xE00002D6`, seen once after a button scan) is retried after a flush and a wake. `scansnip usb listen [--scan]`.
+  Not yet checked: the iX100 (its hold scans as a press), the iPad, and a sheet longer than 14.86 in.
 - **Who holds the scanner [HW]** (2026-12-01 to 03): `WiFiScanner.owner()` (registers and releases at once, and never
   over a paired holder) and `VENS.Announcement.holder` from discovery: free, a mobile registration, ScanSnap Home on
   USB (`.computerOnUSB`), a paired host (state 4, this package's pairing and ScanSnap Home for Windows over Wi-Fi). A
@@ -162,8 +171,9 @@ In rough order of what an app needs most.
      own access point); `0x40` on the iX500; an iPhone setting up an iX100 through its own network, iOS having no USB;
    - consumable counters (`D9` over Wi-Fi, `READ COUNT` over USB): which of the three is which.
 4. **The Scan button, what is left [HW]:** the iX100 with long paper (a 37 cm+ receipt jammed with 3/80/01 for this
-   package and the iOS app alike; a long sheet of ordinary paper not yet tried); button polling over USB (hardware
-   status byte 4, mask 0x21 on the iX500, per Scan); notice `0x11`'s reasons `02` and `03`, and whether a mobile holder
+   package and the iOS app alike; a long sheet of ordinary paper not yet tried); over USB: the iX100, the iPad, a
+   sheet over 14.86 in with a hold, and two status changes seen with no press (byte 2 bit 7, then byte 4 bit 7,
+   staying set until the session ended; once, 2026-12-05); notice `0x11`'s reasons `02` and `03`, and whether a mobile holder
    gets it when USB takes the scanner; the iX100's pairing; a lapsed reservation; a stop mid-status-read and a scanner
    on a new address (simulator-tested only).
 5. **Checks still to run on existing code [HW]:**
