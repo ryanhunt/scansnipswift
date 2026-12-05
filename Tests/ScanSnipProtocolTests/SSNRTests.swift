@@ -268,7 +268,7 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         let list = try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(body))
         #expect(list.profiles == [SSNR.Profile(id: "0123456789ABCDEF0123456789ABCD01", name: "Tile",
                                                userID: "FEDCBA9876543210FEDCBA9876543210", userName: "Scan \"Snip\"",
-                                               iconID: 68, colorID: 2, displayOrder: 1)])
+                                               iconID: 68, colorID: 2, displayOrder: 1, description: "Scan to it")])
         let profile = try #require((object["profiles"] as? [[String: Any]])?.first)
         #expect(profile["prof_desc"] as? String == "Scan to it")
         #expect(profile["host_address"] as? String == "192.0.2.20")
@@ -297,7 +297,7 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
     }
 
     @Test func addingAUserKeepsTheOthersTheChoiceAndTheProfiles() throws {
-        let list = try decode(SSNR.mergedProfileList(current, adding: ours([tile]), replacingProfiles: false))
+        let list = try decode(SSNR.mergedProfileList(current, adding: ours([tile]), userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", replacingProfiles: false))
         #expect(list.users?.users.map(\.hostID) == ["02aabbccddee0000", "0211223344550000"])
         #expect(list.users?.select == SSNR.ProfileList.Selection(id: "02aabbccddee0000", kind: 1))
         #expect(list.profiles.map(\.name) == ["Folder"])
@@ -305,28 +305,28 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
     }
 
     @Test func aUserAlreadyListedIsNotAddedTwice() throws {
-        let once = try #require(SSNR.mergedProfileList(current, adding: ours([tile]), replacingProfiles: false))
-        let list = try decode(SSNR.mergedProfileList(once, adding: ours([tile]), replacingProfiles: false))
+        let once = try #require(SSNR.mergedProfileList(current, adding: ours([tile]), userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", replacingProfiles: false))
+        let list = try decode(SSNR.mergedProfileList(once, adding: ours([tile]), userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", replacingProfiles: false))
         #expect(list.users?.users.count == 2)
     }
 
     @Test func writingOurProfilesReplacesOnlyOurs() throws {
-        let first = try #require(SSNR.mergedProfileList(current, adding: ours([tile]), replacingProfiles: true))
+        let first = try #require(SSNR.mergedProfileList(current, adding: ours([tile]), userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", replacingProfiles: true))
         let second = SSNR.PanelProfile(id: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBB02", name: "Two", iconID: 67)
-        let list = try decode(SSNR.mergedProfileList(first, adding: ours([second]), replacingProfiles: true))
+        let list = try decode(SSNR.mergedProfileList(first, adding: ours([second]), userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", replacingProfiles: true))
         #expect(list.profiles.map(\.name) == ["Folder", "Two"])
     }
 
     @Test func writingOurProfilesAlsoUpdatesOurUsersColour() throws {
-        let red = try #require(SSNR.mergedProfileList(current, adding: ours([tile]), replacingProfiles: true))
+        let red = try #require(SSNR.mergedProfileList(current, adding: ours([tile]), userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", replacingProfiles: true))
         let green = SSNR.profileWriteJSON(userName: "ScanSnip", userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
                                           hostID: "0211223344550000", colorID: 5, hostAddress: "192.0.2.20",
                                           selection: SSNR.ProfileList.Selection(id: "0211223344550000", kind: 1),
                                           profiles: [tile])
-        let list = try decode(SSNR.mergedProfileList(red, adding: green, replacingProfiles: true))
+        let list = try decode(SSNR.mergedProfileList(red, adding: green, userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", replacingProfiles: true))
         #expect(list.users?.users.map(\.colorID) == [1, 5])
         #expect(list.profiles.map(\.colorID) == [nil, 5])
-        let added = try decode(SSNR.mergedProfileList(red, adding: green, replacingProfiles: false))
+        let added = try decode(SSNR.mergedProfileList(red, adding: green, userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", replacingProfiles: false))
         #expect(added.users?.users.map(\.colorID) == [1, 2])
     }
 
@@ -342,7 +342,7 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
     }
 
     @Test func notAProfileList() {
-        #expect(SSNR.mergedProfileList(Array("[]".utf8), adding: ours([tile]), replacingProfiles: true) == nil)
+        #expect(SSNR.mergedProfileList(Array("[]".utf8), adding: ours([tile]), userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", replacingProfiles: true) == nil)
     }
 }
 
@@ -362,5 +362,103 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
 
     @Test func aShortStatusNamesNoOne() {
         #expect(SSNR.chosenHostID(status: [UInt8](repeating: 0, count: 39)) == nil)
+    }
+}
+
+@Suite struct SSNRPanelEditTests {
+    @Test func aNameGivesItsLetterIcon() {
+        #expect(SSNR.PanelProfile.letterIconID(for: "Alpha") == 66)
+        #expect(SSNR.PanelProfile.letterIconID(for: "c") == 68)
+        #expect(SSNR.PanelProfile.letterIconID(for: "Snip") == 84)
+        #expect(SSNR.PanelProfile.letterIconID(for: "zed") == 91)
+        #expect(SSNR.PanelProfile.letterIconID(for: "9 lives") == nil)
+        #expect(SSNR.PanelProfile.letterIconID(for: "Émile") == nil)
+        #expect(SSNR.PanelProfile.letterIconID(for: "") == nil)
+    }
+
+    private let hostID = "0211223344550000"
+    private let userID = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+    private let tile = SSNR.PanelProfile(id: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBB01", name: "Tile", iconID: 84,
+                                         description: "Scan to Tile")
+
+    /// The scanner's list as it would read after `tiles` were written for "ScanSnip" (colour 8), beside a "Mac" user.
+    private func scanner(_ tiles: [SSNR.PanelProfile], userName: String = "ScanSnip") -> [UInt8] {
+        let mac = Array("""
+            {"conn_user" : {"users" : [{"name" : "Mac", "host_id" : "02aabbccddee0000", "color_id" : 1}],
+            "select" : {"id" : "0211223344550000", "kind" : 1}}, "version" : 3,
+            "profiles" : [{"prof_id" : "11111111111111111111111111111111", "prof_name" : "Folder",
+            "user_id" : "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "icon_id" : 7}]}
+            """.utf8)
+        return SSNR.mergedProfileList(mac, adding: ours(tiles, userName: userName), userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", replacingProfiles: true)!
+    }
+
+    private func ours(_ tiles: [SSNR.PanelProfile], userName: String = "ScanSnip", colorID: Int = 8) -> [UInt8] {
+        SSNR.profileWriteJSON(userName: userName, userID: userID, hostID: hostID, colorID: colorID,
+                              hostAddress: "192.0.2.20", selection: SSNR.ProfileList.Selection(id: hostID, kind: 1),
+                              profiles: tiles)
+    }
+
+    private func decode(_ bytes: [UInt8]?) throws -> SSNR.ProfileList {
+        try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(try #require(bytes)))
+    }
+
+    private func differs(_ list: [UInt8], name: String = "ScanSnip", colorID: Int = 8,
+                         _ tiles: [SSNR.PanelProfile]?) throws -> Bool {
+        SSNR.differs(try decode(list), hostID: hostID, userID: userID, userName: name, colorID: colorID, profiles: tiles)
+    }
+
+    @Test func theSameUserAndTilesNeedNoWrite() throws {
+        #expect(try !differs(scanner([tile]), [tile]))
+        #expect(try !differs(scanner([tile]), nil))
+    }
+
+    @Test func aRenamedUserOrNewColourNeedsAWrite() throws {
+        #expect(try differs(scanner([tile]), name: "Renamed", nil))
+        #expect(try differs(scanner([tile]), colorID: 4, nil))
+    }
+
+    @Test func aRenamedRemovedOrChangedTileNeedsAWrite() throws {
+        var renamed = tile
+        renamed.name = "Receipts"
+        var icon = tile
+        icon.iconID = 24
+        var described = tile
+        described.description = "Scan receipts"
+        var green = tile
+        green.colorID = 4
+        for changed in [renamed, icon, described, green] {
+            #expect(try differs(scanner([tile]), [changed]))
+        }
+        #expect(try differs(scanner([tile]), []))
+        #expect(try !differs(scanner([]), []))
+    }
+
+    @Test func aUserTheListLacksDiffers() throws {
+        let list = try decode(scanner([tile]))
+        #expect(SSNR.differs(list, hostID: "0299999999990000", userID: userID, userName: "ScanSnip", colorID: 8,
+                             profiles: nil))
+    }
+
+    @Test func updatingTheUserAloneRenamesItAndKeepsTheTiles() throws {
+        let list = try decode(SSNR.mergedProfileList(scanner([tile]), adding: ours([], userName: "Renamed", colorID: 4), userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+                                                     updatingUser: true, replacingProfiles: false))
+        let user = try #require(list.users?.users.first { $0.hostID == hostID })
+        #expect(user.name == "Renamed")
+        #expect(user.colorID == 4)
+        #expect(list.profiles.map(\.name) == ["Folder", "Tile"])
+    }
+
+    @Test func writingNoTilesRemovesOursOnly() throws {
+        let list = try decode(SSNR.mergedProfileList(scanner([tile]), adding: ours([]), userID: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", replacingProfiles: true))
+        #expect(list.profiles.map(\.name) == ["Folder"])
+        #expect(list.users?.users.count == 2)
+    }
+
+    @Test func removingAUserDropsItsEntryAndTilesOnly() throws {
+        let list = try decode(SSNR.profileList(scanner([tile]), removingHostID: hostID, userID: userID))
+        #expect(list.users?.users.map(\.hostID) == ["02aabbccddee0000"])
+        #expect(list.users?.select?.id == hostID)
+        #expect(list.profiles.map(\.name) == ["Folder"])
+        #expect(SSNR.profileList(Array("[]".utf8), removingHostID: hostID, userID: userID) == nil)
     }
 }

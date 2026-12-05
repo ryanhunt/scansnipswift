@@ -231,6 +231,26 @@ to the iX1500:
   registration, give the panel's state, the chosen user's host ID and every user's name: `IX1500Scanner.readStatus()`,
   `scansnip owner`. This is the iX1500's answer to `WiFiScanner.owner()`, which registers and releases.
 
+## Renaming and removing users and tiles (2026-12-06)
+
+All four go through the same pairing write as adding a user (`0x11` flag 5, `0x0210`, `0x0100`, `0x0110`, then
+`0x11` flag 0), with the whole list as read and our part changed. Checked with ScanSnap Home quit, reading the list
+back after each:
+
+- **Renaming a tile** (`IX1500Scanner.updateUser()`, `scansnip ix1500 update-user --tile-name`): our profile written
+  again under the same `prof_id` with a new `prof_name` and `prof_desc`. Taken, with our user chosen.
+- **Renaming a user** (`update-user --name`): our `conn_user.users` entry with a new `name`; the other users and
+  `select` unchanged.
+- **Removing a tile** (`update-user --no-tile`): the list written without our profiles. Our user stayed, with none.
+- **Removing a user** (`IX1500Scanner.removeUser()`, `scansnip ix1500 remove-user`): the list written without our
+  user entry and its profiles, once another user was chosen on the panel. The read-back no longer listed it, and the
+  other users and the chosen one were unchanged. So leaving a user out of `users` deletes it, although ScanSnap Home's
+  own writes, which hold only the profiles of the chosen user, never dropped the others: Home writes back every user
+  it read. The library refuses to remove the chosen user, whose panel would be left waiting for a host that is gone.
+
+`updateUser()` writes nothing when the scanner already holds the identity's name and colour and, while our user is
+chosen, the same tiles (`SSNR.differs`); tiles are written only while our user is chosen, as with `standby()`.
+
 ## Open questions
 
 1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.
@@ -242,7 +262,7 @@ to the iX1500:
    first is the page count); `C2` byte 16 (`80` before connecting, `e0`
    connected, `e1` pairing, `d0` while the panel's settings screen was open) and byte 20.
 5. What `prof_desc` holds: 48 characters in every profile seen.
-6. How long the panel waits for a chosen user's host before "The device is not responding", and how to remove a
-   user from the panel.
+6. How long the panel waits for a chosen user's host before "The device is not responding" (removing a user is
+   answered above).
 7. The iX1500's power-off and Wi-Fi setup over Wi-Fi (`E6` closed the connection; control command `0x40` not tried),
    and the discovery reply's bytes 124-143.

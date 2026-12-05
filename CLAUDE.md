@@ -272,6 +272,9 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   panel empties the list until that user's host writes its profiles, which needs the pairing registration (`0x11`
   flag 5, `0x0110`, flag 0; a plain write is refused). A tile written once is gone after the next switch; it looked
   like our `0x0410` had wiped it. `IX1500Scanner` rewrites its tiles whenever its user is chosen.
+  The same paired write renames or removes a user or tile (2026-12-06): a user left out of `conn_user.users` is
+  deleted, though Home's writes never dropped one (it writes back every user it read). Remove a user only while
+  another is chosen (`removeUser()` refuses otherwise).
 
 ## Conventions
 
