@@ -45,6 +45,7 @@ Tools/scansnip/.build/debug/scansnip usb wifi --dhcp | --fixed <ip> --netmask <m
 Tools/scansnip/.build/debug/scansnip usb rename <name> | --factory   # the name discovery announces (a write; ask first)
 Tools/scansnip/.build/debug/scansnip [usb] power-off [--set 1h|2h|4h|8h|never]   # iX500 automatic power-off, Wi-Fi or USB (--set is a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb listen --model ix500 [--scan]   # stand by for the Scan button over USB, print status changes
+Tools/scansnip/.build/debug/scansnip usb mac                 # the scanner's Wi-Fi MAC over USB (no writes), then find it on Wi-Fi
 Tools/scansnip/.build/debug/scansnip usb recover             # drop what a killed session left queued, then identify (no writes)
 Tools/scansnip/.build/debug/scansnip decode-usb captures/<file>.pcapng   # commands in a USB capture
 cd Examples/ScanSnipDemo && xcodegen generate && xcodebuild -project ScanSnipDemo.xcodeproj -target ScanSnipUSBDriver -sdk driverkit build CODE_SIGNING_ALLOWED=NO   # the iPad driver, unsigned
@@ -69,7 +70,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
 | `Sources/ScanSnipProtocol/VENSPowerOff.swift` | Automatic power-off: `E6` over Wi-Fi, `GET`/`SET POWOFF TIME ` over USB, the values Home writes |
 | `Sources/ScanSnipProtocol/VENSWiFiTool.swift` | Control command `0x40`: the same setup reads over Wi-Fi (iX100), request and reply framing |
-| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The Wi-Fi setup session over USB (`SETUP NET CMD`, iX500 and iX100): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, the join (`0x1006`, its result code), the address (`0x1003`, DHCP or fixed) and the name (`0x1002` with the port write `0x100A`); `USBScanner.readNetworkSetup`, `reapplyNetwork`, `joinNetwork`, `setAddressing` and `rename` send it |
+| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The Wi-Fi setup session over USB (`SETUP NET CMD`, iX500 and iX100): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, the join (`0x1006`, its result code), the address (`0x1003`, DHCP or fixed) and the name (`0x1002` with the port write `0x100A`), the scanner's Wi-Fi MAC in the network state; `USBScanner.readNetworkSetup`, `readWiFiMACAddress`, `reapplyNetwork`, `joinNetwork`, `setAddressing` and `rename` send it |
 | `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
 | `Sources/CScanSnipDriverKit/` | C client for the iPadOS driver (IOKit has no Swift module on iOS) and the selector contract the driver includes |
 | `Drivers/ScanSnipUSBDriver/` | The DriverKit driver extension for M-series iPads (C++ `.iig`/`.cpp`, personality, entitlements, Settings bundle); built and embedded by the demo's `ScanSnipDemoUSB` target |
@@ -101,6 +102,9 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   and feeds over Wi-Fi. The notice is the same for a press and a 3-second hold: read the hardware status after
   it (byte 4 `21`, `VENS.scanButton`) and scan the iX500 with `PageSize.longPage`, or a receipt over 373 mm is cut. Holding it makes the scanner busy (−4) for everyone else; on iOS it works only
   while the app runs.
+- **The same scanner on USB and Wi-Fi: its MAC address** (iX500, firmware 0U00, 2026-12-05): the network state
+  (`SETUP NET CMD` `0x07`) holds the scanner's Wi-Fi MAC as text at 304, the same as the discovery reply's at 28
+  (`USBScanner.readWiFiMACAddress`, `Announcement.hasMACAddress`). The serial would not do: a renamed scanner hides it. The MAC holds no part of the serial, so it gives no factory password.
 - **The Scan button over USB is a 0.1 s pulse** (iX500, firmware 0U00, 2026-12-05): no notices on USB, so poll the
   hardware status (`USBScanner.standby`, every 40 ms). Byte 4 is `01` for about 0.1 s as a press is let go; a hold is
   `20` while still down (once the button flashes), `21` for about 0.1 s on release, then `00`. A 100 ms poll caught

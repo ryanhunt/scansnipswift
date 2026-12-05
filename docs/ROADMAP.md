@@ -115,6 +115,11 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   (2026-11-30; the iX100 in Cloud mode, on battery, and twice in one session), rechecked after #45 (2026-12-01): a
   button scan, standing by again, and the release on Ctrl-C. The demo app's "Scan with the scanner's button" does it
   (iPhone 15 Pro with the iX100, 2026-11-30); `scansnip listen --scan`.
+- **The same scanner on USB and Wi-Fi [HW]** (iX500 on a Mac, 2026-12-05): `USBScanner.readWiFiMACAddress()` reads
+  the network state (`0x07`) in a setup session of its own and returns the MAC address at 304, which equals the one in
+  the scanner's discovery reply (offset 28); `VENS.Announcement.hasMACAddress(_:)` matches them, renamed or not.
+  `scansnip usb mac` reads it and finds the scanner on Wi-Fi. Not yet checked: the iX100, and a scanner that has never
+  joined a network.
 - **The Scan button over USB [HW]** (iX500 on a Mac, 2026-12-05): USB has no notices, so `USBScanner.standby(scanOnButton:)`
   reads the hardware status every 40 ms, as ScanSnap Home reads it over and over. Byte 4 on the iX500: `01` for about
   0.1 s as a press is let go; `20` once a held button flashes (still down), `21` for about 0.1 s as it is let go, then

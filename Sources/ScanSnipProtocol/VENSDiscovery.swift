@@ -18,6 +18,20 @@ extension VENS {
             + bigEndian(flag) + [UInt8](repeating: 0, count: 6)
     }
 
+    /// A MAC address from text: six two-digit hexadecimal groups separated by `:` or `-`, either case. Nil for
+    /// anything else.
+    public static func macAddress(_ text: String) -> [UInt8]? {
+        let groups = text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == ":" || $0 == "-" })
+        guard groups.count == 6, groups.allSatisfy({ $0.count == 2 }) else { return nil }
+        let bytes = groups.compactMap { UInt8($0, radix: 16) }
+        return bytes.count == 6 ? bytes : nil
+    }
+
+    /// A MAC address as text, `xx:xx:xx:xx:xx:xx` in lower case.
+    public static func macAddressText(_ mac: [UInt8]) -> String {
+        mac.map { ($0 < 0x10 ? "0" : "") + String($0, radix: 16) }.joined(separator: ":")
+    }
+
     /// A scanner's 132-byte answer to a discovery probe.
     public struct Announcement: Sendable, Equatable {
         public static let length = 132
@@ -28,6 +42,8 @@ extension VENS {
         public let interfaceVersion: UInt16
         /// 0x30 on both the iX500 and the iX100, so not a model code.
         public let deviceType: UInt16
+        /// The scanner's own Wi-Fi MAC address. Over USB the network state gives the same address
+        /// (`USBScanner.readWiFiMACAddress()`), which links a scanner on USB to the same one on Wi-Fi (`hasMACAddress`).
         public let macAddress: [UInt8]
         /// 4 while a host is registered, 1 after power-on or unplugging USB, 2 while connected over USB
         /// (observed by ScanSnack; not fully understood; `holdStatus` has what we have seen). ScanSnap Manager's log names suggest these four bytes
@@ -79,6 +95,12 @@ extension VENS {
         public var factoryPassword: String? {
             guard let serial = serialNumber, serial.count >= 4 else { return nil }
             return String(serial.suffix(4))
+        }
+
+        /// Whether this is the scanner whose Wi-Fi MAC address is `mac`, as read over USB
+        /// (`USBScanner.readWiFiMACAddress()`). False for an all-zero address, which names no scanner.
+        public func hasMACAddress(_ mac: [UInt8]) -> Bool {
+            mac.count == 6 && mac.contains(where: { $0 != 0 }) && mac == macAddress
         }
 
         /// Whether a host ID is on record. All zeros and all `FF` (what an idle iX100 sends) both mean none.

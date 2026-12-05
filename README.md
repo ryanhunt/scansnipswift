@@ -288,6 +288,7 @@ The scanner's own ports are fixed (`VENS`): discovery and heartbeats on UDP **52
 | Setting | Read | Write | Checked on hardware |
 |---|---|---|---|
 | Wi-Fi setup (network, name, password, keys, mode) | `USBScanner.readNetworkSetup(listNetworks:)`, `scansnip usb wifi`; on the iX100 also over Wi-Fi, `WiFiScanner.readNetworkSetup`, `scansnip wifi-setup` | — | read on both (2026-11-30) |
+| The scanner's Wi-Fi MAC address (links a scanner on USB to the same one on Wi-Fi) | `USBScanner.readWiFiMACAddress()`, `macAddress` in either read, `scansnip usb mac`; match with `VENS.Announcement.hasMACAddress(_:)` | — | iX500 (2026-12-05); not the iX100 |
 | Rejoin the current network | | `USBScanner.reapplyNetwork()`, `scansnip usb wifi --reapply` | iX500 and iX100 (2026-11-30) |
 | Join another network | the network list in the read | `USBScanner.joinNetwork(ssid:passphrase:)`, `scansnip usb wifi --join` | iX500 (2026-11-30); not the iX100 |
 | IP address: DHCP or fixed | `addresses` in the read | `USBScanner.setAddressing(_:allowingOtherSubnet:)`, `scansnip usb wifi --dhcp`, `--fixed … --netmask … --gateway …` | iX500 (2026-12-03); not the iX100 |
@@ -308,6 +309,16 @@ access point) come back decoded, so treat the result as secret and never log it.
 `WiFiScanner.readNetworkSetup(listNetworks:)` reads the same from an iX100 (control command 0x40); there is no host
 table over Wi-Fi. The scanner gives it to any client that knows its password, which is the serial's last four unless
 changed, and the settings file includes the key of the network it joins.
+
+**The same scanner on USB and Wi-Fi.** `readWiFiMACAddress()` reads only the network state, in its own setup session
+(no writes), and returns the scanner's Wi-Fi MAC address; a discovered scanner with `announcement.hasMACAddress(mac)`
+is the same one. This works for a renamed scanner too, whose Wi-Fi name no longer carries the serial number.
+
+```swift
+let mac = try await usbScanner.readWiFiMACAddress()
+let sameOnWiFi = try await BroadcastBrowser().browse(timeout: .seconds(5))
+    .first { $0.announcement.hasMACAddress(mac) }
+```
 
 **Network.** `reapplyNetwork()` joins the network the scanner is already set up for again (only a network saved as
 WPA2/AES, or MIX/AUTO as the iX100 saves it; the scanner leaves Wi-Fi for a few seconds): the iX500 and the iX100 each
