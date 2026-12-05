@@ -155,8 +155,10 @@ both sides, 300 dpi colour JPEG, upright, 2608 × 1408.
   refused with a 20-byte reply; the same write between `0x11` flag 5 and flag 0 (step 2 to 4 above) was taken.
   `IX1500Scanner` writes back every user the scanner lists, with its own profiles replacing any of its own.
 - **Noticing the switch.** Once, the host got notice kind `0x11` to its host port right after its user was chosen;
-  another time nothing came. `IX1500Scanner` reads `0x0100` every 2 s and on any `C2` change, and connects again
-  (registration, then the write) when `select.id` becomes its host ID.
+  another time nothing came. `C2` names the chosen user: bytes 32-39 changed to the new user's host ID within a
+  second of choosing it on the panel, while byte 16 read `d0` (the user list open), then `e0` once that user's host
+  had connected and written its profiles. `IX1500Scanner` watches those bytes (`SSNR.chosenHostID`) in the status
+  it polls and connects again (registration, then the write) when they become its host ID.
 - **Registering while another user is chosen is accepted** (`01000000`), but the panel greys out Scan until the
   chosen user's host connects.
 - **The Scan notice and scan** went as for ScanSnap Home: notice kind 1, `0x0200` named our profile, then Home's
@@ -164,14 +166,50 @@ both sides, 300 dpi colour JPEG, upright, 2608 × 1408.
 - **`0x0410` is not needed to leave.** A first run sent it on quitting, as Home does; the profiles were found gone
   afterwards, which the panel switch explains, but the client now sends only `0x12`.
 
+## Adding a user from the library
+
+`IX1500Scanner.addUser()` (`scansnip ix1500 add-user`) follows the script above, with two differences. It writes the
+user only, not its profiles: the scanner keeps only the chosen user's profiles, so tiles written while another user
+is chosen would show on that user's panel. `standby()` writes them once the user is chosen. And it writes nothing
+if the scanner already lists the identity's host ID. `IX1500Scanner.Identity.generate(name:)` makes the identity: a
+random locally administered MAC and user ID. Checked 2026-12-06 with ScanSnap Home quit: a new user was added
+without profiles (the write acknowledged, `C2` byte 16 back to `80`, no `0x0410` needed), the chosen user and the
+other users unchanged; choosing it on the panel had `standby()` write its tile (`icon_id` 84, a red S, so the letters
+do run A = 66 to Z = 91), and Scan on that tile scanned. Running it again for a listed identity wrote nothing.
+
+## Colours, and how the scanner refuses a field (2026-12-06)
+
+A user's `color_id` colours its icon in the user list and all its tiles. The listener wrote each value in turn
+for one user (the user entry and its profile together) while that user was chosen:
+
+| `color_id` | Colour on the panel |
+|---|---|
+| 1 | blue (ScanSnap Home's) |
+| 2 | red |
+| 3 | yellow-orange |
+| 4 | green |
+| 5 | teal |
+| 6 | royal blue |
+| 7 | purple |
+| 8 | pink |
+
+9 to 12 were refused: the `0x0110` reply carried status `ffffffff`, and the panel showed "An internal error is
+detected..." with `#color_id(Number:1,8):9#profiles[0]` (the field, its type and allowed range, the value sent, and
+where). After OK the panel went back to the last colour written. So the scanner checks the list against a schema
+and names the broken rule on the panel, which is how to learn other limits. The refused write left no pairing
+behind: the next registration was accepted.
+
+The panel also shows the chosen tile's `prof_desc` on the Scan button ("Scan to ScanSnip").
+
 ## Open questions
 
 1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.
 2. Whether 30 profiles is the limit, and what the scanner answers to a 31st.
-3. The other `icon_id` numbers (A = 66, B = 67, C = 68 seen, so Z is probably 91; not checked), and whether
-   `color_id` belongs to the computer: every profile this Mac owns has colour 1, and Home offers no colour choice.
+3. The other `icon_id` numbers (letters A = 66 to Z = 91: C = 68 and S = 84 seen), and whether
+   `color_id` belongs to the computer: every profile this Mac owns has colour 1, and Home offers no colour choice
+   (answered: the user's colour, 1 to 8; see the table above).
 4. The UDP 53220 notice (u32 at 8 `0x30`) and the `D9` reply; `C2` byte 16 (`80` before connecting, `e0`
    connected, `e1` pairing, `d0` while the panel's settings screen was open) and byte 20.
 5. What `prof_desc` holds: 48 characters in every profile seen.
-6. How long the panel waits for a chosen user's host before "The device is not responding", and what reliably
-   tells a host its user was chosen (notice `0x11` came once; `C2` bytes beyond 16 not yet compared).
+6. How long the panel waits for a chosen user's host before "The device is not responding", and how to remove a
+   user from the panel.

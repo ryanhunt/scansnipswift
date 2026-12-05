@@ -1,3 +1,5 @@
+import Foundation
+
 /// Wire format of the ScanSnap iX1500's Wi-Fi protocol ("ssNR"). Pure values and functions, no I/O.
 ///
 /// Layouts from elte0/scansnack (`docs/protocol-ix1500.md`, commit cf3464f, MIT) and from our captures of
@@ -98,8 +100,15 @@ public enum SSNR {
     }
 
     /// Hardware status as ScanSnap Home asks the iX1500 for it: 0x30 bytes back. Bytes 3 and 4 are the iX500's
-    /// (`VENS.hopperHasPaper`, `VENS.scanButton`); byte 16 is `PanelState`.
+    /// (`VENS.hopperHasPaper`, `VENS.scanButton`); byte 16 is `PanelState`; bytes 32-39 the chosen user's host ID
+    /// (`chosenHostID`).
     public static let hardwareStatus: [UInt8] = [0xC2, 0, 0, 0, 0, 0, 0, 0, 0x30, 0]
+
+    /// The host ID of the user chosen on the touch panel: hardware status bytes 32-39 (checked 2026-12-06: they
+    /// changed to the new user's within a second of choosing it, while byte 16 read `d0`). Nil for a short reply.
+    public static func chosenHostID(status: [UInt8]) -> [UInt8]? {
+        status.count >= 40 ? Array(status[32..<40]) : nil
+    }
 
     /// Hardware status byte 16.
     public enum PanelState: Sendable, Equatable {
@@ -109,7 +118,7 @@ public enum SSNR {
         case connected
         /// `e1`: a host is pairing (writing profiles).
         case pairing
-        /// Anything else; `d0` was seen while the panel's settings screen was open.
+        /// Anything else; `d0` was seen while the panel's settings screen or its user list was open.
         case other(UInt8)
 
         public init(status: [UInt8]) {
@@ -276,12 +285,24 @@ public enum SSNR {
         public struct User: Sendable, Equatable, Decodable {
             public let name: String
             public let hostID: String
+            public let colorID: Int?
+
+            public init(name: String, hostID: String, colorID: Int? = nil) {
+                self.name = name
+                self.hostID = hostID
+                self.colorID = colorID
+            }
 
             enum CodingKeys: String, CodingKey {
-                case name, hostID = "host_id"
+                case name, hostID = "host_id", colorID = "color_id"
             }
         }
     }
+
+    /// The users' colours the scanner takes (`color_id`), as the panel drew them (2026-12-06): 1 blue (ScanSnap
+    /// Home's), 2 red, 3 yellow-orange, 4 green, 5 teal, 6 royal blue, 7 purple, 8 pink. 9 to 12 were refused with
+    /// status `ffffffff`, and the panel showed `#color_id(Number:1,8):<value>#profiles[0]`.
+    public static let userColorIDs: ClosedRange<Int> = 1...8
 
     /// A host ID as the profile list writes it: 16 lowercase hexadecimal digits.
     public static func hostIDText(mac: [UInt8]) -> String {
@@ -388,6 +409,44 @@ public enum SSNR {
           ]
         }
         """.utf8)
+    }
+
+    /// The scanner's profile list (`readProfiles`' JSON) with one host's user and profiles (`profileWriteJSON`) merged
+    /// in, for `JSONCall.writeProfiles`: the user is added if the list lacks its host ID, every other user and the
+    /// chosen user stay as they are, and with `replacingProfiles` that user's name, colour and profiles replace what
+    /// it had. Without it the list's profiles are left alone (adding a user while another one is chosen). Nil if either is not a
+    /// profile list.
+    public static func mergedProfileList(_ current: [UInt8], adding ours: [UInt8],
+                                         replacingProfiles: Bool) -> [UInt8]? {
+        guard var list = (try? JSONSerialization.jsonObject(with: Data(current))) as? [String: Any],
+              let mine = (try? JSONSerialization.jsonObject(with: Data(ours))) as? [String: Any],
+              let mineUsers = mine["conn_user"] as? [String: Any],
+              let user = (mineUsers["users"] as? [[String: Any]])?.first,
+              let hostID = user["host_id"] as? String,
+              let myProfiles = mine["profiles"] as? [[String: Any]] else { return nil }
+        var users = list["conn_user"] as? [String: Any] ?? [:]
+        var userList = users["users"] as? [[String: Any]] ?? []
+        if let index = userList.firstIndex(where: { $0["host_id"] as? String == hostID }) {
+            if replacingProfiles {
+                userList[index]["name"] = user["name"]
+                userList[index]["color_id"] = user["color_id"]
+            }
+        } else {
+            userList.append(user)
+        }
+        users["users"] = userList
+        if users["select"] == nil { users["select"] = mineUsers["select"] }
+        list["conn_user"] = users
+        if replacingProfiles {
+            let userIDs = Set(myProfiles.compactMap { $0["user_id"] as? String })
+            let others = (list["profiles"] as? [[String: Any]] ?? [])
+                .filter { !userIDs.contains($0["user_id"] as? String ?? "") }
+            list["profiles"] = others + myProfiles
+        } else if list["profiles"] == nil {
+            list["profiles"] = [[String: Any]]()
+        }
+        if list["version"] == nil { list["version"] = 3 }
+        return (try? JSONSerialization.data(withJSONObject: list, options: [.prettyPrinted, .sortedKeys])).map(Array.init)
     }
 
     // MARK: Notices

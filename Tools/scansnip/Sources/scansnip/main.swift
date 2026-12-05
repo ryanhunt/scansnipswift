@@ -25,7 +25,8 @@ let usage = """
                                                     button is pressed; --port is where notices go (default 55265,
                                                     0 for any free port). Other devices get "busy" meanwhile;
                                                     Ctrl-C releases the scanner
-           scansnip ix1500 listen <scanner address> --identity <file> [--icon <id>] [--out <dir>] [--front-only] [--trace]
+           scansnip ix1500 add-user <scanner address> --identity <file> [--name <user name>] [--color <id>] [--trace]
+           scansnip ix1500 listen <scanner address> --identity <file> [--color <id>] [--icon <id>] [--out <dir>] [--front-only] [--trace]
                                                     experimental, iX1500 over Wi-Fi: connect as the touch-panel user
                                                     in <file> (JSON: mac, user_id, host_port; its user and profiles
                                                     must already be on the scanner), and scan when Scan is pressed on
@@ -1058,15 +1059,42 @@ do {
               + (skipped > 0 ? ", \(skipped) blank sheet\(skipped == 1 ? "" : "s") skipped (no image came back)" : ""))
 
     case "ix1500":
-        guard givenHost == "listen" else { print(usage); exit(2) }
-        guard let host = arguments.first, !host.hasPrefix("--") else { fail("ix1500 listen needs the scanner's address") }
-        guard let identityPath = option("--identity", in: arguments) else { fail("ix1500 listen needs --identity <file>") }
-        let identity: IX1500Scanner.Identity
-        do {
-            identity = try JSONDecoder().decode(IX1500Scanner.Identity.self,
-                                                from: Data(contentsOf: URL(fileURLWithPath: identityPath)))
-        } catch {
-            fail("could not read the identity in \(identityPath): \(error)")
+        guard let action = givenHost, ["listen", "add-user"].contains(action) else { print(usage); exit(2) }
+        guard let host = arguments.first, !host.hasPrefix("--") else { fail("ix1500 \(action) needs the scanner's address") }
+        guard let identityPath = option("--identity", in: arguments) else { fail("ix1500 \(action) needs --identity <file>") }
+        let identityURL = URL(fileURLWithPath: identityPath)
+        var identity: IX1500Scanner.Identity
+        let colorOption = option("--color", in: arguments)
+        let color = colorOption.map { text -> Int in
+            guard let value = Int(text), SSNR.userColorIDs.contains(value) else {
+                fail("--color takes 1 to 8, such as 1 (blue) or 2 (red)")
+            }
+            return value
+        }
+        func saveIdentity() throws {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(identity).write(to: identityURL)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: identityPath)
+        }
+        if action == "add-user", !FileManager.default.fileExists(atPath: identityPath) {
+            guard let name = option("--name", in: arguments) else {
+                fail("\(identityPath) does not exist: give --name <user name> to make a new identity there")
+            }
+            identity = IX1500Scanner.Identity.generate(name: name, colorID: color ?? 1)
+            try saveIdentity()
+            print("new identity saved to \(identityPath); keep it, the scanner's user names it")
+        } else {
+            do {
+                identity = try JSONDecoder().decode(IX1500Scanner.Identity.self, from: Data(contentsOf: identityURL))
+            } catch {
+                fail("could not read the identity in \(identityPath): \(error)")
+            }
+            if let color, color != identity.colorID {
+                identity.colorID = color
+                try saveIdentity()
+                print("colour \(color) saved to \(identityPath)" + (action == "listen" ? "; written when this user is chosen" : ""))
+            }
         }
         let directory = URL(fileURLWithPath: option("--out", in: arguments) ?? ".")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1077,6 +1105,15 @@ do {
         var configuration = IX1500Scanner.Configuration(identity: identity, profiles: [tile])
         configuration.includeBacks = !arguments.contains("--front-only")
         let client = IX1500Scanner(transport: makeTransport(host), configuration: configuration)
+        if action == "add-user" {
+            switch try await client.addUser() {
+            case .added:
+                print("user \"\(identity.name)\" added: choose it on the touch panel while `ix1500 listen` runs")
+            case .alreadyAdded:
+                print("the scanner already lists this identity's user; nothing written")
+            }
+            exit(0)
+        }
         let events = await client.standby()
         let start = Date()
         func stamped(_ line: String) {

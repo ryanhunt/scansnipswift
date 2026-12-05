@@ -85,7 +85,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `docs/PROTOCOL-iX500-WiFi.md` | Copy of ScanSnack's iX500 protocol notes, then open-scansnap's findings; our hardware findings go in its last section |
 | `docs/PROTOCOL-iX100-WiFi.md` | Our own iX100 notes from hardware and an iOS-app capture |
 | `docs/PROTOCOL-iX1500-WiFi.md` | Our iX1500 notes on top of ScanSnack's: the touch panel's profile list (version 3), ScanSnap Home adding the scanner, our own user and tile |
-| `Sources/ScanSnipProtocol/SSNR.swift`, `Sources/ScanSnipScanner/IX1500Scanner.swift` | The iX1500's `ssNR` wire format, and the client that stands by as its own panel user, rewrites its tiles whenever that user is chosen, and scans from them |
+| `Sources/ScanSnipProtocol/SSNR.swift`, `Sources/ScanSnipScanner/IX1500Scanner.swift` | The iX1500's `ssNR` wire format, and the client that adds its own panel user (`addUser`), stands by as it, rewrites its tiles whenever that user is chosen, and scans from them |
 
 ## Scanner facts that cost time to learn (from the upstreams)
 
