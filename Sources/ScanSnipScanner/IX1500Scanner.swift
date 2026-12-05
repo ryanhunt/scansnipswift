@@ -432,6 +432,19 @@ public actor IX1500Scanner {
         _ = try? await control(.cancel, extra: [0, 0, 0, 1], timeout: .seconds(2))
     }
 
+    /// Ends the scan job running now once the sheet being read is done: both its sides come back, no further sheet
+    /// is fed, and the job ends (`D6`) with `.scanEnded(nil)`. Standing by goes on; cancel the stream to leave as
+    /// well. Gentler than cancelling, which abandons a side mid-read; for example when an iOS app is about to run out
+    /// of background time (as `WiFiScanner.stopAfterCurrentSheet()`). Does nothing when no scan is running. Whether
+    /// the iX1500, like the iX500, has already started picking the next sheet by then, and leaves it ready after `D6`,
+    /// is not yet checked on hardware.
+    public func stopAfterCurrentSheet() {
+        if scanning { stopRequested = true }
+    }
+
+    private var scanning = false
+    private var stopRequested = false
+
     /// Returns once standing by has stopped and its clean-up (ending a job, leaving) is done.
     public func waitUntilIdle() async {
         guard running else { return }
@@ -733,6 +746,12 @@ public actor IX1500Scanner {
     /// ScanSnap Home's panel scan: `D5`, `D8`, `E9`, `D4`, then per sheet `E0`, both sides and the image
     /// information, until the feeder is empty; then `D6` on the same connection.
     private func scanJob(_ stream: any VENSStream, _ emit: (WiFiScanner.Page) -> Void) async throws {
+        scanning = true
+        stopRequested = false
+        defer {
+            scanning = false
+            stopRequested = false
+        }
         let parameters = configuration.parameters
         try await expectGood("StartJob", stream, VENS.Command.startJob, output: [UInt8](repeating: 0, count: 8),
                              inputLength: 8)
@@ -743,7 +762,7 @@ public actor IX1500Scanner {
         _ = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
         _ = try await requestSense(stream)
         var sheet = 0, index = 0
-        while sheet < VENS.maximumSheetsPerJob {
+        while sheet < VENS.maximumSheetsPerJob, !stopRequested {
             try Task.checkCancellation()
             let feed = try await command(stream, VENS.Command.startPaper)
             if !feed.isGood {

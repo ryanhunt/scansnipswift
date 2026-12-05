@@ -262,6 +262,9 @@ for try await event in await IX1500Scanner(transport: transport, configuration: 
 }
 ```
 
+`stopAfterCurrentSheet()` ends a scan once the sheet being read is done (both its sides come back and the job is
+ended), for an iOS app about to run out of background time; standing by goes on. Not yet checked on hardware.
+
 Quit ScanSnap Home before `addUser()`: the scanner pairs with one computer at a time. `WiFiScanner` refuses an
 iX1500 (`ScannerError.unsupportedModel`), and so do `scansnip scan`, `listen`, `power-off` and `wifi-setup`; `scansnip
 discover`, `info` and `owner` take it, and `scansnip ix1500 add-user` and `ix1500 listen` drive `IX1500Scanner`.

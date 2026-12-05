@@ -53,7 +53,7 @@ Every scan comes from our own tile with `scansnip ix1500 listen <address> --iden
 | 2.7 | Two slips side by side | One whole-width image (iX500), or two images in one feed (iX100) |
 | 2.8 | Feeder empty when Scan is tapped | A clear `scanEnded` error, with the feeder bit checked first; the scanner is not left busy |
 | 2.9 | Jam and double feed | Force them gently: a folded corner, two stuck sheets. The sense is decoded (`SCSISense`); the job ends; the scanner recovers without a power-cycle, or record that it needs one |
-| 2.10 | Stop mid-stack | `IX1500Scanner` has no `stopAfterCurrentSheet()` yet. **Code gap:** add it as `WiFiScanner` has it, then check that the sheet being read is ejected and the job ends |
+| 2.10 | Stop mid-stack | `IX1500Scanner.stopAfterCurrentSheet()` (added 2026-12-06, tested against a simulated stack): check on hardware that the sheet being read comes back whole, the job ends, and what happens to the next sheet if the scanner had started picking it (the iX500 jammed on a job left open) |
 | 2.11 | Job size limit | A test like `VENS.maximumSheetsPerJob`; check the one-byte image index with a stack of about 20 sheets, not 128 |
 | 2.12 | Provenance | `ScanProvenance` on an iX1500 page names the model and firmware (unit test plus one real page) |
 
@@ -151,7 +151,7 @@ as the simple choice for any app that sets its own scan settings.
 | 5.1 | Discovery on iOS | The iX1500 is found by broadcast, and by subnet sweep when broadcast is refused. **2026-12-06:** found at its remembered address (iPhone, iOS 27); search not yet run |
 | 5.2 | Add a user from the iPhone | Its own identity; the panel shows a second ScanSnip user, distinct from the Mac's. In one-button mode no user is added: the panel showed the one-button screen with the device's name ("iPhone", as iOS reports it) |
 | 5.3 | Scan from its tile, app in front | Phase 2.5's stack arrives in order. **2026-12-06, one-button mode:** a three-sheet stack came as six pages (both sides of each, 300 dpi colour JPEG, 2608 wide) in about 6 s, in the order fed; the app stood by again, and quitting it gave the panel back to the computer chosen before |
-| 5.4 | Background | A scan started and then backgrounded finishes within the ~30 s budget, or stops cleanly; needs 2.10 |
+| 5.4 | Background | A scan started and then backgrounded finishes within the ~30 s budget, or stops cleanly. The demo app calls `stopAfterCurrentSheet()` with 15 s of background time left; check it with a stack long enough to outlast the budget |
 | 5.5 | iPad | 5.1 to 5.3 on the iPad Pro |
 
 ## Phase 6: USB (once the scanner is plugged into the Mac)
@@ -182,7 +182,7 @@ documented "stays unsupported". Each line below lands with a Swift Testing check
 | 2.1, 2.2, 2.4, 2.6 | `SSNR.parameterBlock` covers every resolution and colour mode the scanner honours; an iX1500 `invalidReason` refuses what it does not (and blank-page removal where it hangs); long pages as on the iX500 |
 | 2.3, 2.5, 2.7 | `standby()` scans front-only, stacks and side-by-side slips as the hardware does, kept in an iX1500 sibling of `SimulatedScanner` |
 | 2.8, 2.9 | Feeder empty, jam and double feed reach the caller as `ScannerError`s with the job ended |
-| 2.10, 5.4 | `IX1500Scanner.stopAfterCurrentSheet()` |
+| 2.10, 5.4 | `IX1500Scanner.stopAfterCurrentSheet()`: added 2026-12-06; hardware check left |
 | 2.11 | The iX1500's sheets-per-job limit, enforced |
 | 2.12 | `ScanProvenance` for iX1500 pages |
 | 3.1, 3.2 | `SSNR.PanelProfile` refuses more profiles than the limit; icon IDs as named constants |

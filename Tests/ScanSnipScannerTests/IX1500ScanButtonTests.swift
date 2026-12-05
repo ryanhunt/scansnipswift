@@ -79,4 +79,61 @@ import ScanSnipProtocol
         #expect(scanner.cdbOpcodes.contains(0xD6))
         #expect(!scanner.controlCommands.contains(SSNR.ControlCommand.json.rawValue))
     }
+
+    /// Scans on one Scan notice and returns the events up to the scan's end, then stops standing by.
+    func scanOnce(_ scanner: FakeIX1500, _ client: IX1500Scanner) async throws -> (pages: [WiFiScanner.Page], ended: (any Error)?) {
+        let watch = Task { () -> ([WiFiScanner.Page], (any Error)?) in
+            var pages: [WiFiScanner.Page] = []
+            for try await event in await client.standby() {
+                switch event {
+                case .page(let page): pages.append(page)
+                case .scanEnded(let error): return (pages, error)
+                default: continue
+                }
+            }
+            return (pages, ScannerError.connectionClosed("standing by ended"))
+        }
+        let result = try await watch.value
+        await client.waitUntilIdle()
+        return result
+    }
+
+    @Test func aStackScansEverySheetUntilTheFeederIsEmpty() async throws {
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
+                                 notices: [Self.scanNotice(counter: 1)], sheets: 3)
+        let (pages, ended) = try await scanOnce(scanner, client(scanner))
+        #expect(ended == nil)
+        #expect(pages.map(\.sheet) == [0, 0, 1, 1, 2, 2])
+        #expect(pages.map(\.side) == [.front, .back, .front, .back, .front, .back])
+        #expect(pages.allSatisfy { $0.data == Data(FakeIX1500.jpeg) })
+        #expect(scanner.sheetsFed == 3)
+        #expect(scanner.cdbOpcodes.last == 0xD6)
+    }
+
+    /// Stopping while the first sheet is read: that sheet's two sides still come back, no other sheet is fed, and the
+    /// job ends normally.
+    @Test func stopAfterCurrentSheetFinishesTheSheetInHand() async throws {
+        let box = LockedBox<IX1500Scanner?>(nil)
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
+                                 notices: [Self.scanNotice(counter: 1)], sheets: 3,
+                                 onFrontRead: { index in if index == 0 { await box.value?.stopAfterCurrentSheet() } })
+        let client = client(scanner)
+        box.value = client
+        let (pages, ended) = try await scanOnce(scanner, client)
+        #expect(ended == nil)
+        #expect(pages.map(\.sheet) == [0, 0])
+        #expect(pages.map(\.side) == [.front, .back])
+        #expect(scanner.sheetsFed == 1)
+        #expect(scanner.cdbOpcodes.filter { $0 == 0xE0 }.count == 1)
+        #expect(scanner.cdbOpcodes.last == 0xD6)
+    }
+
+    @Test func stopWithNoScanRunningDoesNothing() async throws {
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
+                                 notices: [Self.scanNotice(counter: 1)], sheets: 2)
+        let client = client(scanner)
+        await client.stopAfterCurrentSheet()  // before any scan: must not stop the next one
+        let (pages, _) = try await scanOnce(scanner, client)
+        #expect(pages.count == 4)
+    }
 }

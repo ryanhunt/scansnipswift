@@ -59,6 +59,7 @@ final class ScanModel: ObservableObject {
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var backgroundWatch: Task<Void, Never>?
     private var activeClient: WiFiScanner?
+    private var activeIX1500: IX1500Scanner?
     private var observers: [NSObjectProtocol] = []
     private let started = Date()
     private let logFile = URL.documentsDirectory.appending(path: "scansnip-log.txt")
@@ -151,6 +152,7 @@ final class ScanModel: ObservableObject {
                         finishing = true
                         write(String(format: "%.0f s left: finishing the sheet in hand, then stopping", left))
                         await activeClient?.stopAfterCurrentSheet()
+                        await activeIX1500?.stopAfterCurrentSheet()
                     }
                     if left < 5, !cancelled {
                         cancelled = true
@@ -438,6 +440,8 @@ final class ScanModel: ObservableObject {
         configuration.parameters.resolution = 300
         let client = IX1500Scanner(transport: NetworkTransport(host: scanner.host, connectTimeout: .seconds(60)),
                                    configuration: configuration)
+        activeIX1500 = client
+        defer { activeIX1500 = nil }
         do {
             for try await event in await client.standby() {
                 switch event {
