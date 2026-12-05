@@ -25,6 +25,12 @@ let usage = """
                                                     button is pressed; --port is where notices go (default 55265,
                                                     0 for any free port). Other devices get "busy" meanwhile;
                                                     Ctrl-C releases the scanner
+           scansnip ix1500 listen <scanner address> --identity <file> [--icon <id>] [--out <dir>] [--front-only] [--trace]
+                                                    experimental, iX1500 over Wi-Fi: connect as the touch-panel user
+                                                    in <file> (JSON: mac, user_id, host_port; its user and profiles
+                                                    must already be on the scanner), and scan when Scan is pressed on
+                                                    one of its profiles. Choose that user on the panel first. Ctrl-C
+                                                    leaves as ScanSnap Home does
            scansnip usb                             identify a ScanSnap connected over USB, with its limits
            scansnip usb scan [options]              scan over USB (--color color|gray|bw, --gray-from-color,
                                                     --resolution 150|200|300|600, --out, --next-sheet, --trace,
@@ -1050,6 +1056,82 @@ do {
         let verb = interrupted.next() > 1 ? "stopped" : "done"
         print("\(verb): \(count) page\(count == 1 ? "" : "s")"
               + (skipped > 0 ? ", \(skipped) blank sheet\(skipped == 1 ? "" : "s") skipped (no image came back)" : ""))
+
+    case "ix1500":
+        guard givenHost == "listen" else { print(usage); exit(2) }
+        guard let host = arguments.first, !host.hasPrefix("--") else { fail("ix1500 listen needs the scanner's address") }
+        guard let identityPath = option("--identity", in: arguments) else { fail("ix1500 listen needs --identity <file>") }
+        let identity: IX1500Scanner.Identity
+        do {
+            identity = try JSONDecoder().decode(IX1500Scanner.Identity.self,
+                                                from: Data(contentsOf: URL(fileURLWithPath: identityPath)))
+        } catch {
+            fail("could not read the identity in \(identityPath): \(error)")
+        }
+        let directory = URL(fileURLWithPath: option("--out", in: arguments) ?? ".")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // One tile, named after the user, with a profile ID made from the user's so it stays the same across runs.
+        let tile = SSNR.PanelProfile(id: String(identity.userID.uppercased().prefix(30)) + "01", name: identity.name,
+                                     iconID: Int(option("--icon", in: arguments) ?? "") ?? 68,
+                                     description: "Scan to \(identity.name)")
+        var configuration = IX1500Scanner.Configuration(identity: identity, profiles: [tile])
+        configuration.includeBacks = !arguments.contains("--front-only")
+        let client = IX1500Scanner(transport: makeTransport(host), configuration: configuration)
+        let events = await client.standby()
+        let start = Date()
+        func stamped(_ line: String) {
+            print(String(format: "[%7.2f] ", Date().timeIntervalSince(start)) + line)
+        }
+        let listenTask = Task { () throws -> Int in
+            var pages = 0
+            var stamp = 0
+            for try await event in events {
+                switch event {
+                case .connected:
+                    stamped("connected; listening on UDP \(identity.hostPort). Press Scan on one of this user's "
+                            + "profiles with a sheet in; Ctrl-C to stop.")
+                case .profilesWritten:
+                    stamped("this user is chosen on the panel: its profile written to the scanner")
+                case .chosenOnPanel:
+                    stamped("this user was chosen on the panel: connecting again")
+                case .notChosenOnPanel:
+                    stamped("another user was chosen on the panel")
+                case .statusChanged(let status):
+                    stamped("status " + status.map { String(format: "%02x", $0) }.joined(separator: " "))
+                case .waitingForPanel:
+                    stamped("another user is chosen on the touch panel: choose this one there (trying again every 3 s)")
+                case .notice(let notice):
+                    stamped("notice \(notice.kind), counter \(notice.counter)")
+                case .scanButton(let profile):
+                    stamped("Scan pressed with " + (profile.map { "\"\($0.name)\" on the panel" } ?? "no profile named"))
+                case .notOurProfile:
+                    stamped("that profile is another user's: not scanning")
+                case .scanStarted:
+                    stamp = Int(Date().timeIntervalSince1970)
+                    stamped("scan started")
+                case .page(let page):
+                    let name = pageName(page, stamp: stamp)
+                    try page.data.write(to: directory.appendingPathComponent(name))
+                    pages += 1
+                    stamped("page \(page.index + 1): \(page.data.count) bytes, \(name)")
+                case .scanEnded(let error):
+                    stamped("scan ended" + (error.map { ": \($0)" } ?? "") + "; standing by")
+                }
+            }
+            return pages
+        }
+        signal(SIGINT, SIG_IGN)
+        let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        interrupt.setEventHandler {
+            print("stopping: leaving the scanner")
+            listenTask.cancel()
+        }
+        interrupt.resume()
+        let result = await listenTask.result
+        await client.waitUntilIdle()
+        interrupt.cancel()
+        let count = try result.get()
+        print("stopped: \(count) page\(count == 1 ? "" : "s") saved")
 
     default:
         print(usage)

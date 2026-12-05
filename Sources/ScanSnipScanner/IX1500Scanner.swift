@@ -1,0 +1,569 @@
+import Foundation
+import ScanSnipProtocol
+
+/// A client for the ScanSnap iX1500 over Wi-Fi that owns a user on the scanner's touch panel and scans when Scan is
+/// pressed on one of that user's profiles. The user and its profiles are written to the scanner beforehand (pairing,
+/// `SSNR.JSONCall.writeProfiles`); this client connects as that user and stands by.
+///
+/// The session follows ScanSnap Home for macOS (docs/PROTOCOL-iX1500-WiFi.md): connect (`INQUIRY`, page `F0`, `E7`
+/// and hardware status on the scan channel; name, profiles, announce and registration on the control channel), then
+/// hardware status every 250 ms, the announce every 10 s and a UDP heartbeat. On the Scan notice it asks which
+/// profile the panel shows (`panelProfile`) and scans the iX500's way (`D5` ... `D6`) on the same connection.
+///
+/// The scanner accepts the registration only while this user is the one chosen on the touch panel; until then
+/// `standby()` reports `.waitingForPanel` and tries again.
+public actor IX1500Scanner {
+    /// Who this client is on the scanner. Keep it: the scanner's user and profiles name it.
+    public struct Identity: Sendable, Equatable, Codable {
+        /// A locally administered MAC address, sent in every frame. The host ID is made from it (`SSNR.hostID`).
+        public var mac: [UInt8]
+        /// The user's ID: 32 hexadecimal digits, the profiles' `user_id`.
+        public var userID: String
+        /// The UDP port the scanner sends the Scan notice to.
+        public var hostPort: UInt16
+        /// The user's name on the touch panel.
+        public var name: String
+
+        public init(mac: [UInt8], userID: String, hostPort: UInt16, name: String) {
+            precondition(mac.count == 6, "A MAC address is 6 bytes")
+            self.mac = mac
+            self.userID = userID
+            self.hostPort = hostPort
+            self.name = name
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case mac, userID = "user_id", hostPort = "host_port", name
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let text = try container.decode(String.self, forKey: .mac).filter(\.isHexDigit)
+            let mac = stride(from: 0, to: text.count, by: 2).compactMap { offset -> UInt8? in
+                let start = text.index(text.startIndex, offsetBy: offset)
+                return UInt8(text[start..<text.index(start, offsetBy: 2, limitedBy: text.endIndex)!], radix: 16)
+            }
+            guard text.count == 12, mac.count == 6 else {
+                throw DecodingError.dataCorruptedError(forKey: .mac, in: container, debugDescription: "not a MAC address")
+            }
+            self.mac = mac
+            userID = try container.decode(String.self, forKey: .userID)
+            hostPort = try container.decode(UInt16.self, forKey: .hostPort)
+            name = try container.decode(String.self, forKey: .name)
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(mac.map { String(format: "%02x", $0) }.joined(), forKey: .mac)
+            try container.encode(userID, forKey: .userID)
+            try container.encode(hostPort, forKey: .hostPort)
+            try container.encode(name, forKey: .name)
+        }
+    }
+
+    public struct Configuration: Sendable {
+        public var identity: Identity
+        /// The tiles this user shows on the touch panel. The scanner keeps only the chosen user's profiles and drops
+        /// them when another user is chosen, so they are written again whenever this user is chosen.
+        public var profiles: [SSNR.PanelProfile]
+        /// The user's colour on the panel (2 is red).
+        public var colorID = 2
+        /// The scan settings. The iX1500 scans colour and both sides; 300 dpi with automatic size is what ScanSnap
+        /// Home sends from the panel, and the only setting checked on hardware.
+        public var parameters = VENS.ScanParameters()
+        /// Whether backs are returned as pages (blank backs too: blank-page removal is off).
+        public var includeBacks = true
+        public var commandTimeout: Duration = .seconds(10)
+        public var readTimeout: Duration = .seconds(60)
+        /// Between hardware-status reads while standing by, as ScanSnap Home polls.
+        public var statusInterval: Duration = .milliseconds(250)
+        public var announceInterval: Duration = .seconds(10)
+        public var heartbeatInterval: Duration = .milliseconds(500)
+        /// Between registrations while another user is chosen on the panel.
+        public var retryInterval: Duration = .seconds(3)
+
+        public init(identity: Identity, profiles: [SSNR.PanelProfile]) {
+            self.identity = identity
+            self.profiles = profiles
+        }
+    }
+
+    public enum Event: Sendable {
+        /// Registered: Scan on one of this user's profiles now comes here.
+        case connected
+        /// The scanner refused the registration because another user is chosen on the touch panel. Choose this
+        /// user there; the client keeps trying.
+        case waitingForPanel
+        /// This user was chosen on the panel and its profiles were written to the scanner.
+        case profilesWritten
+        /// This user became the one chosen on the touch panel; connecting again.
+        case chosenOnPanel
+        /// Another user was chosen on the touch panel.
+        case notChosenOnPanel
+        /// The hardware status changed (0x30 bytes); for learning what the scanner reports.
+        case statusChanged([UInt8])
+        /// A notice from the scanner (each one once, not its repeats).
+        case notice(SSNR.Notice)
+        /// Scan was pressed with this profile on the panel (nil if the scanner named none).
+        case scanButton(SSNR.Profile?)
+        /// The profile belongs to another user, so nothing was scanned.
+        case notOurProfile(SSNR.Profile?)
+        case scanStarted(SSNR.Profile)
+        case page(WiFiScanner.Page)
+        /// The scan ended: nil when the feeder ran empty, else why it stopped. Standing by goes on.
+        case scanEnded((any Error)?)
+    }
+
+    private let transport: any VENSTransport
+    private let configuration: Configuration
+    private var hostIP: [UInt8] = [0, 0, 0, 0]
+    private var mac: [UInt8] { configuration.identity.mac }
+
+    public init(transport: any VENSTransport, configuration: Configuration) {
+        self.transport = transport
+        self.configuration = configuration
+    }
+
+    /// Connects and stands by until the stream is cancelled, then leaves as ScanSnap Home does on quitting. Ends
+    /// with an error if the scanner stops answering.
+    public func standby() -> AsyncThrowingStream<Event, any Error> {
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: Event.self, throwing: (any Error).self)
+        guard !running else {
+            continuation.finish(throwing: ScannerError.alreadyScanning)
+            return stream
+        }
+        running = true
+        let task = Task { await self.runStandby(continuation) }
+        continuation.onTermination = { _ in task.cancel() }
+        return stream
+    }
+
+    /// Returns once standing by has stopped and its clean-up (ending a job, leaving) is done.
+    public func waitUntilIdle() async {
+        guard running else { return }
+        await withCheckedContinuation { idleWaiters.append($0) }
+    }
+
+    private var running = false
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+
+    private func runStandby(_ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async {
+        defer {
+            running = false
+            let waiters = idleWaiters
+            idleWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
+        var notices: (any VENSNoticeListener)?
+        var heartbeat: Task<Void, Never>?
+        var heartbeatSocket: (any VENSDatagramSocket)?
+        var connected = false
+        do {
+            let listener = try await transport.noticeListener(port: configuration.identity.hostPort)
+            notices = listener
+            let socket = try await transport.datagramSocket(port: VENS.discoveryPort)
+            heartbeatSocket = socket
+            hostIP = socket.localIPv4
+            let probe = SSNR.probe(hostIP: hostIP, hostMAC: mac, replyPort: socket.localPort,
+                                   flag: SSNR.heartbeatFlag, sequence: 1)
+            heartbeat = Task { await Self.beat(socket, probe: probe, every: configuration.heartbeatInterval) }
+
+            try await connect(continuation)
+            connected = true
+            continuation.yield(.connected)
+            var poll = try await openScanChannel()
+            var lastAnnounce = ContinuousClock.now
+            var lastCounter: UInt8?
+            var lastStatus: [UInt8] = []
+            var lastSelectionCheck = ContinuousClock.now
+            var chosen = try await isChosen()
+            while !Task.isCancelled {
+                if let (bytes, _) = try await listener.receive(timeout: configuration.statusInterval),
+                   let notice = SSNR.Notice(bytes), notice.counter != lastCounter {
+                    lastCounter = notice.counter
+                    continuation.yield(.notice(notice))
+                    if notice.kind == .scanButton {
+                        try await scanFromPanel(on: poll, continuation)
+                        await poll.close()
+                        try await announce()
+                        poll = try await openScanChannel()
+                        lastAnnounce = .now
+                        continue
+                    }
+                }
+                let status = try await command(poll, SSNR.hardwareStatus, inputLength: 0x30).data
+                let statusChanged = status != lastStatus
+                if statusChanged {
+                    if !lastStatus.isEmpty { continuation.yield(.statusChanged(status)) }
+                    lastStatus = status
+                }
+                // Choosing this user on the panel: the scanner then waits for this host to connect and write its
+                // profiles. No notice was seen for it reliably, so look on any status change and every 2 s.
+                if statusChanged || ContinuousClock.now - lastSelectionCheck >= .seconds(2) {
+                    lastSelectionCheck = .now
+                    let nowChosen = try await isChosen()
+                    if nowChosen != chosen {
+                        chosen = nowChosen
+                        continuation.yield(nowChosen ? .chosenOnPanel : .notChosenOnPanel)
+                        if nowChosen {
+                            await poll.close()
+                            try await connect(continuation)
+                            poll = try await openScanChannel()
+                            lastAnnounce = .now
+                            continue
+                        }
+                    }
+                }
+                if ContinuousClock.now - lastAnnounce >= configuration.announceInterval {
+                    try await announce()
+                    lastAnnounce = .now
+                }
+            }
+            await poll.close()
+        } catch is CancellationError {
+        } catch {
+            if !Task.isCancelled { continuation.finish(throwing: error) }
+        }
+        // This task is cancelled by now, which would cancel the leave's own connections: run it in a task of its own.
+        if connected { await Task { await self.leave() }.value }
+        heartbeat?.cancel()
+        await heartbeatSocket?.close()
+        await notices?.close()
+        continuation.finish()
+    }
+
+    // MARK: Session
+
+    /// ScanSnap Home's connection: the scan channel opened and asked who it is, then name, profiles, announce and
+    /// registration. Repeats while another user is chosen on the panel.
+    private func connect(_ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async throws {
+        var reportedWaiting = false
+        while true {
+            try Task.checkCancellation()
+            let stream = try await openScanChannel()
+            _ = try await command(stream, VENS.Command.inquiry, inputLength: 0x60)
+            _ = try await command(stream, [0x12, 0x01, 0xF0, 0x00, 0x90, 0x00], inputLength: 0x90)
+            _ = try await command(stream, [0xE7, 0x00, 0x01, 0, 0, 0, 0, 0, 0x0C, 0], inputLength: 0x0C)
+            _ = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
+            _ = try await control(.name)
+            _ = try await json(.readProfiles)
+            try await announce()
+            let result = SSNR.RegistrationResult(frame: try await control(.register, body: registration(.connect)))
+            await stream.close()
+            switch result {
+            case .accepted:
+                _ = try await control(.status)
+                try await writeProfilesIfChosen(continuation)
+                return
+            case .notChosenOnPanel:
+                if !reportedWaiting { continuation.yield(.waitingForPanel) }
+                reportedWaiting = true
+                try await Task.sleep(for: configuration.retryInterval)
+            case .pairing:
+                throw ScannerError.unexpectedReply("Register: the scanner is pairing with another computer")
+            case .refused(let status):
+                throw ScannerError.unexpectedReply("Register: refused, status \(String(format: "%08x", status))")
+            }
+        }
+    }
+
+    /// Whether this user is the one chosen on the touch panel (`readProfiles`' `conn_user.select`).
+    private func isChosen() async throws -> Bool {
+        guard let text = try await json(.readProfiles).json else { return false }
+        let list = try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(text))
+        return list.users?.select?.id == SSNR.hostIDText(mac: mac)
+    }
+
+    /// The scanner holds only the chosen user's profiles, and none after a user is chosen until that user's host
+    /// writes them. When this user is the chosen one and the scanner lacks its profiles, write them as the tile was
+    /// first added (checked 2026-12-06): a plain write while connected is refused (a 20-byte reply), one inside a
+    /// pairing registration is taken. Every user the scanner lists is written back with it.
+    private func writeProfilesIfChosen(_ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async throws {
+        guard let text = try await json(.readProfiles).json else { return }
+        let list = try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(text))
+        let hostID = SSNR.hostIDText(mac: mac)
+        guard let selection = list.users?.select, selection.id == hostID else { return }
+        let ours = Set(list.profiles.filter { $0.userID == configuration.identity.userID }.map(\.id))
+        guard ours != Set(configuration.profiles.map(\.id)) else { return }
+
+        _ = try? await control(.cancel, extra: [0, 0, 0, 1], timeout: .seconds(2))
+        let paired = SSNR.RegistrationResult(frame: try await control(.register, body: registration(.pair)))
+        guard paired == .accepted else { throw ScannerError.unexpectedReply("Register to write profiles: \(paired)") }
+        do {
+            try await announce()
+            guard let fresh = try await json(.readProfiles).json else {
+                throw ScannerError.unexpectedReply("Profiles: no list while pairing")
+            }
+            _ = try await json(.writeProfiles, try mergedProfiles(fresh, selection: selection))
+        } catch {
+            await finishPairing()
+            throw error
+        }
+        await finishPairing()
+        continuation.yield(.profilesWritten)
+    }
+
+    /// The scanner's list with this user added if missing and this user's profiles replaced by the configured ones.
+    private func mergedProfiles(_ current: [UInt8], selection: SSNR.ProfileList.Selection) throws -> [UInt8] {
+        let hostID = SSNR.hostIDText(mac: mac)
+        let ourJSON = SSNR.profileWriteJSON(userName: configuration.identity.name, userID: configuration.identity.userID,
+                                            hostID: hostID, colorID: configuration.colorID,
+                                            hostAddress: hostIP.map(String.init).joined(separator: "."),
+                                            selection: selection, profiles: configuration.profiles)
+        guard var list = try JSONSerialization.jsonObject(with: Data(current)) as? [String: Any],
+              let ours = try JSONSerialization.jsonObject(with: Data(ourJSON)) as? [String: Any],
+              let ourUsers = (ours["conn_user"] as? [String: Any])?["users"] as? [[String: Any]],
+              let ourProfiles = ours["profiles"] as? [[String: Any]] else {
+            throw ScannerError.unexpectedReply("Profiles: not the expected JSON")
+        }
+        var users = list["conn_user"] as? [String: Any] ?? [:]
+        var userList = users["users"] as? [[String: Any]] ?? []
+        if !userList.contains(where: { $0["host_id"] as? String == hostID }) { userList += ourUsers }
+        users["users"] = userList
+        if users["select"] == nil { users["select"] = ["id": selection.id, "kind": selection.kind ?? 1] }
+        list["conn_user"] = users
+        let others = (list["profiles"] as? [[String: Any]] ?? [])
+            .filter { $0["user_id"] as? String != configuration.identity.userID }
+        list["profiles"] = others + ourProfiles
+        if list["version"] == nil { list["version"] = 3 }
+        return Array(try JSONSerialization.data(withJSONObject: list, options: [.prettyPrinted]))
+    }
+
+    /// Back from pairing to a plain connection, as the tile was first added.
+    private func finishPairing() async {
+        _ = try? await control(.status)
+        _ = try? await control(.cancel, extra: [0, 0, 0, 1], timeout: .seconds(2))
+        _ = try? await control(.register, body: registration(.connect))
+    }
+
+    private func registration(_ mode: SSNR.RegistrationMode) -> [UInt8] {
+        let now = Date()
+        let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: now)
+        let time = SSNR.Timestamp(year: parts.year ?? 2000, month: parts.month ?? 1, day: parts.day ?? 1,
+                                  hour: parts.hour ?? 0, minute: parts.minute ?? 0, second: parts.second ?? 0,
+                                  utcOffset: TimeZone.current.secondsFromGMT(for: now))
+        return SSNR.registrationBody(mode, hostIP: hostIP, hostPort: configuration.identity.hostPort,
+                                     hostID: SSNR.hostID(mac: mac), time: time)
+    }
+
+    private var announceJSON: [UInt8] {
+        SSNR.announceJSON(hostAddress: hostIP.map(String.init).joined(separator: "."),
+                          userID: configuration.identity.userID, hostPort: configuration.identity.hostPort)
+    }
+
+    private func announce() async throws {
+        _ = try await json(.announce, announceJSON)
+    }
+
+    /// As ScanSnap Home quits: `leave` with the announce's JSON, then `cancel`. Best effort.
+    private func leave() async {
+        // Not JSON call 0x0410, though ScanSnap Home sends it on quitting: after this client sent it, the scanner
+        // returned no profiles at all, every user's gone (2026-12-06). Until that is understood, only cancel.
+        _ = try? await control(.cancel, extra: [0, 0, 0, 1], timeout: .milliseconds(500))
+    }
+
+    private static func beat(_ socket: any VENSDatagramSocket, probe: [UInt8], every interval: Duration) async {
+        while !Task.isCancelled {
+            guard (try? await socket.send(probe)) != nil else { return }
+            // The scanner answers with 12 bytes, unreliably; reading them is the wait.
+            let deadline = ContinuousClock.now + interval
+            while ContinuousClock.now < deadline {
+                guard (try? await socket.receive(timeout: deadline - .now)) != nil else { break }
+            }
+        }
+    }
+
+    // MARK: Scanning
+
+    /// After the Scan notice: which profile the panel shows, then a scan if it is this user's.
+    private func scanFromPanel(on stream: any VENSStream,
+                               _ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async throws {
+        let reply = try await json(.panelProfile)
+        let profile = try reply.json.map { try JSONDecoder().decode(SSNR.ProfileList.self, from: Data($0)) }?.profiles.first
+        continuation.yield(.scanButton(profile))
+        guard let profile, profile.userID == configuration.identity.userID else {
+            continuation.yield(.notOurProfile(profile))
+            return
+        }
+        _ = try await json(.readProfiles)
+        continuation.yield(.scanStarted(profile))
+        do {
+            try await scanJob(stream) { continuation.yield(.page($0)) }
+            continuation.yield(.scanEnded(nil))
+        } catch let error as CancellationError {
+            await endJob(stream)
+            throw error
+        } catch {
+            await endJob(stream)
+            continuation.yield(.scanEnded(error))
+        }
+    }
+
+    /// ScanSnap Home's panel scan: `D5`, `D8`, `E9`, `D4`, then per sheet `E0`, both sides and the image
+    /// information, until the feeder is empty; then `D6` on the same connection.
+    private func scanJob(_ stream: any VENSStream, _ emit: (WiFiScanner.Page) -> Void) async throws {
+        let parameters = configuration.parameters
+        try await expectGood("StartJob", stream, VENS.Command.startJob, output: [UInt8](repeating: 0, count: 8),
+                             inputLength: 8)
+        _ = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
+        try await expectGood("CancelRead", stream, VENS.Command.cancelRead)
+        try await expectGood("SetPreReadMode", stream, VENS.Command.setPreReadMode, output: VENS.windowBlock(parameters))
+        try await expectGood("SetParameters", stream, VENS.Command.setParameters, output: SSNR.parameterBlock(parameters))
+        _ = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
+        _ = try await requestSense(stream)
+        var sheet = 0, index = 0
+        while sheet < VENS.maximumSheetsPerJob {
+            try Task.checkCancellation()
+            let feed = try await command(stream, VENS.Command.startPaper)
+            if !feed.isGood {
+                guard feed.isCheckCondition else { throw ScannerError.unexpectedStatus("StartPaper", feed.status) }
+                let sense = try await requestSense(stream)
+                guard sense.paperProblem == .feederEmpty else {
+                    throw sense.paperProblem != nil ? ScannerError.paper(sense) : ScannerError.commandFailed("StartPaper", sense)
+                }
+                if sheet == 0 { throw ScannerError.noSheet }
+                break
+            }
+            let imageIndex = sheet * 2
+            let front = try await readSide(stream, back: false, imageIndex: imageIndex)
+            let back = try await readSide(stream, back: true, imageIndex: imageIndex + 1)
+            _ = try await command(stream, VENS.imageInfoCommand(imageIndex: imageIndex + 1), inputLength: 0x20)
+            for (side, image) in [(FujitsuUSB.Side.front, front), (.back, back)]
+            where !image.isEmpty && (side == .front || configuration.includeBacks) {
+                emit(WiFiScanner.Page(index: index, format: .jpeg, data: Data(image), side: side, sheet: sheet))
+                index += 1
+            }
+            _ = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
+            sheet += 1
+        }
+        try await expectGood("EndJob", stream, VENS.Command.endJob)
+    }
+
+    /// Ends a job after an error: on the same connection, else on a new one. Best effort.
+    private func endJob(_ stream: any VENSStream) async {
+        if (try? await command(stream, VENS.Command.endJob))?.isGood == true { return }
+        guard let fresh = try? await openScanChannel() else { return }
+        _ = try? await command(fresh, VENS.Command.endJob)
+        await fresh.close()
+    }
+
+    /// One side's JPEG: reads until CHECK CONDITION with end of medium, each read's data after its 2-byte header.
+    private func readSide(_ stream: any VENSStream, back: Bool, imageIndex: Int) async throws -> [UInt8] {
+        var image: [UInt8] = []
+        let deadline = ContinuousClock.now + configuration.readTimeout
+        while true {
+            try Task.checkCancellation()
+            let reply = try await command(stream, VENS.readImageCommand(back: back, imageIndex: imageIndex),
+                                          inputLength: VENS.readLength, timeout: configuration.readTimeout)
+            if reply.isGood && reply.data.count <= 2 { throw ScannerError.commandFailed("ReadImage: no data", nil) }
+            func keep() throws {
+                guard !reply.data.isEmpty else { return }
+                guard reply.data.count >= 2, reply.data[0] == UInt8(imageIndex & 0xFF) else {
+                    throw ScannerError.commandFailed("ReadImage: data for another image", nil)
+                }
+                image += reply.data.dropFirst(2)
+            }
+            if reply.isGood {
+                try keep()
+                continue
+            }
+            guard reply.isCheckCondition else { throw ScannerError.unexpectedStatus("ReadImage", reply.status) }
+            let sense = try await requestSense(stream)
+            if sense.key == 3, sense.additionalCode == 0x80, sense.additionalQualifier == 0x13 {
+                guard ContinuousClock.now < deadline else { throw ScannerError.timedOut("ReadImage") }
+                try await Task.sleep(for: .milliseconds(100))
+                continue
+            }
+            guard sense.endOfMedium else {
+                throw sense.paperProblem != nil ? ScannerError.paper(sense) : ScannerError.commandFailed("ReadImage", sense)
+            }
+            try keep()
+            return image
+        }
+    }
+
+    // MARK: Channels
+
+    /// One control command on its own connection, sent the moment the greeting arrives.
+    private func control(_ command: SSNR.ControlCommand, body: [UInt8] = [], extra: [UInt8] = [0, 0, 0, 0],
+                         timeout: Duration? = nil) async throws -> [UInt8] {
+        let stream = try await transport.connect(port: VENS.controlPort)
+        do {
+            let wait = timeout ?? configuration.commandTimeout
+            let greeting = try await stream.receiveSSNRFrame(timeout: wait)
+            guard greeting.count == VENS.serverHeaderLength else { throw ScannerError.protocolError(.badLength(greeting.count)) }
+            try await stream.send(SSNR.clientFrame(command: command.rawValue, mac: mac, extra: extra, body: body))
+            let reply = try await stream.receiveSSNRFrame(timeout: wait)
+            await stream.close()
+            return reply
+        } catch {
+            await stream.close()
+            throw error
+        }
+    }
+
+    private func json(_ call: SSNR.JSONCall, _ body: [UInt8] = []) async throws -> SSNR.JSONReply {
+        let frame = try await control(.json, body: SSNR.jsonBody(call, json: body))
+        let name = String(format: "JSON call %04x", call.rawValue)
+        guard frame.count >= 36 else {
+            let status = frame.count >= 16 ? frame[12..<16].map { String(format: "%02x", $0) }.joined() : "none"
+            throw ScannerError.unexpectedReply("\(name): refused, status \(status)")
+        }
+        let reply = try wire { () throws(VENSError) in try SSNR.JSONReply(frame: frame) }
+        guard reply.call == call.rawValue else { throw ScannerError.unexpectedReply("\(name): answered for another call") }
+        if reply.json == nil, reply.status != 0 {
+            throw ScannerError.unexpectedReply("\(name): status \(String(format: "%08x", reply.status))")
+        }
+        return reply
+    }
+
+    private func openScanChannel() async throws -> any VENSStream {
+        let stream = try await transport.connect(port: VENS.scanPort)
+        do {
+            _ = try await stream.receiveSSNRFrame(timeout: configuration.commandTimeout)
+            return stream
+        } catch {
+            await stream.close()
+            throw error
+        }
+    }
+
+    private func command(_ stream: any VENSStream, _ cdb: [UInt8], output: [UInt8] = [], inputLength: Int = 0,
+                         timeout: Duration? = nil) async throws -> VENS.SCSIReply {
+        let frame: [UInt8]
+        do {
+            try await stream.send(SSNR.scsiFrame(mac: mac, hostIP: hostIP, cdb: cdb, output: output, inputLength: inputLength))
+            frame = try await stream.receiveSSNRFrame(timeout: timeout ?? configuration.commandTimeout)
+        } catch {
+            // A late reply could be taken for the next command's: never reuse this connection.
+            await stream.close()
+            throw error
+        }
+        return try wire { () throws(VENSError) in try SSNR.scsiReply(frame: frame) }
+    }
+
+    private func expectGood(_ name: String, _ stream: any VENSStream, _ cdb: [UInt8], output: [UInt8] = [],
+                            inputLength: Int = 0) async throws {
+        let reply = try await command(stream, cdb, output: output, inputLength: inputLength)
+        guard !reply.isGood else { return }
+        guard reply.isCheckCondition else { throw ScannerError.unexpectedStatus(name, reply.status) }
+        throw ScannerError.commandFailed(name, try? await requestSense(stream))
+    }
+
+    private func requestSense(_ stream: any VENSStream) async throws -> SCSISense {
+        let reply = try await command(stream, VENS.Command.requestSense, inputLength: 18)
+        guard let sense = SCSISense(reply.data) else {
+            throw ScannerError.protocolError(.truncated(expected: 18, actual: reply.data.count))
+        }
+        return sense
+    }
+}
+
+extension VENSStream {
+    /// One whole `ssNR` frame from the scanner, sized by its length field.
+    func receiveSSNRFrame(timeout: Duration) async throws -> [UInt8] {
+        let head = try await receive(exactly: 8, timeout: timeout)
+        let length = try wire { () throws(VENSError) in try SSNR.frameLength(header: head) }
+        return head + (try await receive(exactly: length - 8, timeout: timeout))
+    }
+}

@@ -13,8 +13,9 @@ docs/ROADMAP.md for what is next.
   scanner, host names, emails, or text from scanned documents.
 - **Never commit scans or packet captures.** `.gitignore` blocks images, PDFs, pcaps, `scans/` and
   `captures/`. Test data is synthetic, built in code.
-- **Hardware the maintainer owns: iX500 and iX100.** Do not claim support for other models. Anything not run
-  on one of those two is "not yet checked on hardware", and docs must say so.
+- **Hardware the maintainer owns: iX500, iX100 and iX1500** (the iX1500 since 2026-12-05; over Wi-Fi only
+  `IX1500Scanner`, standing by as its own panel user, is checked). Do not claim support for other models. Anything not run on one of those is "not yet
+  checked on hardware", and docs must say so.
 - **Licences.** Upstreams are MIT: [holgerkrupp/Scan](https://github.com/holgerkrupp/Scan) (Swift),
   [elte0/scansnack](https://github.com/elte0/scansnack) (Python) and
   [thomergil/open-scansnap](https://github.com/thomergil/open-scansnap) (Python; its `AGENTS.md` holds
@@ -82,6 +83,8 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Examples/ScanSnipDemo/` | A SwiftUI demo app (XcodeGen `project.yml`): `ScanSnipDemo` (Wi-Fi) and `ScanSnipDemoUSB` (iPad, driver embedded); team and bundle IDs only in the git-ignored `Config/Local.xcconfig` |
 | `docs/PROTOCOL-iX500-WiFi.md` | Copy of ScanSnack's iX500 protocol notes, then open-scansnap's findings; our hardware findings go in its last section |
 | `docs/PROTOCOL-iX100-WiFi.md` | Our own iX100 notes from hardware and an iOS-app capture |
+| `docs/PROTOCOL-iX1500-WiFi.md` | Our iX1500 notes on top of ScanSnack's: the touch panel's profile list (version 3), ScanSnap Home adding the scanner, our own user and tile |
+| `Sources/ScanSnipProtocol/SSNR.swift`, `Sources/ScanSnipScanner/IX1500Scanner.swift` | The iX1500's `ssNR` wire format, and the client that stands by as its own panel user, rewrites its tiles whenever that user is chosen, and scans from them |
 
 ## Scanner facts that cost time to learn (from the upstreams)
 
@@ -255,6 +258,11 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   needs root, and commands typed into a new Terminal-panel tab can be lost while fish starts). Scan a sheet
   with a pen mark (not a document; blank ones are removed), then `rvictl -x <UDID>`. Captures hold the serial
   and password: keep them in `captures/`.
+
+- **iX1500: the scanner keeps only the chosen panel user's profiles** (2026-12-06). Choosing another user on the
+  panel empties the list until that user's host writes its profiles, which needs the pairing registration (`0x11`
+  flag 5, `0x0110`, flag 0; a plain write is refused). A tile written once is gone after the next switch; it looked
+  like our `0x0410` had wiped it. `IX1500Scanner` rewrites its tiles whenever its user is chosen.
 
 ## Conventions
 
