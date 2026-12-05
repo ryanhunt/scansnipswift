@@ -36,6 +36,24 @@ import Testing
             + hex("00 96 00 96 00 00 29 7c 00 00 43 32 05 00 00 00"))
     }
 
+    /// Not from a capture: 863 mm, 0x9F44 in 1/1200 in, as the Wi-Fi long page; the rest as a normal window.
+    @Test func longPageWindowIs863Millimetres() {
+        let long600 = FujitsuUSB.DuplexJPEGWindow(resolution: 600, longPage: true)
+        // 40772 / 2 = 20386 lines, back to 40772 = 0x9F44.
+        #expect(long600.maximumLines == 20386)
+        #expect(Array(long600.windowData[8 + 0x12..<8 + 0x16]) == hex("00 00 9f 44"))
+        #expect(Array(long600.windowData[8 + 0x3A..<8 + 0x3E]) == hex("00 00 9f 44"))
+        #expect(Array(long600.windowData[72 + 0x12..<72 + 0x16]) == hex("00 00 9f 44"))
+        // 40772 / 8 = 5096.5, down to 5096 lines, so 40768 = 0x9F40.
+        let long150 = FujitsuUSB.DuplexJPEGWindow(resolution: 150, longPage: true)
+        #expect(long150.maximumLines == 5096)
+        #expect(Array(long150.windowData[8 + 0x12..<8 + 0x16]) == hex("00 00 9f 40"))
+        // Only the length changes; the pre-read setup stays Home's fixed paper size.
+        let normal = FujitsuUSB.DuplexJPEGWindow(resolution: 150)
+        #expect(long150.preReadData == normal.preReadData)
+        #expect(Array(long150.windowData[8..<8 + 0x12]) == Array(normal.windowData[8..<8 + 0x12]))
+    }
+
     @Test func jpegTablesAreHomes() {
         let header = hex("00 00 00 00 00 40 00 40 00 00")
         let fine = FujitsuUSB.DuplexJPEGWindow(resolution: 150).jpegTablesData

@@ -50,6 +50,11 @@ let usage = """
            scansnip usb power-off [--set 1h|2h|4h|8h|never]
                                                     read the iX500's automatic power-off time over USB; --set
                                                     writes it as ScanSnap Home for Windows does (a write)
+           scansnip usb listen [--scan] [usb scan options]
+                                                    experimental: stand by for the Scan button over USB, reading the
+                                                    hardware status as ScanSnap Home does, and print each change;
+                                                    --scan also scans on a press (iX500: a 3 s hold scans a long
+                                                    page, up to 863 mm). Quit ScanSnap Home first; Ctrl-C stops
            scansnip usb recover                     get a scanner left mid-command answering again: drop what is
                                                     still queued, read pending sense, then identify it (no writes)
            scansnip usb hosts                       read the iX500's host table (computers paired for Wi-Fi);
@@ -629,7 +634,7 @@ do {
                               reveal: arguments.contains("--reveal"))
             break
         }
-        guard givenHost == "scan" else {
+        guard givenHost == "scan" || givenHost == "listen" else {
             let info = try await USBScanner(channel: channel).readInfo()
             if let identity = info.inquiry {
                 print("product: \(identity.vendor) \(identity.product), firmware \(identity.revision)")
@@ -687,6 +692,65 @@ do {
         if writesMetadata {
             if writesSerial { print("the scanners give no serial number over USB: none written") }
             info = try? await scanner.readInfo()
+        }
+        if givenHost == "listen" {
+            let scanOnButton = arguments.contains("--scan")
+            let start = Date()
+            func stamped(_ line: String) {
+                print(String(format: "[%7.2f] ", Date().timeIntervalSince(start)) + line)
+            }
+            let listenTask = Task { () throws -> Int in
+                var pages = 0
+                var stamp = 0
+                for try await event in await scanner.standby(scanOnButton: scanOnButton) {
+                    switch event {
+                    case .standingBy:
+                        stamped("standing by. Press the Scan button" + (scanOnButton
+                            ? " with a sheet in (on the iX500, hold it about 3 s for a long page)" : "") + "; Ctrl-C to stop.")
+                    case .hardwareStatus(let bytes):
+                        stamped("hardware status: " + bytes.map { String(format: "%02x", $0) }.joined(separator: " "))
+                    case .button(let button):
+                        stamped(button == .held ? "Scan button held" : "Scan button pressed")
+                    case .scanStarted(let longPage):
+                        stamp = Int(Date().timeIntervalSince1970)
+                        stamped(longPage ? "scan started, long page (the button was held)" : "scan started")
+                    case .page(let page):
+                        let side = page.side == .back ? "-back" : ""
+                        let file = out.appending(path: "usb-\(stamp)-page-\(page.index + 1)\(side)."
+                                                 + (page.format == .jpeg ? "jpg" : "png"))
+                        let provenance = writesMetadata
+                            ? ScanProvenance(page: page, info: info, model: usbModel, software: softwareName) : nil
+                        if page.format == .jpeg {
+                            try stampedData(file.lastPathComponent, original: page.data) {
+                                try page.data(stampedWith: provenance)
+                            }.write(to: file)
+                        } else {
+                            try writePNG(page, to: file, provenance: provenance)
+                        }
+                        pages += 1
+                        stamped("saved \(file.lastPathComponent): \(page.width) x \(page.height) at \(page.resolution) dpi")
+                    case .scanEnded(let error):
+                        stamped("scan ended" + (error.map { ": \($0)" } ?? "") + "; standing by")
+                    case .recovered(let error):
+                        stamped("a status read failed (\(error)); the scanner answers again, standing by")
+                    }
+                }
+                return pages
+            }
+            signal(SIGINT, SIG_IGN)
+            let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+            interrupt.setEventHandler {
+                print("stopping: ending any scan")
+                listenTask.cancel()
+            }
+            interrupt.resume()
+            let result = await listenTask.result
+            await scanner.waitUntilIdle()
+            interrupt.cancel()
+            await channel.close()
+            let count = try result.get()
+            print("stopped: \(count) page\(count == 1 ? "" : "s") saved")
+            break
         }
         do {
             for try await page in await scanner.scan() {

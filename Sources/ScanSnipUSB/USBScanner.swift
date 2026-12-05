@@ -52,6 +52,15 @@ public actor USBScanner {
         public var nextSheetTimeout: Duration = .seconds(10)
         /// How often to read the paper sensor while waiting for a sheet.
         public var pollInterval: Duration = .milliseconds(200)
+        /// While standing by (`standby(scanOnButton:)`), how often to read the hardware status for the Scan button.
+        /// The iX500 shows a press for only about 0.1 s, as the button is let go (checked 2026-12-05).
+        public var buttonPollInterval: Duration = .milliseconds(40)
+        /// After the hold bit shows (the button still down), how long to wait for it to be let go before scanning
+        /// anyway.
+        public var buttonReleaseWait: Duration = .seconds(10)
+        /// How long a scan the Scan button started waits for a sheet. The iX500's feeder sensor shows paper at
+        /// once; a short wait lets a sheet put in the iX100 just after the press load.
+        public var buttonSheetTimeout: Duration = .seconds(3)
         /// If a scan had to end the scanner's wait for ScanSnap Cloud, put it back to waiting when the scan ends,
         /// as ScanSnap Home does when it quits, so the Scan button sends to the cloud again. Otherwise the wait
         /// stays ended until the scanner is turned off.
@@ -760,21 +769,9 @@ public actor USBScanner {
             try await wake()
             duplexJPEG = try await scansDuplexJPEG()
             try await endCloudWaiting()
-            if duplexJPEG {
-                try await scanDuplexSheets(continuation)
-            } else {
-                var index = 0
-                while !stopRequested, index < configuration.maximumSheets ?? .max {
-                    let timeout = index == 0 ? configuration.firstSheetTimeout : configuration.nextSheetTimeout
-                    guard try await waitForSheet(timeout: timeout) else {
-                        if index == 0 && !stopRequested { throw ScannerError.noSheet }
-                        break
-                    }
-                    if let page = try await scanSheet(index: index) {
-                        continuation.yield(page)
-                        index += 1
-                    }
-                }
+            try await scanSheets(firstSheetTimeout: configuration.firstSheetTimeout,
+                                 nextSheetTimeout: configuration.nextSheetTimeout, longPage: false) {
+                continuation.yield($0)
             }
             await finish(cleanly: true)
             continuation.finish()
@@ -784,6 +781,172 @@ public actor USBScanner {
         }
         await resumeCloudWaiting()
         becomeIdle()
+    }
+
+    /// Scans sheets until none comes, `maximumSheets` is reached or a stop is asked for; the caller ends the job.
+    /// `longPage` is for the iX500 only.
+    private func scanSheets(firstSheetTimeout: Duration, nextSheetTimeout: Duration, longPage: Bool,
+                            _ yield: (Page) -> Void) async throws {
+        if duplexJPEG {
+            try await scanDuplexSheets(firstSheetTimeout: firstSheetTimeout, nextSheetTimeout: nextSheetTimeout,
+                                       longPage: longPage, yield)
+            return
+        }
+        var index = 0
+        while !stopRequested, index < configuration.maximumSheets ?? .max {
+            let timeout = index == 0 ? firstSheetTimeout : nextSheetTimeout
+            guard try await waitForSheet(timeout: timeout) else {
+                if index == 0 && !stopRequested { throw ScannerError.noSheet }
+                break
+            }
+            if let page = try await scanSheet(index: index) {
+                yield(page)
+                index += 1
+            }
+        }
+    }
+
+    // MARK: Standby
+
+    /// What happens while standing by over USB, in order.
+    public enum StandbyEvent: Sendable {
+        /// Awake, out of any ScanSnap Cloud wait, and reading the hardware status for the Scan button.
+        case standingBy
+        /// The first 8 bytes of the hardware status whenever they change (byte 4 is the Scan button).
+        case hardwareStatus([UInt8])
+        /// The Scan button was pressed, or held about 3 s for a long page (`VENS.ScanButton.held`).
+        case button(VENS.ScanButton)
+        /// The Scan button started a scan; `longPage` when it was held on an iX500, which then scans up to 863 mm.
+        case scanStarted(longPage: Bool)
+        case page(Page)
+        /// A hardware status read failed (a timeout, or the first transfer after the scanner woke); queued data
+        /// was dropped and the scanner answered again. Standing by goes on; three in a row end it with the error.
+        case recovered(any Error)
+        /// The scan the button started is over and its job ended; the error, if it failed (`ScannerError.noSheet`
+        /// when nothing was put in). Standing by goes on.
+        case scanEnded((any Error)?)
+    }
+
+    /// **Experimental.** Waits for the scanner's Scan button over USB, as ScanSnap Home does: there are no notices
+    /// on USB, so it reads the hardware status every `buttonPollInterval` (Home reads it over and over too) and
+    /// watches byte 4. On the iX500 (firmware 0U00, 2026-12-05) a press is `01` for about 0.1 s as the button is
+    /// let go; a hold is `20` once the button flashes (still down), `21` for about 0.1 s as it is let go, then `00`.
+    /// A hold is taken once the button is let go, as the Wi-Fi notice comes. With `scanOnButton`, a press scans the sheets in
+    /// the feeder with this configuration, and a hold scans an iX500 as a long page (up to 863 mm; the iX100 scans as
+    /// for a press). Runs until the stream is dropped or its task cancelled; a scan the button started then still
+    /// ends its job. A scanner waiting for ScanSnap Cloud is taken out of the wait first, so its button comes here,
+    /// and put back afterwards when `resumesCloudWaiting`. Not while a scan runs (`ScannerError.alreadyScanning`).
+    ///
+    /// ScanSnap Home's helper holds the USB interface while it runs, and must be quit first.
+    public func standby(scanOnButton: Bool = true) -> AsyncThrowingStream<StandbyEvent, Error> {
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: StandbyEvent.self)
+        guard !scanning else {
+            continuation.finish(throwing: ScannerError.alreadyScanning)
+            return stream
+        }
+        scanning = true
+        let task = Task { await self.runStandby(scanOnButton: scanOnButton, continuation) }
+        continuation.onTermination = { _ in task.cancel() }
+        return stream
+    }
+
+    private func runStandby(scanOnButton: Bool,
+                            _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async {
+        do {
+            try await wake()
+            duplexJPEG = try await scansDuplexJPEG()
+            try await endCloudWaiting()
+            continuation.yield(.standingBy)
+            lastStatus = []
+            // After a press, wait for the button to read released before taking another, so a bit the scanner
+            // keeps set is not one press after another.
+            var armed = true
+            var failures = 0
+            while true {
+                try Task.checkCancellation()
+                let button: VENS.ScanButton
+                do {
+                    button = try await pollButton(continuation)
+                    failures = 0
+                } catch where !(error is CancellationError) && !Task.isCancelled {
+                    // A status read can time out (iX500, 2026-12-05: 0xE00002D6 after a button scan): drop what
+                    // the read left queued, wake the scanner and go on; three failures in a row end standing by.
+                    failures += 1
+                    guard failures < 3 else { throw error }
+                    continuation.yield(.recovered(error))
+                    _ = await channel.flush()
+                    try await wake()
+                    lastStatus = []
+                    continue
+                }
+                if !armed {
+                    armed = button == .notPressed
+                } else if button != .notPressed {
+                    // A press shows only once let go; a hold shows while still down: wait for the release.
+                    armed = button == .held ? try await waitForRelease(continuation) : false
+                    continuation.yield(.button(button))
+                    if scanOnButton { try await buttonScan(longPage: button == .held && duplexJPEG, continuation) }
+                }
+                try await Task.sleep(for: configuration.buttonPollInterval)
+            }
+        } catch {
+            if error is CancellationError || Task.isCancelled {
+                continuation.finish()
+            } else {
+                continuation.finish(throwing: error)
+            }
+        }
+        await resumeCloudWaiting()
+        becomeIdle()
+    }
+
+    /// One hardware status read: reports it when it changed, and gives the Scan button's state.
+    private func pollButton(_ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws
+        -> VENS.ScanButton {
+        let status = try await command("hardware status", FujitsuUSB.Command.hardwareStatus, inputLength: 0x20)
+        let head = Array(status.prefix(8))
+        if head != lastStatus {
+            lastStatus = head
+            continuation.yield(.hardwareStatus(head))
+        }
+        return VENS.scanButton(status) ?? .notPressed
+    }
+
+    /// After the hold bit shows: reads until the button reads released (true), or `buttonReleaseWait` passes
+    /// (false: it still has to read released before another press counts).
+    private func waitForRelease(_ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws
+        -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + configuration.buttonReleaseWait
+        while clock.now < deadline {
+            try await Task.sleep(for: configuration.buttonPollInterval)
+            if try await pollButton(continuation) == .notPressed { return true }
+        }
+        return false
+    }
+
+    /// One scan the Scan button started. Its failure is reported and standing by goes on; the job is ended either
+    /// way. Cancelled, it ends the job and stops standing by.
+    private func buttonScan(longPage: Bool,
+                            _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws {
+        stopRequested = false
+        blankPagesSkipped = 0
+        continuation.yield(.scanStarted(longPage: longPage))
+        var failure: (any Error)?
+        do {
+            // Only what is in the feeder now: a sheet put in for the next press must not be fed by this one
+            // (iX500, 2026-12-05: one put in during the 10 s next-sheet wait was pulled in).
+            try await scanSheets(firstSheetTimeout: configuration.buttonSheetTimeout, nextSheetTimeout: .zero,
+                                 longPage: longPage) {
+                continuation.yield(.page($0))
+            }
+            await finish(cleanly: true)
+        } catch {
+            failure = error
+            await finish(cleanly: false)
+        }
+        if Task.isCancelled { throw failure ?? CancellationError() }
+        continuation.yield(.scanEnded(failure))
     }
 
     /// Runs `body` with the scanner held as a scan holds it, so no scan, read or setup session interleaves with it
@@ -1017,11 +1180,12 @@ public actor USBScanner {
 
     /// Scans sheets while the feeder holds paper, as ScanSnap Home does: the setup once, then for each sheet SET
     /// WINDOW, a feed, SCAN for both sides, and reads of both sides until each ends.
-    private func scanDuplexSheets(_ continuation: AsyncThrowingStream<Page, Error>.Continuation) async throws {
-        let window = FujitsuUSB.DuplexJPEGWindow(resolution: configuration.resolution)
+    private func scanDuplexSheets(firstSheetTimeout: Duration, nextSheetTimeout: Duration, longPage: Bool,
+                                  _ yield: (Page) -> Void) async throws {
+        let window = FujitsuUSB.DuplexJPEGWindow(resolution: configuration.resolution, longPage: longPage)
         var sheet = 0, index = 0
         while !stopRequested, sheet < configuration.maximumSheets ?? .max {
-            let timeout = sheet == 0 ? configuration.firstSheetTimeout : configuration.nextSheetTimeout
+            let timeout = sheet == 0 ? firstSheetTimeout : nextSheetTimeout
             guard try await waitForSheet(timeout: timeout) else {
                 if sheet == 0 && !stopRequested { throw ScannerError.noSheet }
                 break
@@ -1065,7 +1229,7 @@ public actor USBScanner {
                     continue
                 }
                 report(.pageRead(page: index, lines: page.height))
-                continuation.yield(page)
+                yield(page)
                 index += 1
             }
             sheet += 1

@@ -45,6 +45,13 @@ actor SimulatedUSBScanner: SCSIChannel {
         failuresLeft = failuresBeforeAnswering
     }
 
+    /// Hardware status byte 4 (the Scan button) for the next status reads, one value each; 0 once used up.
+    private var buttonReads: [UInt8] = []
+
+    func pressButton(_ reads: [UInt8]) {
+        buttonReads += reads
+    }
+
     func setCloudMode(_ on: Bool, canEnd: Bool = true) {
         cloudMode = on
         cloudWaitCanEnd = canEnd
@@ -93,6 +100,7 @@ actor SimulatedUSBScanner: SCSIChannel {
                 pollsForCurrentSheet += 1
                 if pollsForCurrentSheet > pollsBeforeLoaded { status[2] = 0x80 }
             }
+            status[4] = buttonReads.isEmpty ? 0 : buttonReads.removeFirst()
             status[16] = cloudMode ? 0x84 : 0x80
             return good(status)
         case 0x1D:

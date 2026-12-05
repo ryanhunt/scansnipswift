@@ -27,6 +27,9 @@ extension FujitsuUSB {
         static let maximumWidth600 = 5224
         /// The longest window Home asks for, in 1/1200 in (about 14.86 in).
         static let maximumLength1200 = 17826
+        /// The long-page window, 863 mm (33.98 in) in 1/1200 in: PFU's documented limit, the length the Wi-Fi scan
+        /// asks for (`VENS.PageSize.longPage`). Home's own bytes for a long page over USB have not been captured.
+        static let longPageLength1200 = 0x9F44
         /// The paper size in the pre-read setup, in 1/1200 in, the same at every resolution (8.85 × 14.34 in).
         static let preReadWidth1200: UInt32 = 0x297C
         static let preReadLength1200: UInt32 = 0x4332
@@ -34,19 +37,23 @@ extension FujitsuUSB {
         /// Dots per inch, the same across and along the page.
         public let resolution: Int
         public let quality: Quality
+        /// A window up to 863 mm long instead of 14.86 in, for a long page (the Scan button held). The scanner
+        /// still ends each side at the sheet's real length.
+        public let longPage: Bool
 
         /// `quality` defaults to `fine` up to 300 dpi and `standard` at 600 dpi.
-        public init(resolution: Int, quality: Quality? = nil) {
+        public init(resolution: Int, quality: Quality? = nil, longPage: Bool = false) {
             precondition([150, 200, 300, 600].contains(resolution), "Resolution is 150, 200, 300 or 600")
             self.resolution = resolution
             self.quality = quality ?? (resolution >= 600 ? .standard : .fine)
+            self.longPage = longPage
         }
 
         /// Pixels across: the widest window at this resolution, rounded down to a multiple of 8 (5224 at 600 dpi,
         /// 1304 at 150).
         public var widthPixels: Int { (Self.maximumWidth600 * resolution / 600) & ~7 }
-        /// The most lines a side can have: 8913 at 600 dpi, 2228 at 150.
-        public var maximumLines: Int { Self.maximumLength1200 * resolution / 1200 }
+        /// The most lines a side can have: 8913 at 600 dpi, 2228 at 150; for a long page 20386 at 600 dpi, 5096 at 150.
+        public var maximumLines: Int { (longPage ? Self.longPageLength1200 : Self.maximumLength1200) * resolution / 1200 }
         var width1200: Int { widthPixels * 1200 / resolution }
         var length1200: Int { maximumLines * 1200 / resolution }
 

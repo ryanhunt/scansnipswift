@@ -1,0 +1,207 @@
+import Foundation
+import Testing
+import ScanSnipProtocol
+import ScanSnipScanner
+@testable import ScanSnipUSB
+
+/// The Scan button over USB: hardware status byte 4 as the iX500 showed it (2026-12-05). A press is `01` for one
+/// read as the button is let go; a hold is `20` while still down, `21` as it is let go, then `00`.
+@Suite struct USBStandbyTests {
+    private func configuration() -> USBScanner.Configuration {
+        var configuration = USBScanner.Configuration(resolution: 150)
+        configuration.pollInterval = .milliseconds(1)
+        configuration.buttonPollInterval = .milliseconds(1)
+        configuration.buttonReleaseWait = .milliseconds(200)
+        configuration.buttonSheetTimeout = .milliseconds(20)
+        configuration.nextSheetTimeout = .milliseconds(20)
+        return configuration
+    }
+
+    /// A short name for each event, for comparing sequences.
+    private func name(_ event: USBScanner.StandbyEvent) -> String? {
+        switch event {
+        case .standingBy: "standing by"
+        case .hardwareStatus: nil
+        case .button(let button): "\(button)"
+        case .scanStarted(let longPage): longPage ? "long scan" : "scan"
+        case .page(let page): "page \(page.sheet) \(page.side)"
+        case .scanEnded(let error): error.map { "ended: \($0)" } ?? "ended"
+        case .recovered: "recovered"
+        }
+    }
+
+    /// Stands by, collecting events until `done` says so, then drops the stream and waits for the clean-up.
+    private func standby(_ scanner: USBScanner, scanOnButton: Bool = true,
+                         until done: ([USBScanner.StandbyEvent]) -> Bool) async throws -> [USBScanner.StandbyEvent] {
+        var events: [USBScanner.StandbyEvent] = []
+        for try await event in await scanner.standby(scanOnButton: scanOnButton) {
+            events.append(event)
+            if done(events) { break }
+        }
+        await scanner.waitUntilIdle()
+        return events
+    }
+
+    private func ended(_ count: Int) -> ([USBScanner.StandbyEvent]) -> Bool {
+        { events in events.filter { if case .scanEnded = $0 { true } else { false } }.count == count }
+    }
+
+    @Test func aPressScansTheFeeder() async throws {
+        let device = SimulatedIX500(sheets: [40, 30])
+        await device.pressButton([0, 0, 0x01, 0])
+        let scanner = USBScanner(channel: device, configuration: configuration())
+        let events = try await standby(scanner, until: ended(1))
+        #expect(events.compactMap(name) == ["standing by", "pressed", "scan", "page 0 front", "page 0 back",
+                                            "page 1 front", "page 1 back", "ended"])
+        // The normal window, 14.86 in (2228 lines at 150 dpi, 0x45A0).
+        #expect(await device.windowLengths == [0x45A0, 0x45A0])
+        let pages = events.compactMap { if case .page(let page) = $0 { page } else { nil } }
+        #expect(pages.map(\.height) == [40, 40, 30, 30])
+        // The job ended as a scan's does: a feed answered 3/80/03.
+        #expect(Array(await device.opcodes.suffix(2)) == [0x31, 0x03])
+    }
+
+    @Test func aHoldScansAnIX500AsALongPage() async throws {
+        // Over 14.86 in at 150 dpi (2228 lines): only the long window holds it.
+        let device = SimulatedIX500(sheets: [3000])
+        await device.pressButton([0, 0x20, 0x20, 0x20, 0x21, 0])
+        let scanner = USBScanner(channel: device, configuration: configuration())
+        let events = try await standby(scanner, until: ended(1))
+        #expect(events.compactMap(name) == ["standing by", "held", "long scan", "page 0 front", "page 0 back", "ended"])
+        // 863 mm at 150 dpi: 5096 lines, 0x9F40 in 1/1200 in.
+        #expect(await device.windowLengths == [0x9F40])
+        let pages = events.compactMap { if case .page(let page) = $0 { page } else { nil } }
+        #expect(pages.map(\.height) == [3000, 3000])
+    }
+
+    /// The scan waits for the button to be let go, as the Wi-Fi notice does.
+    @Test func aHoldScansOnlyOnceLetGo() async throws {
+        let device = SimulatedIX500(sheets: [10])
+        // The first status read is the Cloud-wait check, before standing by.
+        await device.pressButton([0, 0x20, 0x20, 0x20, 0x20, 0x21, 0])
+        let events = try await standby(USBScanner(channel: device, configuration: configuration()), until: ended(1))
+        let held = try #require(events.firstIndex { if case .button(.held) = $0 { true } else { false } })
+        let released = try #require(events.firstIndex {
+            if case .hardwareStatus(let status) = $0 { status[4] == 0 } else { false }
+        })
+        #expect(released < held)
+        #expect(events.compactMap(name).prefix(3) == ["standing by", "held", "long scan"])
+    }
+
+    /// A button that never reads released: one scan, however long the bit stays set, and none after.
+    @Test func aBitLeftSetIsOnePress() async throws {
+        let device = SimulatedIX500(sheets: [10])
+        await device.pressButton([0] + [UInt8](repeating: 0x01, count: 600))
+        let scanner = USBScanner(channel: device, configuration: configuration())
+        let events = try await standby(scanner) { events in
+            guard events.contains(where: { if case .scanEnded = $0 { true } else { false } }) else { return false }
+            if case .hardwareStatus(let status) = events.last { return status[4] == 0 }
+            return false
+        }
+        #expect(events.compactMap(name) == ["standing by", "pressed", "scan", "page 0 front", "page 0 back", "ended"])
+    }
+
+    /// A hold never let go within the wait still scans, and needs a release before the next press.
+    @Test func aHoldNeverLetGoScansAfterTheWait() async throws {
+        let device = SimulatedIX500(sheets: [10])
+        await device.pressButton([0] + [UInt8](repeating: 0x20, count: 2000))
+        let events = try await standby(USBScanner(channel: device, configuration: configuration()), until: ended(1))
+        #expect(events.compactMap(name) == ["standing by", "held", "long scan", "page 0 front", "page 0 back", "ended"])
+    }
+
+    @Test func aPressWithAnEmptyFeederReportsNoSheetAndStandsByAgain() async throws {
+        let device = SimulatedIX500(sheets: [])
+        await device.pressButton([0, 0x01, 0])
+        let scanner = USBScanner(channel: device, configuration: configuration())
+        var pressedAgain = false
+        var events: [USBScanner.StandbyEvent] = []
+        for try await event in await scanner.standby() {
+            events.append(event)
+            if case .scanEnded = event, !pressedAgain {
+                pressedAgain = true
+                await device.addSheets([10])
+                // Released first: a press is taken only after the button has read released.
+                await device.pressButton([0, 0x01, 0])
+            }
+            if ended(2)(events) { break }
+        }
+        await scanner.waitUntilIdle()
+        #expect(events.compactMap(name) == ["standing by", "pressed", "scan", "ended: \(ScannerError.noSheet)",
+                                            "pressed", "scan", "page 0 front", "page 0 back", "ended"])
+        // Nothing was fed for the first press.
+        #expect(await device.cdbs.filter { $0 == FujitsuUSB.Command.feed }.count == 2)
+    }
+
+    /// The iX100 has no long page over USB: a hold scans as a press. Its ScanSnap Cloud wait is ended while standing
+    /// by, so the button comes here, and started again afterwards.
+    @Test func anIX100HoldScansAsAPressOutOfTheCloudWait() async throws {
+        let device = SimulatedUSBScanner(sheets: [], pollsBeforeLoaded: 0)
+        await device.setCloudMode(true)
+        await device.pressButton([0, 0x20, 0x21, 0])
+        await device.loadSheet(lines: 20)
+        let events = try await standby(USBScanner(channel: device, configuration: configuration()), until: ended(1))
+        #expect(events.compactMap(name) == ["standing by", "held", "scan", "page 0 front", "ended"])
+        #expect(await device.cloudMode)
+        // Page 2C ended the wait before standing by and set it back to 7 at the end.
+        let pages2C = await device.dataOut.filter { $0.count > 6 && $0[4] == 0x2C }.map { $0[6] }
+        #expect(pages2C.last == 7 && pages2C.dropLast().allSatisfy { $0 != 7 } && pages2C.count > 1)
+    }
+
+    /// A press scans what is in the feeder and ends once it is empty, without the next-sheet wait: a sheet put in
+    /// for the next press was pulled in during that wait (iX500, 2026-12-05).
+    @Test func aButtonScanEndsWhenTheFeederEmpties() async throws {
+        let device = SimulatedIX500(sheets: [10])
+        await device.pressButton([0, 0x01, 0])
+        var configuration = configuration()
+        configuration.nextSheetTimeout = .seconds(5)
+        let clock = ContinuousClock()
+        let started = clock.now
+        let events = try await standby(USBScanner(channel: device, configuration: configuration), until: ended(1))
+        #expect(clock.now - started < .seconds(2))
+        #expect(events.compactMap(name) == ["standing by", "pressed", "scan", "page 0 front", "page 0 back", "ended"])
+    }
+
+    @Test func aFailedStatusReadIsRetried() async throws {
+        let device = SimulatedIX500(sheets: [10])
+        await device.pressButton([0, 0, 0x01, 0])
+        await device.failStatusReads(afterReads: 2, count: 2)
+        let events = try await standby(USBScanner(channel: device, configuration: configuration()), until: ended(1))
+        #expect(events.compactMap(name) == ["standing by", "recovered", "recovered", "pressed", "scan", "page 0 front",
+                                            "page 0 back", "ended"])
+    }
+
+    @Test func threeFailedStatusReadsInARowEndStandingBy() async throws {
+        let device = SimulatedIX500(sheets: [])
+        await device.failStatusReads(afterReads: 2, count: 3)
+        var names: [String] = []
+        await #expect(throws: ScannerError.self) {
+            for try await event in await USBScanner(channel: device, configuration: configuration()).standby() {
+                if let name = name(event) { names.append(name) }
+            }
+        }
+        #expect(names == ["standing by", "recovered", "recovered"])
+    }
+
+    @Test func withoutScanOnButtonPressesAreOnlyReported() async throws {
+        let device = SimulatedIX500(sheets: [10])
+        await device.pressButton([0, 0x01, 0, 0, 0x20, 0x21, 0])
+        let events = try await standby(USBScanner(channel: device, configuration: configuration()), scanOnButton: false) {
+            $0.filter { if case .button = $0 { true } else { false } }.count == 2
+        }
+        #expect(events.compactMap(name) == ["standing by", "pressed", "held"])
+        #expect(!(await device.opcodes.contains(0x31)))
+    }
+
+    @Test func aScanCannotStartWhileStandingBy() async throws {
+        let device = SimulatedIX500(sheets: [])
+        let scanner = USBScanner(channel: device, configuration: configuration())
+        for try await event in await scanner.standby() {
+            guard case .standingBy = event else { continue }
+            await #expect(throws: ScannerError.alreadyScanning) {
+                for try await _ in await scanner.scan() {}
+            }
+            break
+        }
+        await scanner.waitUntilIdle()
+    }
+}
