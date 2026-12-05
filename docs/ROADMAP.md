@@ -7,16 +7,16 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 
 ## Where each path stands
 
-| | iX500 | iX100 |
-|---|---|---|
-| Wi-Fi, Mac | both sides at 150 and 300 dpi (2026-11-30, 12-01) | automatic, colour, grey, black and white; pages larger than one read (2026-11-27) |
-| Wi-Fi, iPhone and iPad | iPhone XR: both sides at 150, 300 and 600 dpi, three sheets in one job, in the background, the Scan button with a long page (2026-12-04) | scans, including in the background (2026-11-27 to 29) |
-| USB, Mac | both sides, 150 to 600 dpi, grey and black and white made on the device, nine sheets in one job (2026-11-30) | colour, grey and black and white at 150 dpi, and a scan after a halt and cancel with a sheet loaded (2026-11-30, rechecked on main) |
-| USB, iPad (driver) | both sides at 150 and 300 dpi (2026-11-30) | colour, grey, black and white at 150 dpi, colour at 300 and 600 dpi, three sheets in one job (2026-11-29) |
-| Scan button, Wi-Fi standby | button scans, long pages (500 mm), standing by again (2026-11-30 to 12-01) | button scans, in Cloud mode and on battery (2026-11-30 to 12-01); long receipts jam |
-| Scan button, USB standby (Mac) | a press and a hold (long-page window) scanned at 150 dpi, standing by again (2026-12-05) | not yet checked on hardware |
-| Setup over USB | read; rejoin; join another network; DHCP or fixed address; pairing; power-off (2026-11-30 to 12-03) | read and rejoin (2026-11-30) |
-| Setup over Wi-Fi | power-off (2026-12-03) | read with control command 0x40 (2026-11-30) |
+| | iX500 | iX100 | iX1500 |
+|---|---|---|---|
+| Wi-Fi, Mac | both sides at 150 and 300 dpi (2026-11-30, 12-01) | automatic, colour, grey, black and white; pages larger than one read (2026-11-27) | both sides at 300 dpi from its own panel tile (2026-12-06); discovery, firmware, page counts and the chosen panel user, unregistered (2026-12-06) |
+| Wi-Fi, iPhone and iPad | iPhone XR: both sides at 150, 300 and 600 dpi, three sheets in one job, in the background, the Scan button with a long page (2026-12-04) | scans, including in the background (2026-11-27 to 29) | not yet checked on hardware |
+| USB, Mac | both sides, 150 to 600 dpi, grey and black and white made on the device, nine sheets in one job (2026-11-30) | colour, grey and black and white at 150 dpi, and a scan after a halt and cancel with a sheet loaded (2026-11-30, rechecked on main) | not supported (refused) |
+| USB, iPad (driver) | both sides at 150 and 300 dpi (2026-11-30) | colour, grey, black and white at 150 dpi, colour at 300 and 600 dpi, three sheets in one job (2026-11-29) | not supported |
+| Scan button, Wi-Fi standby | button scans, long pages (500 mm), standing by again (2026-11-30 to 12-01) | button scans, in Cloud mode and on battery (2026-11-30 to 12-01); long receipts jam | Scan on its own tile, its tiles rewritten when its user is chosen (2026-12-06) |
+| Scan button, USB standby (Mac) | a press and a hold (long-page window) scanned at 150 dpi, standing by again (2026-12-05) | not yet checked on hardware | not supported |
+| Setup over USB | read; rejoin; join another network; DHCP or fixed address; pairing; power-off (2026-11-30 to 12-03) | read and rejoin (2026-11-30) | not supported |
+| Setup over Wi-Fi | power-off (2026-12-03) | read with control command 0x40 (2026-11-30) | panel user added, tile and user colours (2026-12-06); power-off refused (the `E6` read closed the connection) |
 
 ## Done
 
@@ -151,6 +151,9 @@ In rough order of what an app needs most.
 
 1. **The iX100 getting stuck on USB [HW]** (see Done): catch it with `--trace` if it happens again; recheck the
    iX100 on the iPad on main.
+1. **The iX1500 beyond the Mac's panel client [HW]:** `IX1500Scanner` from an iPhone and an iPad (background
+   included); removing a panel user; its power-off and Wi-Fi setup, which need a capture of ScanSnap Home (the
+   iX500's `E6` read closed the connection); and its USB path, once the scanner is on USB (`159F` is not yet checked).
 2. **Shipping on iOS:**
    - whether a TestFlight or App Store build can broadcast without the multicast entitlement. Apple documents
      that it cannot (Apple DTS: "sending or receiving multicast or broadcast traffic requires the multicast
@@ -216,8 +219,7 @@ names in ScanSnap Manager 7.2.70's files.
 |---|---|---|---|---|
 | iX500 EE | `13F3` | Fujitsu SCSI, as the iX500 | none known | The iX500's USB path |
 | iX1300 | `162C` | Fujitsu SCSI | unknown dialect; ScanSnap Manager handles it with the iX500 and iX100 | A capture from an owner; the most likely next Wi-Fi model |
-| iX1500 | `159F` | Fujitsu SCSI | a dialect of the same protocol (ScanSnack): magic `ssNR`, its own discovery reply, registration and pairing on the touch panel, JSON calls | A second dialect in the client; USB close to the iX500's |
-| iX1600 | `1632` | Fujitsu SCSI | treated like the iX1500 by ScanSnap Manager | As the iX1500 |
+| iX1600 | `1632` | Fujitsu SCSI | treated like the iX1500 by ScanSnap Manager | Checking `IX1500Scanner` on one; the iX1500's USB path |
 | iX1400 | `1630` | Fujitsu SCSI | none | The iX500's USB path |
 | S1500, S500/S510, fi-5110EOX | `11A2`, `10FE`/`1155`, `1096` | Fujitsu SCSI | none | The USB path; low priority |
 | S300, S1300, S1300i, S1100 | `1156`, `11ED`, `128D` | a different protocol that needs PFU's firmware uploaded by the computer | none | A separate driver and firmware we cannot ship: out of scope |

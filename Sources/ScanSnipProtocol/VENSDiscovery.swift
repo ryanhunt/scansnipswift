@@ -32,9 +32,23 @@ extension VENS {
         mac.map { ($0 < 0x10 ? "0" : "") + String($0, radix: 16) }.joined(separator: ":")
     }
 
-    /// A scanner's 132-byte answer to a discovery probe.
+    /// The probes a discovery round sends, one per dialect: `VENS` (iX500, iX100) and `ssNR` (iX1500), as ScanSnap
+    /// Home for macOS sends them. Each scanner answers the probe of its own dialect.
+    public static func discoveryProbes(hostIP: [UInt8], replyPort: UInt16) -> [[UInt8]] {
+        let noMAC = [UInt8](repeating: 0, count: 6)
+        return [probe(hostIP: hostIP, hostMAC: noMAC, replyPort: replyPort),
+                SSNR.probe(hostIP: hostIP, hostMAC: noMAC, replyPort: replyPort)]
+    }
+
+    /// A scanner's answer to a discovery probe: 132 bytes from the iX500 and iX100 (`VENS`), 144 from the iX1500
+    /// (`ssNR`), with the same fields at the same offsets up to 132 (iX1500 firmware AB00, 2026-12-06). What the
+    /// iX1500's last 12 bytes hold is not known; they are not read.
     public struct Announcement: Sendable, Equatable {
         public static let length = 132
+
+        /// The dialect the scanner answered in, which says which client to use: `WiFiScanner` for `.vens`,
+        /// `IX1500Scanner` for `.ssnr`.
+        public let wiFiProtocol: ScanSnapModel.WiFiProtocol
 
         /// The scanner's IPv4 address. Ignore a reply whose address differs from its sender.
         public let ipAddress: [UInt8]
@@ -65,7 +79,12 @@ extension VENS {
         public let registeredHostID: [UInt8]
 
         public init?(_ data: [UInt8]) {
-            guard data.count >= Self.length, Array(data[0..<4]) == magic else { return nil }
+            guard data.count >= Self.length else { return nil }
+            switch Array(data[0..<4]) {
+            case magic: wiFiProtocol = .vens
+            case SSNR.magic: wiFiProtocol = .ssnr
+            default: return nil
+            }
             ipAddress = Array(data[16..<20])
             interfaceVersion = readUInt16(data, at: 8)
             deviceType = readUInt16(data, at: 10)

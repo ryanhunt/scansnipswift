@@ -13,8 +13,9 @@ docs/ROADMAP.md for what is next.
   scanner, host names, emails, or text from scanned documents.
 - **Never commit scans or packet captures.** `.gitignore` blocks images, PDFs, pcaps, `scans/` and
   `captures/`. Test data is synthetic, built in code.
-- **Hardware the maintainer owns: iX500, iX100 and iX1500** (the iX1500 since 2026-12-05; over Wi-Fi only
-  `IX1500Scanner`, standing by as its own panel user, is checked). Do not claim support for other models. Anything not run on one of those is "not yet
+- **Hardware the maintainer owns: iX500, iX100 and iX1500** (the iX1500 since 2026-12-05, over Wi-Fi only:
+  discovery, `IX1500Scanner`'s reads, its own panel user and a scan from its tile are checked; USB is refused, and
+  iPhone/iPad not yet checked). Do not claim support for other models. Anything not run on one of those is "not yet
   checked on hardware", and docs must say so.
 - **Licences.** Upstreams are MIT: [holgerkrupp/Scan](https://github.com/holgerkrupp/Scan) (Swift),
   [elte0/scansnack](https://github.com/elte0/scansnack) (Python) and
@@ -37,6 +38,7 @@ swift build && swift test                       # macOS; no scanner needed
 xcodebuild -scheme ScanSnip-Package -destination 'generic/platform=iOS Simulator' build
 swift build --package-path Tools/scansnip       # the hardware-check tool
 Tools/scansnip/.build/debug/scansnip scan <scanner IP> --trace [--dump <dir>]
+Tools/scansnip/.build/debug/scansnip owner <iX1500 IP> [--identity <file>]   # who is chosen on its panel; no registration (info and discover take it too)
 Tools/scansnip/.build/debug/scansnip listen <scanner IP> [--scan]   # hold the scanner, print notices; --scan scans on the Scan button
 Tools/scansnip/.build/debug/scansnip usb scan --model ix100 --out <dir>   # on USB, plugged straight into the Mac; --model or --location is required with both scanners plugged in
 Tools/scansnip/.build/debug/scansnip usb wifi [--networks]   # iX500's Wi-Fi setup over USB, read only, no secrets
@@ -65,7 +67,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 |---|---|
 | `Sources/ScanSnipProtocol/VENS*.swift` | iX500 Wi-Fi wire format, no I/O: framing, discovery and notices, registration, SCSI-tunnel commands and scan parameters |
 | `Sources/ScanSnipProtocol/SCSISense.swift` | Sense data and paper problems, shared by USB and Wi-Fi |
-| `Sources/ScanSnipProtocol/ScanSnapModel.swift` | The models this package knows: USB IDs, duplex, Wi-Fi protocol |
+| `Sources/ScanSnipProtocol/ScanSnapModel.swift` | The models this package knows: USB IDs, duplex, Wi-Fi protocol (`.vens` or `.ssnr`), `supportsUSB` (`ScanSnapModel.usb` lists the USB ones) |
 | `Sources/ScanSnipProtocol/VENSiX100.swift` | iX100 scan settings, the sheet-loaded bit, joining multi-read pages |
 | `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs, window data (colour or grey) and the limits page (`VitalProductData`) |
 | `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
@@ -85,7 +87,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `docs/PROTOCOL-iX500-WiFi.md` | Copy of ScanSnack's iX500 protocol notes, then open-scansnap's findings; our hardware findings go in its last section |
 | `docs/PROTOCOL-iX100-WiFi.md` | Our own iX100 notes from hardware and an iOS-app capture |
 | `docs/PROTOCOL-iX1500-WiFi.md` | Our iX1500 notes on top of ScanSnack's: the touch panel's profile list (version 3), ScanSnap Home adding the scanner, our own user and tile |
-| `Sources/ScanSnipProtocol/SSNR.swift`, `Sources/ScanSnipScanner/IX1500Scanner.swift` | The iX1500's `ssNR` wire format, and the client that adds its own panel user (`addUser`), stands by as it, rewrites its tiles whenever that user is chosen, and scans from them |
+| `Sources/ScanSnipProtocol/SSNR.swift`, `Sources/ScanSnipScanner/IX1500Scanner.swift` | The iX1500's `ssNR` wire format, and the client that adds its own panel user (`addUser`), stands by as it, rewrites its tiles whenever that user is chosen, and scans from them; `readInfo` and `readStatus` (the chosen user) without registering |
 
 ## Scanner facts that cost time to learn (from the upstreams)
 
@@ -260,6 +262,12 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   with a pen mark (not a document; blank ones are removed), then `rvictl -x <UDID>`. Captures hold the serial
   and password: keep them in `captures/`.
 
+- **iX1500 next to the other two** (firmware AB00, 2026-12-06): it answers only the `ssNR` discovery probe, so every
+  discovery round sends both (`VENS.discoveryProbes`); its 144-byte reply has the iX500's fields at the same offsets
+  (`Announcement.wiFiProtocol` is `.ssnr`). INQUIRY, `C2` and `D9` (the page count three times) answer on the scan
+  channel with no registration; the iX500's `E6` power-off read made it close the connection. `WiFiScanner` and
+  `locate`'s default (`wiFiProtocols: [.vens]`) leave it out, and `USBScanner` refuses it (`supportsUSB` false), so
+  no model gets another's sequence.
 - **iX1500: the scanner keeps only the chosen panel user's profiles** (2026-12-06). Choosing another user on the
   panel empties the list until that user's host writes its profiles, which needs the pairing registration (`0x11`
   flag 5, `0x0110`, flag 0; a plain write is refused). A tile written once is gone after the next switch; it looked

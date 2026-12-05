@@ -11,14 +11,16 @@ import UniformTypeIdentifiers
 let usage = """
     usage: scansnip discover [<scanner address>]
            scansnip scan [<scanner address>] [options]
-           scansnip info [<scanner address>]       battery, firmware and page counts
+           scansnip info [<scanner address>]       battery, firmware and page counts (iX1500 too)
            scansnip power-off [<scanner address>] [--set 1h|2h|4h|8h|never]
                                                     read the automatic power-off time; --set writes it on an
                                                     iX500 as ScanSnap Home does (a setting the scanner keeps)
-           scansnip owner [<scanner address>] [--password <password>] [--paired <mac>]
+           scansnip owner [<scanner address>] [--password <password>] [--paired <mac>] [--identity <file>]
                                                     who holds the scanner, so gets Scan-button presses: registers
                                                     and releases at once if it is free; also says whether ScanSnap
-                                                    Home runs on this Mac
+                                                    Home runs on this Mac. On an iX1500: who is chosen on its
+                                                    touch panel and its users (--identity: whether it is yours),
+                                                    without registering
            scansnip listen [<scanner address>] [--scan] [--port n] [scan options]
                                                     experimental: hold the scanner as ScanSnap Home does and print
                                                     its notices (Scan button, lid); --scan also scans when the Scan
@@ -134,6 +136,28 @@ func option(_ name: String, in arguments: [String]) -> String? {
     guard let index = arguments.firstIndex(of: name) else { return nil }
     guard index + 1 < arguments.count else { fail("\(name) needs a value") }
     return arguments[index + 1]
+}
+
+/// Prints what `readInfo()` gave, from either client.
+func printInfo(_ info: WiFiScanner.Info) {
+    if let inquiry = info.inquiry {
+        print("product: \(inquiry.vendor) \(inquiry.product), firmware \(inquiry.revision)")
+    }
+    if let status = info.status {
+        let battery = status.batteryPercent.map { "\($0)%\(status.batteryLow ? " (low)" : "")" } ?? "no battery reported"
+        print("battery: \(battery); status word \(status.word)")
+    }
+    if let counters = info.counters {
+        print("pages scanned: \(counters.pages)"
+              + (counters.others.isEmpty ? "" : "; other counters: \(counters.others.map(String.init).joined(separator: ", "))"))
+    }
+}
+
+/// Stops a command the iX1500 does not take: it speaks `ssNR`, which only `IX1500Scanner` (`scansnip ix1500`, `info`,
+/// `owner`, `discover`) speaks.
+func refuseIX1500(_ scanner: DiscoveredScanner, _ what: String) {
+    guard scanner.wiFiProtocol == .ssnr else { return }
+    fail("\(scanner.model.map { "\($0)" } ?? "This scanner") does not take \(what)")
 }
 
 func describe(_ scanner: DiscoveredScanner) -> String {
@@ -439,11 +463,12 @@ do {
                 + String(format: " at location %08X", $0.locationID)
         }.joined(separator: ", "))
         // With several connected, opening "the first" could reach a scanner another job is using: make the caller pick.
-        var productIDs = ScanSnapModel.all.flatMap(\.usbProductIDs)
+        var productIDs = ScanSnapModel.usb.flatMap(\.usbProductIDs)
         if let name = option("--model", in: arguments) {
             guard let model = ScanSnapModel.matching(name: name) else {
-                fail("unknown model \(name); use " + ScanSnapModel.all.map { $0.name.lowercased() }.joined(separator: " or "))
+                fail("unknown model \(name); use " + ScanSnapModel.usb.map { $0.name.lowercased() }.joined(separator: " or "))
             }
+            guard model.supportsUSB else { fail("\(model) is not supported over USB yet; use it over Wi-Fi (scansnip ix1500 ...)") }
             productIDs = model.usbProductIDs
         }
         let locationID = option("--location", in: arguments).map { text in
@@ -457,7 +482,7 @@ do {
         }
         if candidates.count > 1 {
             fail("\(candidates.count) ScanSnaps match; pick one with --model "
-                 + ScanSnapModel.all.map { $0.name.lowercased() }.joined(separator: "|") + " or --location <location>")
+                 + ScanSnapModel.usb.map { $0.name.lowercased() }.joined(separator: "|") + " or --location <location>")
         }
         let usbChannel = try IOUSBHostChannel.open(productIDs: productIDs, locationID: locationID)
         let channel: any SCSIChannel = tracing ? TracingSCSIChannel(base: usbChannel) : usbChannel
@@ -824,6 +849,7 @@ do {
             try await ScannerDiscovery.locate(remembered: rememberedScanner())
         }
         print(describe(scanner))
+        refuseIX1500(scanner, "wifi-setup (the iX1500's Wi-Fi setup is not known yet)")
         let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
                                  configuration: .init(clientMAC: WiFiScanner.Configuration.randomClientMAC(),
                                                       password: option("--password", in: arguments)))
@@ -835,24 +861,18 @@ do {
         let scanner = if let host = givenHost {
             try await ScannerDiscovery.find(using: makeTransport(host))
         } else {
-            try await ScannerDiscovery.locate(remembered: rememberedScanner())
+            try await ScannerDiscovery.locate(remembered: rememberedScanner(), wiFiProtocols: [.vens, .ssnr])
         }
         print(describe(scanner))
         remember(scanner)
+        if scanner.wiFiProtocol == .ssnr {
+            let info = try await IX1500Scanner(transport: makeTransport(scanner.host)).readInfo()
+            printInfo(info)
+            break
+        }
         let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
                                  configuration: wifiConfiguration())
-        let info = try await client.readInfo()
-        if let inquiry = info.inquiry {
-            print("product: \(inquiry.vendor) \(inquiry.product), firmware \(inquiry.revision)")
-        }
-        if let status = info.status {
-            let battery = status.batteryPercent.map { "\($0)%\(status.batteryLow ? " (low)" : "")" } ?? "no battery reported"
-            print("battery: \(battery); status word \(status.word)")
-        }
-        if let counters = info.counters {
-            print("pages scanned: \(counters.pages)"
-                  + (counters.others.isEmpty ? "" : "; other counters: \(counters.others.map(String.init).joined(separator: ", "))"))
-        }
+        printInfo(try await client.readInfo())
 
     case "power-off":
         let scanner = if let host = givenHost {
@@ -862,6 +882,7 @@ do {
         }
         print(describe(scanner))
         remember(scanner)
+        refuseIX1500(scanner, "power-off (the iX1500 closed the connection on the iX500's E6 read)")
         let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
                                  configuration: wifiConfiguration())
         func shown(_ value: VENS.PowerOff) -> String {
@@ -893,6 +914,7 @@ do {
         }
         print(describe(scanner))
         remember(scanner)
+        refuseIX1500(scanner, "listen; use scansnip ix1500 listen <address> --identity <file>")
         let settings = scanOnButton ? scanSettings(for: scanner) : nil
         let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
                                  configuration: wifiConfiguration())
@@ -956,10 +978,35 @@ do {
         let scanner = if let host = givenHost {
             try await ScannerDiscovery.find(using: makeTransport(host))
         } else {
-            try await ScannerDiscovery.locate(remembered: rememberedScanner())
+            try await ScannerDiscovery.locate(remembered: rememberedScanner(), wiFiProtocols: [.vens, .ssnr])
         }
         print(describe(scanner))
         remember(scanner)
+        if scanner.wiFiProtocol == .ssnr {
+            let identity = option("--identity", in: arguments).map { path -> IX1500Scanner.Identity in
+                guard let data = FileManager.default.contents(atPath: path),
+                      let identity = try? JSONDecoder().decode(IX1500Scanner.Identity.self, from: data) else {
+                    fail("cannot read the identity in \(path)")
+                }
+                return identity
+            }
+            let transport = makeTransport(scanner.host)
+            let client = identity.map {
+                IX1500Scanner(transport: transport, configuration: .init(identity: $0, profiles: []))
+            } ?? IX1500Scanner(transport: transport)
+            let status = try await client.readStatus()
+            print("panel: \(status.panel); feeder \(status.hopperHasPaper.map { $0 ? "holds paper" : "empty" } ?? "unknown")")
+            if let chosen = status.chosenUser {
+                print("chosen on the panel: \"\(chosen.name)\", so Scan goes to its computer"
+                      + (status.isThisUserChosen ? " (this identity's user)" : ""))
+            } else {
+                print("chosen on the panel: " + (status.chosenHostID == nil ? "nobody" : "a user the scanner does not list"))
+            }
+            print("users on the panel: " + (status.users.isEmpty ? "none listed"
+                  : status.users.map { "\"\($0.name)\"" }.joined(separator: ", ")))
+            if identity != nil, status.thisUser == nil { print("this identity's user is not on the panel: run ix1500 add-user") }
+            break
+        }
         let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
                                  configuration: wifiConfiguration())
         switch try await client.owner() {
@@ -1006,6 +1053,7 @@ do {
         }
         print(describe(scanner))
         remember(scanner)
+        refuseIX1500(scanner, "scan; use scansnip ix1500 listen <address> --identity <file> and press Scan on its tile")
         let settings = scanSettings(for: scanner)
         let transport = makeTransport(scanner.host)
         let client = WiFiScanner(transport: transport, scanner: scanner, configuration: wifiConfiguration())

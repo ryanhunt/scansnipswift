@@ -290,7 +290,7 @@ public actor WiFiScanner {
             idleWaiters = []
             for waiter in waiters { waiter.resume() }
         }
-        guard scanner.model != nil else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
+        guard scanner.model?.wiFi == .vens else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
         guard let password = configuration.password ?? scanner.announcement.factoryPassword else {
             throw ScannerError.passwordRequired
         }
@@ -338,7 +338,7 @@ public actor WiFiScanner {
     /// a free-looking reply does not prove the scanner is free.
     public func owner() async throws -> Owner {
         if scanning { return .thisClient }
-        guard scanner.model != nil else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
+        guard scanner.model?.wiFi == .vens else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
         guard let password = configuration.password ?? scanner.announcement.factoryPassword else {
             throw ScannerError.passwordRequired
         }
@@ -528,7 +528,7 @@ public actor WiFiScanner {
 
     private func standbySession(_ job: Job?, _ port: UInt16,
                                 _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws {
-        guard let model = scanner.model, job == nil || job?.model == model else {
+        guard let model = scanner.model, model.wiFi == .vens, job == nil || job?.model == model else {
             throw ScannerError.unsupportedModel(scanner.announcement.model)
         }
         endsJobOnNewConnection = model == .iX500
