@@ -12,6 +12,10 @@ import ScanSnipProtocol
 ///
 /// The scanner accepts the registration only while this user is the one chosen on the touch panel; until then
 /// `standby()` reports `.waitingForPanel` and tries again.
+///
+/// `Configuration.Mode.scanButton` works as the ScanSnap iOS app does instead: no panel user, no tiles, no pairing.
+/// It registers in mode 1 with the identity's name, the panel shows "Scan to the mobile device" and one Scan button
+/// while it stands by, and each press scans with `Configuration.parameters`.
 public actor IX1500Scanner {
     /// Who this client is on the scanner. Keep it: the scanner's user and profiles name it.
     public struct Identity: Sendable, Equatable, Codable {
@@ -78,7 +82,19 @@ public actor IX1500Scanner {
     }
 
     public struct Configuration: Sendable {
+        /// How the client appears on the touch panel.
+        public enum Mode: Sendable, Equatable {
+            /// A user of its own with tiles (`profiles`), as ScanSnap Home for a computer: `addUser()` first, and
+            /// Scan comes here only while that user is chosen on the panel.
+            case panelUser
+            /// As the ScanSnap iOS app: the panel shows one Scan button and the identity's name while this client
+            /// stands by, whichever user was chosen, and goes back to that user when it leaves. Needs no `addUser()`
+            /// and writes nothing to the scanner; `profiles` and the identity's colour and user ID are not used.
+            case scanButton
+        }
+
         public var identity: Identity
+        public var mode: Mode = .panelUser
         /// The tiles this user shows on the touch panel. The scanner keeps only the chosen user's profiles and drops
         /// them when another user is chosen, so they are written again whenever this user is chosen.
         public var profiles: [SSNR.PanelProfile]
@@ -122,7 +138,8 @@ public actor IX1500Scanner {
         case scanButton(SSNR.Profile?)
         /// The profile belongs to another user, so nothing was scanned.
         case notOurProfile(SSNR.Profile?)
-        case scanStarted(SSNR.Profile)
+        /// A scan began: from this profile, or nil in `.scanButton` mode.
+        case scanStarted(SSNR.Profile?)
         case page(WiFiScanner.Page)
         /// The scan ended: nil when the feeder ran empty, else why it stopped. Standing by goes on.
         case scanEnded((any Error)?)
@@ -445,23 +462,29 @@ public actor IX1500Scanner {
                                    flag: SSNR.heartbeatFlag, sequence: 1)
             heartbeat = Task { await Self.beat(socket, probe: probe, every: configuration.heartbeatInterval) }
 
-            try await connect(continuation)
+            let scanButton = configuration.mode == .scanButton
+            if scanButton { try await registerForScanButton() } else { try await connect(continuation) }
             connected = true
             continuation.yield(.connected)
             var poll = try await openScanChannel()
             var lastAnnounce = ContinuousClock.now
             var lastCounter: UInt8?
             var lastStatus: [UInt8] = []
-            var chosen = try await isChosen()
+            var chosen = scanButton ? false : try await isChosen()
             while !Task.isCancelled {
                 if let (bytes, _) = try await listener.receive(timeout: configuration.statusInterval),
                    let notice = SSNR.Notice(bytes), notice.counter != lastCounter {
                     lastCounter = notice.counter
                     continuation.yield(.notice(notice))
                     if notice.kind == .scanButton {
-                        try await scanFromPanel(on: poll, continuation)
+                        if scanButton {
+                            continuation.yield(.scanButton(nil))
+                            try await scan(on: poll, profile: nil, continuation)
+                        } else {
+                            try await scanFromPanel(on: poll, continuation)
+                        }
                         await poll.close()
-                        try await announce()
+                        try await keepAlive()
                         poll = try await openScanChannel()
                         lastAnnounce = .now
                         continue
@@ -475,7 +498,7 @@ public actor IX1500Scanner {
                 }
                 // Choosing this user on the panel: the scanner then waits for this host to connect and write its
                 // profiles. The status names the chosen user (no notice comes reliably).
-                if statusChanged, let chosenID = SSNR.chosenHostID(status: status) {
+                if statusChanged, !scanButton, let chosenID = SSNR.chosenHostID(status: status) {
                     let nowChosen = chosenID == SSNR.hostID(mac: mac)
                     if nowChosen != chosen {
                         chosen = nowChosen
@@ -490,7 +513,7 @@ public actor IX1500Scanner {
                     }
                 }
                 if ContinuousClock.now - lastAnnounce >= configuration.announceInterval {
-                    try await announce()
+                    try await keepAlive()
                     lastAnnounce = .now
                 }
             }
@@ -540,6 +563,32 @@ public actor IX1500Scanner {
                 throw ScannerError.unexpectedReply("Register: refused, status \(String(format: "%08x", status))")
             }
         }
+    }
+
+    /// The ScanSnap iOS app's connection (captured 2026-12-06): the registration in mode 1 with this identity's name and
+    /// no host ID, then INQUIRY and page `F0` on the scan channel and the status call. No JSON call: no profiles, no
+    /// announce, no panel user. The scanner accepted it while a computer's user was chosen and connected.
+    private func registerForScanButton() async throws {
+        let result = SSNR.RegistrationResult(frame: try await control(.register, body: registration(.scanButton)))
+        guard result == .accepted else {
+            throw ScannerError.unexpectedReply("Register for the Scan button: refused (\(result))")
+        }
+        let stream = try await openScanChannel()
+        do {
+            _ = try await command(stream, VENS.Command.inquiry, inputLength: 0x60)
+            _ = try await command(stream, [0x12, 0x01, 0xF0, 0x00, 0x90, 0x00], inputLength: 0x90)
+        } catch {
+            await stream.close()
+            throw error
+        }
+        await stream.close()
+        _ = try await control(.status)
+    }
+
+    /// Every `announceInterval` and after a scan: the announce for a panel user, the status call (`0x30`) in
+    /// `.scanButton` mode, which the iOS app sends now and then and which has no JSON.
+    private func keepAlive() async throws {
+        if configuration.mode == .scanButton { _ = try await control(.status) } else { try await announce() }
     }
 
     /// Whether this user is the one chosen on the touch panel (`readProfiles`' `conn_user.select`).
@@ -610,13 +659,15 @@ public actor IX1500Scanner {
     }
 
     private func registration(_ mode: SSNR.RegistrationMode) -> [UInt8] {
+        let scanButton = mode == .scanButton
         let now = Date()
         let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: now)
         let time = SSNR.Timestamp(year: parts.year ?? 2000, month: parts.month ?? 1, day: parts.day ?? 1,
                                   hour: parts.hour ?? 0, minute: parts.minute ?? 0, second: parts.second ?? 0,
                                   utcOffset: TimeZone.current.secondsFromGMT(for: now))
         return SSNR.registrationBody(mode, hostIP: hostIP, hostPort: configuration.identity.hostPort,
-                                     hostID: SSNR.hostID(mac: mac), time: time)
+                                     hostID: scanButton ? [UInt8](repeating: 0, count: 8) : SSNR.hostID(mac: mac),
+                                     time: time, name: scanButton ? configuration.identity.name : "")
     }
 
     private var announceJSON: [UInt8] {
@@ -659,6 +710,13 @@ public actor IX1500Scanner {
             return
         }
         _ = try await json(.readProfiles)
+        try await scan(on: stream, profile: profile, continuation)
+    }
+
+    /// A scan job on the polling connection, reported as events; an error other than cancellation ends the scan, not
+    /// standing by.
+    private func scan(on stream: any VENSStream, profile: SSNR.Profile?,
+                      _ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async throws {
         continuation.yield(.scanStarted(profile))
         do {
             try await scanJob(stream) { continuation.yield(.page($0)) }

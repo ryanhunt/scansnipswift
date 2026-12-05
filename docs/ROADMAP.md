@@ -152,7 +152,8 @@ In rough order of what an app needs most.
 1. **The iX100 getting stuck on USB [HW]** (see Done): catch it with `--trace` if it happens again; recheck the
    iX100 on the iPad on main.
 1. **The iX1500 beyond the Mac's panel client [HW]:** `IX1500Scanner` from an iPhone and an iPad (background
-   included); removing a panel user; its power-off and Wi-Fi setup, which need a capture of ScanSnap Home (the
+   included; the one-button mode, `Configuration.Mode.scanButton`, works from a Mac and is the one to try first);
+   removing a panel user; its power-off and Wi-Fi setup, which need a capture of ScanSnap Home (the
    iX500's `E6` read closed the connection); and its USB path, once the scanner is on USB (`159F` is not yet checked).
 2. **Shipping on iOS:**
    - whether a TestFlight or App Store build can broadcast without the multicast entitlement. Apple documents

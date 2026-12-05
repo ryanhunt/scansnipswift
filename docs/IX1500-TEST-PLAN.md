@@ -82,13 +82,48 @@ serial and password: keep them in `captures/`, and only decode them with `scansn
 3. **Scan settings:** the quality byte for 150, 200 and 600 dpi, and grey and black-and-white, if 2.1 or 2.2 needs it.
 4. **Removing a user** (for 3.7).
 
+## Phase 4a: the ScanSnap iOS app's one-button mode
+
+When the ScanSnap Home app on an iPhone connects, the panel shows no tiles for it, only one large Scan button. A
+phone app has no use for tiles (they name settings and destinations a computer applies), so this is the mode an
+iOS client of this library wants. **Captured 2026-12-06:** it is a mode-1 registration with the phone's name and
+no host ID, no JSON calls, and the iX500's scan sequence; see "The ScanSnap iOS app" in
+`docs/PROTOCOL-iX1500-WiFi.md`. **Built and checked from a Mac the same day** (`Configuration.Mode.scanButton`,
+`scansnip ix1500 listen --scan-button`): one marked slip, both sides, at 300 dpi, with ScanSnap Home's user chosen.
+Left to check: from our own iOS app (phase 5), and other resolutions in this mode (phase 2).
+
+**Capture** (iPhone on USB, as for the iX100 iOS-app capture in CLAUDE.md): `rvictl -s <UDID>`, then the
+maintainer runs `sudo tcpdump -i rvi0 -s 0 -w captures/ix1500-ios-<step>.pcap`. One capture per step:
+
+1. The app adding the iX1500 for the first time (the scanner's user list before and after: `scansnip owner`).
+2. The app connecting again later, with another user chosen on the panel, and the panel switching to it.
+3. The big Scan button pressed, one blank sheet with a pen mark scanned.
+4. The app sent to the background and brought back; then quit, and the panel switched back to ScanSnip.
+
+**Questions the captures answer** (hypotheses to check, not facts):
+
+- Whether the phone's `conn_user` entry differs from a computer's: `select.kind` (1 for a computer so far), `app_ver`,
+  `prof_stat`, `icon_id`, `host_id` (zero, as for the iX500's mobile registrations?).
+- Whether registration differs: `0x11`'s flag and body (the iX500's mobile registration is reserve mode 1 with a
+  zero host ID), the `0x0210` announce's `function_level`, and whether it writes any profiles at all (the earlier
+  profile group with an empty `user_name` may be a phone's).
+- What the Scan press sends: the same kind 1 notice, and whether the app asks `0x0200` (there is no tile to name).
+- Where the scan settings come from (the app's own `E9`/`D4`, as Home's window scan sends them), and how the app
+  ends: `0x12` only, or `0x0410`.
+
+**Library:** `IX1500Scanner.Configuration.mode` (`.panelUser`, today's computer user, or `.scanButton`, the
+phone's); in `.scanButton` mode `standby()` registers in mode 1, writes nothing and scans with
+`Configuration.parameters` on each press. Tests replay the captured byte layouts (built by hand, no capture in the
+repo). Check from a Mac first, then the iPhone (phase 5). If the one-button mode works from a Mac too, document it
+as the simple choice for any app that sets its own scan settings.
+
 ## Phase 5: iPhone and iPad (Wi-Fi)
 
 **Code gap:** the demo app (`Examples/ScanSnipDemo`) only drives `WiFiScanner`. Add an iX1500 path:
 
 - `locate(wiFiProtocols: [.vens, .ssnr])`;
-- if it finds an `.ssnr` scanner: `IX1500Scanner` with an identity in the keychain, `addUser` on first run, then
-  `standby` and pages.
+- if it finds an `.ssnr` scanner: `IX1500Scanner` with an identity in the keychain, `addUser` on first run (as a
+  `.scanButton` user once phase 4a lands), then `standby` and pages.
 
 | # | Step | Pass / record |
 |---|---|---|
@@ -112,6 +147,32 @@ Ask before plugging it in. Then go step by step:
 | 6.6 | Wi-Fi setup over USB | `SETUP NET CMD` reads (secrets as shapes only); then the MAC at 304 against discovery's at 28 (`readWiFiMACAddress`) |
 | 6.7 | Rename, power-off, Scan button over USB | Read-only first; each write behind a yes |
 | 6.8 | iPad over USB | A driver personality for `159F` in `Drivers/ScanSnipUSBDriver/Info.plist`; raise `SCANSNIP_DRIVER_VERSION` |
+
+## What each step adds to the library
+
+A step is done when its result is in the library, not only in these notes: an API, a refusal with a reason, or a
+documented "stays unsupported". Each line below lands with a Swift Testing check and a `scansnip` command or flag.
+
+| Step | Library change |
+|---|---|
+| 1.1, 1.4 | `SSNR.PanelState` cases for every byte-16 value seen, and a parser for the 53220 notice if it carries anything; `IX1500Scanner.Event` reports the panel state |
+| 1.3 | `readInfo()` names the `D9` counters it understands |
+| 1.5 | `Configuration.heartbeatInterval` and the reconnect logic set from the measured lifetime |
+| 2.1, 2.2, 2.4, 2.6 | `SSNR.parameterBlock` covers every resolution and colour mode the scanner honours; an iX1500 `invalidReason` refuses what it does not (and blank-page removal where it hangs); long pages as on the iX500 |
+| 2.3, 2.5, 2.7 | `standby()` scans front-only, stacks and side-by-side slips as the hardware does, kept in an iX1500 sibling of `SimulatedScanner` |
+| 2.8, 2.9 | Feeder empty, jam and double feed reach the caller as `ScannerError`s with the job ended |
+| 2.10, 5.4 | `IX1500Scanner.stopAfterCurrentSheet()` |
+| 2.11 | The iX1500's sheets-per-job limit, enforced |
+| 2.12 | `ScanProvenance` for iX1500 pages |
+| 3.1, 3.2 | `SSNR.PanelProfile` refuses more profiles than the limit; icon IDs as named constants |
+| 3.3 | `IX1500Scanner.showProfile(_:)` (`0x0810`) if it takes effect |
+| 3.4, 3.5, 3.6 | `standby()` events for another client taking the scanner, and for the panel giving up |
+| 3.7 | `IX1500Scanner.removeUser()`, `scansnip ix1500 remove-user`: done 2026-12-06 (with `updateUser()`) |
+| 4.1 | iX1500 power-off read, then write (`scansnip power-off` stops refusing it) |
+| 4.2 | `readNetworkSetup` for the iX1500, if `0x40` answers |
+| 4a | `Configuration.Mode.scanButton` (above): done 2026-12-06 |
+| 5 | The demo app's iX1500 path |
+| 6 | `supportsUSB` for the iX1500 and the driver personality, or a documented refusal |
 
 ## When it is done
 

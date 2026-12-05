@@ -93,14 +93,26 @@ final class FakeIX1500: VENSTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var opcodes: [UInt8] = []
     private var commands: [UInt32] = []
+    private var bodies: [[UInt8]] = []
+    private var notices: [[UInt8]]
 
-    init(status: [UInt8], profileList: [UInt8]?) {
+    /// `notices` are handed to the notice listener once each, in order.
+    init(status: [UInt8], profileList: [UInt8]?, notices: [[UInt8]] = []) {
         self.status = status
         self.profileList = profileList
+        self.notices = notices
     }
 
     var cdbOpcodes: [UInt8] { lock.withLock { opcodes } }
     var controlCommands: [UInt32] { lock.withLock { commands } }
+    /// Each control command's body (after the 32-byte client header).
+    var controlBodies: [[UInt8]] { lock.withLock { bodies } }
+
+    func noticeListener(port: UInt16) async throws -> any VENSNoticeListener { Listener(scanner: self, port: port) }
+
+    fileprivate func nextNotice() -> [UInt8]? {
+        lock.withLock { notices.isEmpty ? nil : notices.removeFirst() }
+    }
 
     func connect(port: UInt16) async throws -> any VENSStream { Stream(scanner: self, port: port) }
     func datagramSocket(port: UInt16) async throws -> any VENSDatagramSocket { Socket() }
@@ -123,7 +135,10 @@ final class FakeIX1500: VENSTransport, @unchecked Sendable {
             // 40-byte header (status at 12), then the data.
             return Self.frame([UInt8](repeating: 0, count: 24) + data)
         }
-        lock.withLock { commands.append(command) }
+        lock.withLock {
+            commands.append(command)
+            bodies.append(Array(request.dropFirst(32)))
+        }
         guard command == SSNR.ControlCommand.json.rawValue, let profileList else { return Self.frame([0, 0, 0, 0]) }
         return Self.frame(Array(SSNR.jsonBody(.readProfiles, json: profileList)))
     }
@@ -156,6 +171,17 @@ final class FakeIX1500: VENSTransport, @unchecked Sendable {
             return Array(pending[0..<count])
         }
 
+        func close() async {}
+    }
+
+    private struct Listener: VENSNoticeListener {
+        let scanner: FakeIX1500
+        let port: UInt16
+        func receive(timeout: Duration) async throws -> (bytes: [UInt8], sender: [UInt8])? {
+            if let notice = scanner.nextNotice() { return (notice, [192, 0, 2, 20]) }
+            try await Task.sleep(for: timeout)
+            return nil
+        }
         func close() async {}
     }
 

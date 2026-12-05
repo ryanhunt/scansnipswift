@@ -32,6 +32,8 @@ let usage = """
            scansnip ix1500 remove-user <scanner address> --identity <file> [--trace]
            scansnip ix1500 listen <scanner address> --identity <file> [--color <id>] [tile options] [--out <dir>] [--front-only] [--trace]
              tile options: [--tile-name <name>] [--icon <id>] [--tile-color <id>] | --no-tile
+           scansnip ix1500 listen <scanner address> --scan-button --identity <file> [--name <name>] [--dpi 150|200|300|600] [--out <dir>] [--front-only] [--trace]
+                (as the ScanSnap iOS app: no panel user or tiles; the panel shows one Scan button while it runs)
                                                     experimental, iX1500 over Wi-Fi: connect as the touch-panel user
                                                     in <file> (JSON: mac, user_id, host_port; its user and profiles
                                                     must already be on the scanner), and scan when Scan is pressed on
@@ -996,7 +998,10 @@ do {
             } ?? IX1500Scanner(transport: transport)
             let status = try await client.readStatus()
             print("panel: \(status.panel); feeder \(status.hopperHasPaper.map { $0 ? "holds paper" : "empty" } ?? "unknown")")
-            if let chosen = status.chosenUser {
+            if status.panel == .scanButtonClient {
+                print("held by a one-button client (as the ScanSnap iOS app): Scan goes to it"
+                      + (status.chosenUser.map { "; \"\($0.name)\" gets the panel back when it leaves" } ?? ""))
+            } else if let chosen = status.chosenUser {
                 print("chosen on the panel: \"\(chosen.name)\", so Scan goes to its computer"
                       + (status.isThisUserChosen ? " (this identity's user)" : ""))
             } else {
@@ -1130,7 +1135,8 @@ do {
             try encoder.encode(identity).write(to: identityURL)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: identityPath)
         }
-        if action == "add-user", !FileManager.default.fileExists(atPath: identityPath) {
+        let scanButton = action == "listen" && arguments.contains("--scan-button")
+        if action == "add-user" || scanButton, !FileManager.default.fileExists(atPath: identityPath) {
             guard let name = option("--name", in: arguments) else {
                 fail("\(identityPath) does not exist: give --name <user name> to make a new identity there")
             }
@@ -1172,6 +1178,15 @@ do {
         var configuration = IX1500Scanner.Configuration(identity: identity,
                                                         profiles: arguments.contains("--no-tile") ? [] : [tile])
         configuration.includeBacks = !arguments.contains("--front-only")
+        if scanButton {
+            configuration.mode = .scanButton
+            if let dpi = option("--dpi", in: arguments) {
+                guard let value = Int(dpi), VENS.ScanParameters.resolutions.contains(value) else {
+                    fail("--dpi takes 150, 200, 300 or 600")
+                }
+                configuration.parameters.resolution = value
+            }
+        }
         let client = IX1500Scanner(transport: makeTransport(host), configuration: configuration)
         if action == "add-user" {
             switch try await client.addUser() {
@@ -1206,6 +1221,9 @@ do {
             var stamp = 0
             for try await event in events {
                 switch event {
+                case .connected where scanButton:
+                    stamped("connected; listening on UDP \(identity.hostPort). The panel shows one Scan button for "
+                            + "\"\(identity.name)\": press it with a sheet in; Ctrl-C to stop.")
                 case .connected:
                     stamped("connected; listening on UDP \(identity.hostPort). Press Scan on one of this user's "
                             + "profiles with a sheet in; Ctrl-C to stop.")
@@ -1222,7 +1240,7 @@ do {
                 case .notice(let notice):
                     stamped("notice \(notice.kind), counter \(notice.counter)")
                 case .scanButton(let profile):
-                    stamped("Scan pressed with " + (profile.map { "\"\($0.name)\" on the panel" } ?? "no profile named"))
+                    stamped("Scan pressed" + (scanButton ? "" : " with " + (profile.map { "\"\($0.name)\" on the panel" } ?? "no profile named")))
                 case .notOurProfile:
                     stamped("that profile is another user's: not scanning")
                 case .scanStarted:
