@@ -124,16 +124,17 @@ public struct BroadcastBrowser: ScannerBrowser {
             if stop.value { throw CancellationError() }
             if ContinuousClock.now >= nextRound {
                 for interface in interfaces {
-                    let probe = VENS.probe(hostIP: interface.address, hostMAC: [UInt8](repeating: 0, count: 6),
-                                           replyPort: socket.localPort)
+                    let probes = VENS.discoveryProbes(hostIP: interface.address, replyPort: socket.localPort)
                     if !probeSubnet.contains(interface.name) {
-                        let error = socket.send(probe, to: interface.broadcast)
-                        if error != 0, sweep, [EHOSTUNREACH, EACCES, EPERM, ENETUNREACH].contains(error) {
-                            probeSubnet.insert(interface.name)
+                        for probe in probes {
+                            let error = socket.send(probe, to: interface.broadcast)
+                            if error != 0, sweep, [EHOSTUNREACH, EACCES, EPERM, ENETUNREACH].contains(error) {
+                                probeSubnet.insert(interface.name)
+                            }
                         }
                     }
                     if probeSubnet.contains(interface.name), sweepsLeft > 0, let hosts = interface.otherHosts() {
-                        for host in hosts { _ = socket.send(probe, to: host) }
+                        for host in hosts { for probe in probes { _ = socket.send(probe, to: host) } }
                     }
                 }
                 if !probeSubnet.isEmpty { sweepsLeft -= 1 }

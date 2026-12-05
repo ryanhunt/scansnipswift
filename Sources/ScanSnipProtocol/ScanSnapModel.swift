@@ -10,6 +10,9 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         /// The iX500's protocol: TCP/UDP with the magic `VENS`. See `VENS`. The iX100 speaks it too, with
         /// its own scan settings and sequence (docs/PROTOCOL-iX100-WiFi.md).
         case vens
+        /// The iX1500's dialect: the same framing and ports with the magic `ssNR`, registration and pairing on its
+        /// touch panel, and JSON calls for the panel's users and profiles. See `SSNR` and `IX1500Scanner`.
+        case ssnr
         /// The model has Wi-Fi but nobody has documented its protocol yet.
         case undocumented
     }
@@ -33,6 +36,10 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
     /// Sheets after which ScanSnap Manager suggests replacing the roller set (pick and brake roller), or nil
     /// if the model has no part to replace. Compare with the roller count in `VENS.PageCounters`.
     public let rollerSetReplacementSheets: Int?
+    /// Whether this package can drive the model over USB (`USBScanner`, `IOUSBHostChannel`). The iX500 and iX100
+    /// can; the iX1500 is listed for discovery and Wi-Fi only, and `USBScanner` refuses it rather than send it
+    /// another model's sequence.
+    public let supportsUSB: Bool
 
     public var description: String { "ScanSnap \(name)" }
 
@@ -46,7 +53,8 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         sheetFeeder: true,
         wiFi: .vens,
         resolutions: [150, 200, 300, 600],
-        rollerSetReplacementSheets: 200_000
+        rollerSetReplacementSheets: 200_000,
+        supportsUSB: true
     )
 
     /// ScanSnap iX100 (2014): battery-powered, one sheet at a time, one side, USB and Wi-Fi.
@@ -59,10 +67,31 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         sheetFeeder: false,
         wiFi: .vens,
         resolutions: [150, 200, 300, 600],
-        rollerSetReplacementSheets: nil
+        rollerSetReplacementSheets: nil,
+        supportsUSB: true
     )
 
-    public static let all: [ScanSnapModel] = [.iX500, .iX100]
+    /// ScanSnap iX1500 (2018): duplex sheet feeder with a touch panel, USB and Wi-Fi. Over Wi-Fi it speaks the
+    /// `ssNR` dialect (`IX1500Scanner`; firmware AB00, checked 2026-12-05 and 2026-12-06): discovery, INQUIRY, the
+    /// page counters, the panel's users and profiles, and a scan from our own tile. Its USB ID `0x159F` is from
+    /// SANE's model list and holgerkrupp/Scan, not yet checked on hardware, and this package does not drive it over
+    /// USB. Its resolutions are the iX500's, not yet checked on hardware beyond 300 dpi; its roller replacement
+    /// interval is not in ScanSnap Manager's help, so nil here.
+    public static let iX1500 = ScanSnapModel(
+        name: "iX1500",
+        usbProductIDs: [0x159F],
+        duplex: true,
+        sheetFeeder: true,
+        wiFi: .ssnr,
+        resolutions: [150, 200, 300, 600],
+        rollerSetReplacementSheets: nil,
+        supportsUSB: false
+    )
+
+    public static let all: [ScanSnapModel] = [.iX500, .iX100, .iX1500]
+
+    /// The models this package drives over USB (`supportsUSB`).
+    public static let usb: [ScanSnapModel] = all.filter(\.supportsUSB)
 
     /// The model behind a USB vendor and product ID, if it is one this package knows.
     public static func matching(usbVendorID vendor: UInt16, productID: UInt16) -> ScanSnapModel? {

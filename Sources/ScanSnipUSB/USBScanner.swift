@@ -32,7 +32,7 @@ public actor USBScanner {
         /// When false the scanner reads colour and this device makes grey from it. The iX500 always sends colour.
         public var grayFromScanner = true
         /// The scanner's model, which decides the command sequence; nil reads it from INQUIRY. Models other than
-        /// the iX500 get the iX100's sequence.
+        /// the iX500 get the iX100's sequence; a model without `supportsUSB` (the iX1500) is refused.
         public var model: ScanSnapModel?
         /// On a duplex scanner (the iX500), return the back of each sheet too, as a page after the front. It
         /// scans both sides either way; false drops the backs.
@@ -1027,11 +1027,19 @@ public actor USBScanner {
         if result?.status.isGood == true { report(.resumedCloudWaiting) }
     }
 
-    /// Whether the scanner is an iX500: from the configuration, else from INQUIRY's product name.
+    /// Whether the scanner is an iX500: from the configuration, else from INQUIRY's product name. Throws
+    /// `ScannerError.unsupportedModel` for a known model this package does not drive over USB (the iX1500), rather
+    /// than send it the iX100's sequence.
     private func scansDuplexJPEG() async throws -> Bool {
-        if let model = configuration.model { return model == .iX500 }
+        if let model = configuration.model {
+            guard model.supportsUSB else { throw ScannerError.unsupportedModel("\(model) is not supported over USB yet") }
+            return model == .iX500
+        }
         let inquiry = try await command("INQUIRY", FujitsuUSB.Command.inquiry, inputLength: 0x60)
         let product = VENS.Inquiry(data: inquiry)?.product ?? ""
+        if let model = ScanSnapModel.matching(name: product), !model.supportsUSB {
+            throw ScannerError.unsupportedModel("\(model) is not supported over USB yet")
+        }
         // "ScanSnap iX500"; the iX500 EE's product name is not known, so any name with iX500 in it.
         return product.contains("iX500")
     }

@@ -49,6 +49,7 @@ import Testing
         #expect(ScanSnapModel.matching(usbVendorID: 0x04C5, productID: 0x132B) == .iX500)
         #expect(ScanSnapModel.matching(usbVendorID: 0x04C5, productID: 0x13F3) == .iX500)
         #expect(ScanSnapModel.matching(usbVendorID: 0x04C5, productID: 0x13F4) == .iX100)
+        #expect(ScanSnapModel.matching(usbVendorID: 0x04C5, productID: 0x159F) == .iX1500)
         #expect(ScanSnapModel.matching(usbVendorID: 0x04C5, productID: 0x1234) == nil)
         #expect(ScanSnapModel.matching(usbVendorID: 0x04B8, productID: 0x132B) == nil)
     }
@@ -56,7 +57,8 @@ import Testing
     @Test func announcedModelLookup() {
         #expect(ScanSnapModel.matching(announcedModel: "ScanSnap iX500  ") == .iX500)
         #expect(ScanSnapModel.matching(announcedModel: "ScanSnap iX100") == .iX100)
-        #expect(ScanSnapModel.matching(announcedModel: "ScanSnap iX1500") == nil)
+        #expect(ScanSnapModel.matching(announcedModel: "ScanSnap iX1500 ") == .iX1500)
+        #expect(ScanSnapModel.matching(announcedModel: "ScanSnap iX1600") == nil)
         #expect(ScanSnapModel.matching(announcedModel: "iX500") == nil)
     }
 
@@ -64,7 +66,8 @@ import Testing
         #expect(ScanSnapModel.matching(name: "ix500") == .iX500)
         #expect(ScanSnapModel.matching(name: "iX100") == .iX100)
         #expect(ScanSnapModel.matching(name: "ScanSnap IX100 ") == .iX100)
-        #expect(ScanSnapModel.matching(name: "ix1500") == nil)
+        #expect(ScanSnapModel.matching(name: "ix1500") == .iX1500)
+        #expect(ScanSnapModel.matching(name: "ix1600") == nil)
         #expect(ScanSnapModel.matching(name: "") == nil)
     }
 
@@ -73,6 +76,12 @@ import Testing
         #expect(!ScanSnapModel.iX100.duplex && !ScanSnapModel.iX100.sheetFeeder)
         #expect(ScanSnapModel.iX500.wiFi == .vens)
         #expect(ScanSnapModel.iX100.wiFi == .vens)
+        #expect(ScanSnapModel.iX1500.duplex && ScanSnapModel.iX1500.sheetFeeder)
+        #expect(ScanSnapModel.iX1500.wiFi == .ssnr)
+        // The iX1500 is driven over Wi-Fi only, so the USB lists leave it out.
+        #expect(ScanSnapModel.iX500.supportsUSB && ScanSnapModel.iX100.supportsUSB && !ScanSnapModel.iX1500.supportsUSB)
+        #expect(ScanSnapModel.usb == [.iX500, .iX100])
+        #expect(!ScanSnapModel.usb.flatMap(\.usbProductIDs).contains(0x159F))
         // ScanSnap Manager's help: the iX500's roller set every 200,000 sheets; the iX100 has no consumables.
         #expect(ScanSnapModel.iX500.rollerSetReplacementSheets == 200_000)
         #expect(ScanSnapModel.iX100.rollerSetReplacementSheets == nil)

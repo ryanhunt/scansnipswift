@@ -138,6 +138,96 @@ public actor IX1500Scanner {
         self.configuration = configuration
     }
 
+    /// A client for reads that need no panel user of its own (`readInfo()`, `readStatus()`): a made-up identity and
+    /// no profiles. `addUser()` and `standby()` need the identity kept from one run to the next.
+    public init(transport: any VENSTransport) {
+        self.init(transport: transport,
+                  configuration: Configuration(identity: .generate(name: "ScanSnip"), profiles: []))
+    }
+
+    // MARK: Reads
+
+    /// Reads INQUIRY (product, firmware) and the page counters (`D9`, which ScanSnap Home also reads). Needs no
+    /// registration, so it works whichever user is chosen on the panel and leaves the panel alone; status is nil
+    /// (the iX1500 has no battery). The iX1500 (firmware AB00, 2026-12-06) gave the same count three times, then
+    /// zeros. Not while standing by.
+    public func readInfo() async throws -> WiFiScanner.Info {
+        try await withScanChannel { stream in
+            let identity = try await self.command(stream, VENS.Command.inquiry, inputLength: 0x60)
+            let count = try await self.command(stream, VENS.Command.counters, inputLength: 0x20)
+            return WiFiScanner.Info(status: nil, inquiry: identity.isGood ? VENS.Inquiry(data: identity.data) : nil,
+                                    counters: count.isGood ? VENS.PageCounters(data: count.data) : nil)
+        }
+    }
+
+    /// What `readStatus()` reports: the iX1500's answer to `WiFiScanner.owner()`. On this scanner the panel, not a
+    /// registration, decides which computer gets Scan: the chosen user's.
+    public struct Status: Sendable, Equatable {
+        /// The panel's state (hardware status byte 16).
+        public let panel: SSNR.PanelState
+        /// The host ID of the user chosen on the panel (hardware status bytes 32-39), nil if none (all zeros).
+        public let chosenHostID: [UInt8]?
+        /// Whether the feeder holds paper (hardware status byte 3), nil if the status was short.
+        public let hopperHasPaper: Bool?
+        /// The panel's users (`conn_user`), empty when the scanner leaves the list out. Names and host IDs only:
+        /// the profile list also carries ScanSnap Cloud tokens, which are never kept.
+        public let users: [SSNR.ProfileList.User]
+        /// The user this client's identity names, if the scanner lists it.
+        public let thisUser: SSNR.ProfileList.User?
+        /// The 0x30 bytes of hardware status, for diagnosis.
+        public let hardwareStatus: [UInt8]
+
+        /// The user chosen on the panel, if the scanner lists it.
+        public var chosenUser: SSNR.ProfileList.User? {
+            guard let id = chosenHostID.map(Self.hex) else { return nil }
+            return users.first { $0.hostID == id }
+        }
+
+        /// Whether this client's user is the one chosen on the panel, so Scan on its tiles comes here.
+        public var isThisUserChosen: Bool { thisUser != nil && chosenUser == thisUser }
+
+        static func hex(_ bytes: [UInt8]) -> String { bytes.map { String(format: "%02x", $0) }.joined() }
+    }
+
+    /// Reads who is chosen on the touch panel and the users it lists, with the hardware status and the profile list
+    /// (sub `0x0100`), neither of which needs a registration. Not while standing by.
+    public func readStatus() async throws -> Status {
+        try await withScanChannel { stream in
+            let status = try await self.command(stream, SSNR.hardwareStatus, inputLength: 0x30)
+            guard status.isGood else { throw ScannerError.unexpectedStatus("hardware status", status.status) }
+            let users: [SSNR.ProfileList.User]
+            if let text = try await self.json(.readProfiles).json {
+                users = try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(text)).users?.users ?? []
+            } else {
+                users = []
+            }
+            let ours = SSNR.hostIDText(mac: self.mac)
+            let chosen = SSNR.chosenHostID(status: status.data).flatMap { $0.contains { $0 != 0 } ? $0 : nil }
+            return Status(panel: SSNR.PanelState(status: status.data), chosenHostID: chosen,
+                          hopperHasPaper: VENS.hopperHasPaper(status.data), users: users,
+                          thisUser: users.first { $0.hostID == ours }, hardwareStatus: status.data)
+        }
+    }
+
+    /// Runs `body` on a scan channel, opened as ScanSnap Home opens it, with this host's address learned first.
+    private func withScanChannel<T: Sendable>(_ body: (any VENSStream) async throws -> T) async throws -> T {
+        guard !running else { throw ScannerError.alreadyScanning }
+        running = true
+        defer { running = false }
+        let socket = try await transport.datagramSocket(port: VENS.discoveryPort)
+        hostIP = socket.localIPv4
+        await socket.close()
+        let stream = try await openScanChannel()
+        do {
+            let result = try await body(stream)
+            await stream.close()
+            return result
+        } catch {
+            await stream.close()
+            throw error
+        }
+    }
+
     /// Connects and stands by until the stream is cancelled, then leaves as ScanSnap Home does on quitting. Ends
     /// with an error if the scanner stops answering.
     public func standby() -> AsyncThrowingStream<Event, any Error> {

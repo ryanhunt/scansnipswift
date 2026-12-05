@@ -26,6 +26,9 @@ public struct DiscoveredScanner: Sendable, Equatable {
 
     public var model: ScanSnapModel? { announcement.knownModel }
 
+    /// The dialect it answered in: `WiFiScanner` speaks `.vens` (iX500, iX100), `IX1500Scanner` `.ssnr` (iX1500).
+    public var wiFiProtocol: ScanSnapModel.WiFiProtocol { announcement.wiFiProtocol }
+
     /// The scanner's IPv4 address as text, for `NetworkTransport(host:)`.
     public var host: String { announcement.ipAddress.map(String.init).joined(separator: ".") }
 
@@ -52,11 +55,18 @@ public enum ScannerDiscovery {
     /// first (for up to `addressTimeout`); if nothing answers there, or another scanner does (the address can
     /// change), it searches the local networks with `browser` and prefers the scanner with the remembered name.
     /// Save the result's `remembered` for next time.
+    ///
+    /// With nothing remembered, only a known model speaking one of `wiFiProtocols` is taken: `.vens` by default,
+    /// for `WiFiScanner`; add `.ssnr` to find an iX1500 too (for `IX1500Scanner`).
     public static func locate(
         remembered: RememberedScanner?, addressTimeout: Duration = .seconds(4), browseTimeout: Duration = .seconds(6),
+        wiFiProtocols: Set<ScanSnapModel.WiFiProtocol> = [.vens],
         transport: @Sendable (String) -> any VENSTransport = { NetworkTransport(host: $0, connectTimeout: .seconds(4)) },
         browser: any ScannerBrowser = BroadcastBrowser()
     ) async throws -> DiscoveredScanner {
+        let usable: @Sendable (DiscoveredScanner) -> Bool = { scanner in
+            scanner.model?.wiFi.map(wiFiProtocols.contains) == true
+        }
         if let remembered, !remembered.host.isEmpty {
             // The whole attempt is capped, connecting included: a moved scanner's old address has no route,
             // and the connection would otherwise wait out its own timeout first.
@@ -71,9 +81,9 @@ public enum ScannerDiscovery {
         }
         let wanted = remembered?.name
         let found = try await browser.browse(timeout: browseTimeout) { scanner in
-            wanted == nil ? scanner.model != nil : scanner.announcement.name == wanted
+            wanted == nil ? usable(scanner) : scanner.announcement.name == wanted
         }
-        if let match = found.first(where: { $0.announcement.name == wanted }) ?? found.first(where: { $0.model != nil }) {
+        if let match = found.first(where: { $0.announcement.name == wanted }) ?? found.first(where: usable) {
             return match
         }
         throw ScannerError.noAnswer
@@ -86,10 +96,11 @@ public enum ScannerDiscovery {
         let deadline = ContinuousClock.now + timeout
         do {
             while ContinuousClock.now < deadline {
-                // The scanner answers a probe without the client's MAC, so none is sent.
-                let probe = VENS.probe(hostIP: socket.localIPv4, hostMAC: [UInt8](repeating: 0, count: 6),
-                                       replyPort: socket.localPort)
-                try? await socket.send(probe)
+                // The scanner answers a probe without the client's MAC, so none is sent. One probe per dialect:
+                // the iX1500 answers only `ssNR`.
+                for probe in VENS.discoveryProbes(hostIP: socket.localIPv4, replyPort: socket.localPort) {
+                    try? await socket.send(probe)
+                }
                 do {
                     let wait = min(interval, max(deadline - ContinuousClock.now, .milliseconds(1)))
                     while let reply = try await socket.receive(timeout: wait) {

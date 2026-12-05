@@ -47,7 +47,7 @@ public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable
 
     /// Opens the first connected ScanSnap with one of `productIDs` (any Fujitsu device if empty) and, if given, at
     /// `locationID`.
-    public static func open(productIDs: [UInt16] = ScanSnapModel.all.flatMap(\.usbProductIDs),
+    public static func open(productIDs: [UInt16] = ScanSnapModel.usb.flatMap(\.usbProductIDs),
                             locationID: UInt32? = nil) throws -> IOUSBHostChannel {
         var found = interfaces()
         defer { for candidate in found { IOObjectRelease(candidate.service) } }

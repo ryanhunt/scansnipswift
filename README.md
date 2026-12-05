@@ -1,7 +1,8 @@
 # scansnipswift
 
 Open-source Swift packages for Fujitsu/Ricoh **ScanSnap** document scanners on iOS, iPadOS and macOS. It has the
-Wi-Fi protocol the iX500 and iX100 share, as pure tested wire formats, a Wi-Fi client that scans from both, a
+Wi-Fi protocol the iX500 and iX100 share, and the iX1500's dialect of it, as pure tested wire formats, a Wi-Fi client
+that scans from the iX500 and iX100, one that puts its own user and tiles on the iX1500's touch panel and scans from them, a
 USB client that scans from both on a Mac and, through a DriverKit driver the app embeds, on an iPad with an
 M-series chip, and the scanner setup ScanSnap Home does: Wi-Fi network, IP address, pairing and automatic
 power-off (see [Configuration and setup](#configuration-and-setup)).
@@ -15,22 +16,24 @@ top.
 > [table](docs/ROADMAP.md#where-each-path-stands) gives what was checked, and when. Until 1.0 the API may change
 > between minor versions (0.1 to 0.2), and shipping on the App Store needs Apple entitlements not yet requested
 > (multicast for broadcast discovery, DriverKit USB for the iPad driver; see the roadmap). The maintainer tests
-> with a **ScanSnap iX500** and a **ScanSnap iX100**, so those are the only models this package aims to support.
-> Other models may be added by people who own them.
+> with a **ScanSnap iX500**, a **ScanSnap iX100** and, over Wi-Fi only, a **ScanSnap iX1500** (since 2026-12-05;
+> see its row below for what is checked), so those are the only models this package aims to support. Other models may
+> be added by people who own them.
 
 ## Supported models
 
 | Model | USB | Wi-Fi | Notes |
 |---|---|---|---|
 | iX500 (the iX500 EE is not yet checked on hardware) | scans both sides with `USBScanner` (macOS; iPadOS through `Drivers/ScanSnipUSBDriver`, checked at 150 and 300 dpi; colour pages are the scanner's JPEGs) | scans both sides with `WiFiScanner.scan(_:includeBacks:)` (checked at 150, 300 and 600 dpi from a Mac and an iPhone; 200 not yet; no blank-page removal at 600) | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
+| iX1500 | not supported yet: `USBScanner` refuses it (its USB ID `159F` is not yet checked on hardware) | `IX1500Scanner` (experimental): adds its own user to the touch panel (`addUser()`), writes its tiles whenever that user is chosen, and scans both sides when Scan is pressed on one (`standby()`; checked at 300 dpi from a Mac, 2026-12-06). Discovery, `readInfo()` (firmware, page counts) and `readStatus()` (who is chosen on the panel) need no registration (checked 2026-12-06). | Duplex sheet feeder with a touch panel. No power-off or Wi-Fi setup yet, and not yet checked from an iPhone or iPad. [Notes](docs/PROTOCOL-iX1500-WiFi.md). |
 | iX100 | scans with `USBScanner` (macOS; iPadOS on M-series iPads through `Drivers/ScanSnipUSBDriver`; ends ScanSnap Cloud's wait first) | scans with `WiFiScanner` (checked from a Mac, an iPhone and an iPad) | One sheet at a time, single-sided, battery. [Notes](docs/PROTOCOL-iX100-WiFi.md). |
 
 ## Packages
 
 | Product | What it does |
 |---|---|
-| `ScanSnipProtocol` | Wire formats only, no I/O: the Wi-Fi protocol of the iX500 and iX100 (`VENS`: discovery, notices, registration, the SCSI tunnel, scan parameters for each model), SCSI sense data, and the model table (`ScanSnapModel`). |
-| `ScanSnipScanner` | Talks to a scanner over Wi-Fi: `ScannerDiscovery.locate` finds it (remembered address, then a broadcast search), `WiFiScanner` scans pages from the iX100 and the iX500, stands by for the Scan button, says who holds the scanner, and reads or sets the iX500's automatic power-off. |
+| `ScanSnipProtocol` | Wire formats only, no I/O: the Wi-Fi protocol of the iX500 and iX100 (`VENS`: discovery, notices, registration, the SCSI tunnel, scan parameters for each model), the iX1500's `ssNR` dialect (`SSNR`: framing, registration and pairing, the touch panel's users and profiles as JSON), SCSI sense data, and the model table (`ScanSnapModel`). |
+| `ScanSnipScanner` | Talks to a scanner over Wi-Fi: `ScannerDiscovery.locate` finds it (remembered address, then a broadcast search), `WiFiScanner` scans pages from the iX100 and the iX500, stands by for the Scan button, says who holds the scanner, and reads or sets the iX500's automatic power-off. `IX1500Scanner` is the iX1500's client: its own panel user and tiles, Scan from those tiles, firmware and page counts, and who is chosen on the panel. Discovery finds all three models; `DiscoveredScanner.wiFiProtocol` says which client to use. |
 | `ScanSnipUSB` | Talks to a scanner over USB: `IOUSBHostChannel` opens it with Apple's IOUSBHost (macOS, no driver, no libusb), `DriverKitChannel` through the ScanSnip driver extension (iPadOS, M-series iPads), `USBScanner` scans pages in colour, grey (the scanner's own) or black and white (made from grey on the device), and reads the scanner's limits (`readInfo().limits`: resolutions, largest page, colour modes). On the iX500 it scans both sides of each sheet as ScanSnap Home does, colour pages as the scanner's own JPEGs. It stands by for the Scan button (`standby(scanOnButton:)`, reading the hardware status as ScanSnap Home does; a 3 s hold scans an iX500 as a long page). It also does the scanner's setup over USB: reading the Wi-Fi settings, joining a network, DHCP or a fixed address, pairing, automatic power-off. |
 | `ScanSnipMetadata` | Optional: `ScanProvenance` writes where and how a page was scanned (scanner, firmware, date and time, resolution, size, colour, side) into JPEG, PNG and TIFF pages without re-encoding them, and into a `PDFDocument` the app made. |
 | `ScanSnipHomeImages` | Optional, macOS only: pictures of each model from the user's installed ScanSnap Home (`ScanSnapHomeImages`): the list icon and the larger picture as `NSImage`s, and the picture's PNG file path. They are PFU's artwork, so this package ships none; with Home not installed every lookup gives nil, and apps should keep their own picture for that. |
@@ -219,6 +222,35 @@ Things worth knowing (details in [docs/PROTOCOL-iX500-WiFi.md](docs/PROTOCOL-iX5
 - **Feed only a loaded sheet.** The iX100's hardware status shows a sheet at the slot (byte 3) before it is
   loaded (byte 2, `VENS.iX100SheetReady`); `WiFiScanner` waits for the second, as the iOS app does.
 
+### The iX1500 (experimental)
+
+The iX1500 decides on its touch panel which computer gets Scan: each computer is a user there with its own tiles, and
+the scanner keeps only the chosen user's tiles. `IX1500Scanner` adds a user of its own once, then stands by as it.
+
+```swift
+let scanner = try await ScannerDiscovery.locate(remembered: savedScanner, wiFiProtocols: [.vens, .ssnr])
+guard scanner.wiFiProtocol == .ssnr else { /* an iX500 or iX100: use WiFiScanner */ return }
+let transport = NetworkTransport(host: scanner.host)
+
+// Who is chosen on the panel, the users it lists, and firmware and page counts: no registration needed.
+let status = try await IX1500Scanner(transport: transport).readStatus()
+print(status.chosenUser?.name ?? "nobody", status.users.map(\.name))
+
+// Once: a user of our own (keep the identity, e.g. in the keychain or app support, and reuse it).
+let identity = IX1500Scanner.Identity.generate(name: "My App", colorID: 8)
+let tile = SSNR.PanelProfile(id: myTileID, name: "My App", iconID: 78)   // 66 to 91 are the letters A to Z
+let client = IX1500Scanner(transport: transport, configuration: .init(identity: identity, profiles: [tile]))
+_ = try await client.addUser()
+// Then: choose the user on the panel; Scan on its tile scans here.
+for try await event in await client.standby() {
+    if case .page(let page) = event { try page.data.write(to: folder.appendingPathComponent("page-\(page.index).jpg")) }
+}
+```
+
+Quit ScanSnap Home before `addUser()`: the scanner pairs with one computer at a time. `WiFiScanner` refuses an
+iX1500 (`ScannerError.unsupportedModel`), and so do `scansnip scan`, `listen`, `power-off` and `wifi-setup`; `scansnip
+discover`, `info` and `owner` take it, and `scansnip ix1500 add-user` and `ix1500 listen` drive `IX1500Scanner`.
+
 ## Configuration and setup
 
 Two kinds of setting: the client's own (timeouts, ports it listens on, how it registers), which live in your app
@@ -293,7 +325,9 @@ The scanner's own ports are fixed (`VENS`): discovery and heartbeats on UDP **52
 | Rejoin the current network | | `USBScanner.reapplyNetwork()`, `scansnip usb wifi --reapply` | iX500 and iX100 (2026-11-30) |
 | Join another network | the network list in the read | `USBScanner.joinNetwork(ssid:passphrase:)`, `scansnip usb wifi --join` | iX500 (2026-11-30); not the iX100 |
 | IP address: DHCP or fixed | `addresses` in the read | `USBScanner.setAddressing(_:allowingOtherSubnet:)`, `scansnip usb wifi --dhcp`, `--fixed … --netmask … --gateway …` | iX500 (2026-12-03); not the iX100 |
-| Automatic power-off | `WiFiScanner.readPowerOff()`, `USBScanner.readPowerOff()` | `setPowerOff(_:)` on either (1, 2, 4, 8 h or never), `scansnip power-off --set`, `scansnip usb power-off --set` | iX500 over Wi-Fi and USB (2026-12-03); not the iX100 |
+| Automatic power-off | `WiFiScanner.readPowerOff()`, `USBScanner.readPowerOff()` | `setPowerOff(_:)` on either (1, 2, 4, 8 h or never), `scansnip power-off --set`, `scansnip usb power-off --set` | iX500 over Wi-Fi and USB (2026-12-03); not the iX100. The iX1500 closed the connection on the Wi-Fi read (2026-12-06), so it is refused there |
+| iX1500 touch-panel users | `IX1500Scanner.readStatus()`, `scansnip owner` (names only; the profile list also holds ScanSnap Cloud tokens, never kept) | `IX1500Scanner.addUser()`, `scansnip ix1500 add-user`; removing a user is not supported yet | iX1500 (2026-12-06) |
+| iX1500 tiles (profiles) | | written by `IX1500Scanner.standby()` whenever its user is chosen: name, icon (66-91 letters), user and tile colours 1-8 | iX1500 (2026-12-06) |
 | Paired computers (host table) | `USBScanner.readHostTable()`, `scansnip usb hosts` | `pair(hostID:)`, `unpairAll()`, `replaceHosts(with:)`, `scansnip usb hosts --pair`, `--unpair-all` | iX500 (2026-11-30 to 12-01) |
 | Scanner name | in the read (`[system] ScannerName`) | `USBScanner.rename(to:)`, `restoreFactoryName()`, `scansnip usb rename <name>`, `--factory` | iX500 and iX100, `--factory` on both (2026-12-05) |
 | Scanner password | in the read (`password`) | not yet: Home sends it in the same write (`0x1002`), captured | — |
