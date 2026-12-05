@@ -1,0 +1,177 @@
+# ScanSnap iX1500 Wi-Fi protocol
+
+Observed by scansnipswift on 2026-12-05 and 2026-12-06 with an iX1500 (INQUIRY revision `AB00`) on a home Wi-Fi
+network. scansnipswift does not speak this protocol yet; these are notes for adding it, and for putting our own
+profiles on the scanner's touch panel. Sources:
+
+- a read-only request from a Mac: discovery, device name (`0x13`) and the profile list (`0x41` sub `0x0100`), with
+  no registration;
+- a capture of ScanSnap Home for macOS adding the scanner over Wi-Fi, recorded with `tcpdump` on the Mac. The first
+  attempt failed because the scanner's own settings screen was open; the second, after closing it, worked.
+
+The captures stay private; only the facts below were taken from them.
+
+Read [ScanSnack's iX1500 notes](https://github.com/elte0/scansnack/blob/main/docs/protocol-ix1500.md) (MIT) first.
+They give the framing (`u32 length | "ssNR"`, a 32-byte client header, a 16-byte server header and greeting),
+discovery, registration (`0x11`), the JSON call (`0x41`), the SCSI tunnel, the scan sequence and the touch panel's
+Scan notice, all checked by ScanSnack on its own iX1500. This file lists what we saw and where it differs.
+Everything here is from one scanner over two days and is not yet checked again.
+
+## What the touch panel shows
+
+The panel's tiles are the scanner's **profile list**: JSON that computers read with sub `0x0100` and write back
+whole with sub `0x0110`. The panel draws them; a client cannot draw on the screen or change its layout. Each profile
+names its owner (`user_id`, `user_name`, `host_address`), so the panel can show one computer's profiles at a time.
+
+| Field | Seen | Note |
+|---|---|---|
+| `prof_id` | 32 hex characters | new for each profile Home creates |
+| `user_id` | 32 hex characters | the owner: the `current_user_id` the owner announces in sub `0x0210` |
+| `user_name` | the computer's name | empty in one group, probably a phone or the default |
+| `host_address` | the owner's IP, or empty | empty for the Scan to Cloud profiles |
+| `prof_name`, `prof_desc` | text | the tile's label and a description |
+| `disp_order` | 1, 2, ... | the order on the panel, across all owners |
+| `icon_id` | numbers | from the scanner's own set: 1 ScanSnap Home, 2 Business Cards, 3 Scan to Email, 7 Scan to Folder, 12 Photo Album, 21 Scan to Cloud, 24 Receipts |
+| `color_id` | 1, 2, 4 | one per owner on this scanner, so possibly the owner's colour rather than the tile's |
+| `prof_type` | 0, or 1 for Scan to Cloud | |
+| `classification_type` | 1, 2, 3, 4, 6 | 6 for automatic document types, 2 cards, 3 receipts, 4 photos, 1 others |
+| `scan_info` | one entry per document type | `doc_type` (`document`, `card`, `receipt`, `photo`, `unclassified`), `color_mode`, `resolution`, `paper_handling` (`both`, `single`), each with its `_select` list, and `service_name` |
+| `scloud_info` | object or `null` | ScanSnap Cloud: `access_token`, `refresh_token`, `username`, `password`, `api_url`, `auth_url`, `notify_url`, `isCloudEnabled` |
+| `feed`, `feed_select`, `use_default`, `sdk_prof`, `operate_limit`, `scan_limit`, `prof_revision` | as in ScanSnack's template | |
+
+## Which tile was tapped (2026-12-06)
+
+From a capture of ScanSnap Home for macOS adding two profiles, scanning, and deleting them on a factory-reset
+scanner:
+
+1. **Scan on the panel** sends the 48-byte notice to the host port (55265) three times, 0.5 s apart, as ScanSnack
+   describes: u32 at 8 is `1`, byte 16 a counter, the scanner's IP and MAC at 20-29. `C2` byte 4 reads `01` for
+   one poll at the same moment.
+2. **Home then asks which profile with sub `0x0200`** (no body). The reply is `{"profiles": [<one profile>],
+   "version": 3}`: the tile shown on the panel, with every field a `0x0100` profile has. This is how a host learns
+   the tapped tile. Not in ScanSnack's notes.
+3. Home read `0x0100` and scanned (`D5` ...), without sending `0x0610` first.
+
+The `0x0200` reply named Capture test A although Home's last `0x0810`, 23 s earlier, had named Capture Test B,
+so it reports the panel's own choice, not the host's. Choosing a tile on the panel sent nothing over the network
+(no notice, no `C2` change): a host learns it only by asking `0x0200` after the Scan notice.
+
+**A scan started from Home's window** (the other three scans) is `0x0810` naming the profile, `0x0100`, `0x0610`
+with the same `prof_id`, then `D5` ...; no notice comes from the scanner.
+
+**Home tells the panel which tile to show with sub `0x0810`:** `{"version": 1, "prof_id": <id>, "req_mode": 1}`,
+answered with status 0. Home sent it after adding a profile (naming the new one), after deleting (naming
+ScanSnap Home), and each time a profile was chosen before a scan. So a host can put its own tile in front.
+
+**The `0x0110` write on a reset scanner** carries `conn_user` (`users` and `select`, sent back as read), `version`
+3 and the whole profile list. Adding a profile appended it at the next `disp_order` with `prof_revision` 1; deleting
+one removed it and renumbered `disp_order` from 1. Each write was followed by three notices to UDP 53220 (u32 at
+8 is `0x30`, byte 16 the same counter as the Scan notice), then `0x0810`, `0x0100`, `0x12` and `0x11` with
+flag 0. Home sent `0x12` and `0x11` with flag 5 before each write, so writes go in the pairing state, as ScanSnack
+found.
+
+**Icons:** the letter icons A and B are `icon_id` 66 and 67. Home's picker offers 100 icons (pictures, then 0-9,
+then A-Z); the picker's order does not match the numbers (Photo Album is 12, Scan to Cloud 21, Receipts 24).
+
+**Profile settings:** Home wrote `paper_handling` `single` and `color_mode` `color` for a profile set to simplex
+and colour, and `both` and `auto` for the defaults. Home's file format, title and save folder are not in the
+profile. The `E9` and `D4` blocks Home sent were the same for both profiles (colour, both sides, automatic), so
+Home applies those settings on the computer.
+
+**`scloud_info` is handed to anyone.** Sub `0x0100` answered a client that had not registered or paired, so if a
+profile were set up for ScanSnap Cloud, its tokens and password would go to anyone on the network who asks. On this
+scanner they were empty and cloud was off. Never log a `0x0100` reply as it is.
+
+## Differences from ScanSnack's notes
+
+- **The profile list is version 3, and the user list is not always there.** Before a factory reset the `0x0100`
+  reply was `{"profiles": [...], "version": 3}` with no `conn_user` (ScanSnack's open question 13, its issue #19),
+  so ScanSnack's write, which needs `conn_user.select`, would fail. After a factory reset and adding the scanner
+  to ScanSnap Home on one Mac (2026-12-06) the reply had `conn_user` again: `select` is `{"id": <host ID>, "kind":
+  1}`, and `users` holds one entry (`app_ver` 1, `color_id` 1, `host_id` 16 hex characters, `icon_id` 9, `name`
+  the computer's name, `prof_stat` 1, `scloud_user` empty). Why the list was missing before is not known (perhaps
+  no computer was selected on the panel). The user's `host_id` is not part of its profiles' `user_id`; the
+  profiles' `user_name` is the user's `name`.
+- **A reset scanner added to Home holds five profiles**: ScanSnap Home, Scan to Folder, Scan to Email, Business
+  Cards and Receipts (icons 1, 7, 3, 2, 24, colour 1). Unlike the earlier add, no Scan to Cloud profile.
+- **The write is the whole list with ours appended** (sub `0x0110`, body `{"version": 3, "profiles": [...]}`):
+  Home read 24 profiles and sent back all 24 unchanged and in the same order, with six of its own at `disp_order`
+  25-30 under a new `user_id`. It ended with exactly 30 profiles; whether 30 is the scanner's limit is not checked.
+- **Sub `0x0410` cancels pairing** (probably): sent with the same JSON as `0x0210` 0.7 s after a pairing
+  registration, when the panel was busy, then `0x12`. Not in ScanSnack's notes.
+- **Home did not finish pairing with `0x11` flag 0**, which ScanSnack sends after writing profiles. Home's ending was
+  `0x30`, `0x12`, `0x30`, then `0x0210` and `C2` reads.
+- The `0x11` reply was 20 bytes with `01000000` at offset 12 and four zero bytes, in both attempts.
+
+## Adding the scanner (ScanSnap Home for macOS)
+
+1. **Search:** three probes (`VENS` flag 0x0010, `ssNR` 0x0100, `V2ss` 0x1000) to the broadcast address from UDP
+   55264, three times 0.5 s apart. The scanner answers each round with its 144-byte `ssNR` reply. No Bonjour.
+2. **Scan channel** (TCP 53218): INQUIRY, INQUIRY page `F0`, `E7`, one `C2`.
+3. **Control channel** (TCP 53219, one connection per command): `0x13` (device name), `0x0100`, `0x30` (answered
+   `3`), `0x11` with flag 5 (pair) and host port 55265.
+4. **First attempt, settings screen open:** `0x30` again, then sub `0x0410`, then `0x12`. Home showed setup as
+   failed. The `C2` read before it had byte 16 `d0` and byte 20 `80`; in the second attempt they were `80` and `00`,
+   so `d0` may mean the panel is busy (not checked).
+5. **Second attempt, panel idle:** `0x13`, `0x0100`, `0x30`, `0x11` flag 5, sub `0x0210` (announce:
+   `host_address`, `function_level` 2, `current_user_id`, `host_port` 55265, `version` 1), `0x0100`, then the
+   `0x0110` write.
+6. **During the write** the scanner sent three 48-byte `ssNR` notices to UDP 53220 (u32 at 8 `0x30`; byte 16 `04`,
+   a counter, as the later capture showed), with its IP and MAC at 20-29 (perhaps the panel taking the new list). The write's acknowledgement came
+   about 3.6 s after it was sent.
+7. Then three `D9` reads on new scan connections (32 bytes: one value three times, then zeros; meaning unknown),
+   the 12-byte heartbeat replies on UDP 52217, `0x30`, `0x12`, `0x30`, a `0x0210` about 10 s later, and `C2` reads.
+
+## Adding a user and profile of our own (2026-12-06)
+
+With ScanSnap Home quit and the scanner idle (`C2` byte 16 `80`), a script on a Mac added a "ScanSnip" user and
+one profile, with its own locally administered MAC and host ID (the MAC shifted left 16 bits, as Home makes its
+own), a new `user_id` and host port 55266:
+
+1. Scan channel opened as Home does (INQUIRY, page `F0`, `E7`, `C2`); `0x13`; `0x0100`, kept as a backup; `0x30`.
+2. `0x12`, then `0x11` with flag 5: answered `01000000`, and `C2` byte 16 went to `e1` (pairing).
+3. `0x0210` with our `user_id` and port; `0x0100` again; `0x0110` with the user list plus our entry (`icon_id` 9,
+   `color_id` 2), `select` sent back unchanged, and the profile list plus ours (Home's document template,
+   `icon_id` 68, `disp_order` 6). Acknowledged with status 0 after 1.8 s.
+4. `0x30`, `0x12`, `0x11` with flag 0: answered `01000000`, and `C2` byte 16 went back to `80`.
+
+The next `0x0100` listed both users and all six profiles, with `select` unchanged. A host that is not selected on
+the panel can write the list, and the scanner leaves pairing after `0x11` flag 0 even though that host is not the
+selected one. The panel showed the new tile as a red letter C: `icon_id` 68 is C (so the letters run A = 66
+onwards) and `color_id` 2 is red.
+
+## Standing by as our own user, and scanning from its tile (2026-12-06)
+
+`IX1500Scanner` (`scansnip ix1500 listen`) connects as the user added above and scanned a marked slip from its tile:
+both sides, 300 dpi colour JPEG, upright, 2608 × 1408.
+
+- **The scanner keeps only the chosen user's profiles.** `0x0100` returns the profiles of the user chosen on the
+  panel, and `conn_user` lists every user. Choosing another user on the panel empties the list; the panel shows
+  "Waiting for the user [name] to connect..." until that user's host connects and writes its profiles, and after
+  some time "The device is not responding". ScanSnap Home wrote its five back as soon as it connected. A tile
+  written for a user is therefore lost at the next switch unless its host writes it again: the client must keep
+  its own profiles and write them whenever its user is chosen.
+- **That write needs the pairing registration.** `0x0110` while plainly connected (after `0x11` flag 0) was
+  refused with a 20-byte reply; the same write between `0x11` flag 5 and flag 0 (step 2 to 4 above) was taken.
+  `IX1500Scanner` writes back every user the scanner lists, with its own profiles replacing any of its own.
+- **Noticing the switch.** Once, the host got notice kind `0x11` to its host port right after its user was chosen;
+  another time nothing came. `IX1500Scanner` reads `0x0100` every 2 s and on any `C2` change, and connects again
+  (registration, then the write) when `select.id` becomes its host ID.
+- **Registering while another user is chosen is accepted** (`01000000`), but the panel greys out Scan until the
+  chosen user's host connects.
+- **The Scan notice and scan** went as for ScanSnap Home: notice kind 1, `0x0200` named our profile, then Home's
+  `D5` ... `D6` sequence on the polling connection.
+- **`0x0410` is not needed to leave.** A first run sent it on quitting, as Home does; the profiles were found gone
+  afterwards, which the panel switch explains, but the client now sends only `0x12`.
+
+## Open questions
+
+1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.
+2. Whether 30 profiles is the limit, and what the scanner answers to a 31st.
+3. The other `icon_id` numbers (A = 66, B = 67, C = 68 seen, so Z is probably 91; not checked), and whether
+   `color_id` belongs to the computer: every profile this Mac owns has colour 1, and Home offers no colour choice.
+4. The UDP 53220 notice (u32 at 8 `0x30`) and the `D9` reply; `C2` byte 16 (`80` before connecting, `e0`
+   connected, `e1` pairing, `d0` while the panel's settings screen was open) and byte 20.
+5. What `prof_desc` holds: 48 characters in every profile seen.
+6. How long the panel waits for a chosen user's host before "The device is not responding", and what reliably
+   tells a host its user was chosen (notice `0x11` came once; `C2` bytes beyond 16 not yet compared).

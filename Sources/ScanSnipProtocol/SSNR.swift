@@ -1,0 +1,444 @@
+/// Wire format of the ScanSnap iX1500's Wi-Fi protocol ("ssNR"). Pure values and functions, no I/O.
+///
+/// Layouts from elte0/scansnack (`docs/protocol-ix1500.md`, commit cf3464f, MIT) and from our captures of
+/// ScanSnap Home for macOS (docs/PROTOCOL-iX1500-WiFi.md). It is the iX500's `VENS` protocol with its own magic,
+/// the host's IP in the scan channel's frames, pairing with a host ID, and JSON calls for the touch panel's
+/// profiles. The scan channel takes the iX500's commands (`VENS.Command`, `VENS.readImageCommand`).
+///
+/// Channels (the same ports as `VENS`):
+/// - UDP 52217 on the scanner: discovery and heartbeat (`probe`).
+/// - TCP 53219: control, one connection per command (`ControlCommand`, `JSONCall`).
+/// - TCP 53218: the SCSI tunnel (`scsiFrame`, `scsiReply(frame:)`).
+/// - UDP on the host: the Scan button at the port the host announces (`Notice`); profile-list changes at 53220.
+public enum SSNR {
+    public static let magic: [UInt8] = Array("ssNR".utf8)
+
+    /// The port ScanSnap Home announces for the Scan button. Use another for a second client on the same computer.
+    public static let homeHostPort: UInt16 = 55265
+    /// The heartbeat's flag (ScanSnap Home sends it about every 0.5 s with sequence 1).
+    public static let heartbeatFlag: UInt16 = 0x1000
+    /// The flag of the discovery probe the iX1500 answers by unicast.
+    public static let discoveryFlag: UInt16 = 0x0100
+
+    /// Control-channel commands. Each gets its own connection to `VENS.controlPort`; send it when the 16-byte
+    /// greeting arrives.
+    public enum ControlCommand: UInt32, Sendable {
+        /// A SCSI command on the scan channel.
+        case scsi = 0x01
+        /// Register this host (`registrationBody`): to pair (write profiles) or to connect (scan).
+        case register = 0x11
+        /// Sent by ScanSnap Home before each registration and on quitting, with 1 in the frame's extra field.
+        /// It does not always answer. Meaning unknown.
+        case cancel = 0x12
+        /// The scanner's name: 64 bytes after the 16-byte header.
+        case name = 0x13
+        /// A status word after the header (3 seen; meaning unknown).
+        case status = 0x30
+        /// A JSON call (`JSONCall`, `jsonBody`).
+        case json = 0x41
+    }
+
+    /// Sub-commands of `ControlCommand.json`.
+    public enum JSONCall: UInt16, Sendable {
+        /// Read the users (`conn_user`) and profiles; no body.
+        case readProfiles = 0x0100
+        /// Write the chosen user's profiles (with `conn_user`, as `profileWriteJSON` lays it out). ScanSnap Home
+        /// sends it while connected, after each profile edit; it is also how a new user is added, while pairing.
+        case writeProfiles = 0x0110
+        /// Read the profile shown on the touch panel, as `{"profiles": [one], "version": 3}`; no body. ScanSnap
+        /// Home asks it after the Scan-button notice to learn which tile was used.
+        case panelProfile = 0x0200
+        /// Announce this host (`announceJSON`); ScanSnap Home repeats it about every 10 s.
+        case announce = 0x0210
+        /// The announce's JSON, sent by ScanSnap Home on quitting and to cancel a pairing.
+        case leave = 0x0410
+        /// Select a profile before a scan started on the computer: `{"version": 1, "prof_id": ...}`.
+        case selectProfile = 0x0610
+        /// Show a profile on the touch panel: `{"version": 1, "prof_id": ..., "req_mode": 1}`.
+        case showProfile = 0x0810
+    }
+
+    /// A frame from this host: `u32 length | ssNR | u32 command | u32 0 | 6 B MAC | u16 0 | 4 B extra | u32 0 | body`.
+    /// `extra` is the host's IPv4 address on the scan channel, 1 for `cancel`, otherwise zero.
+    public static func clientFrame(command: UInt32, mac: [UInt8], extra: [UInt8] = [0, 0, 0, 0],
+                                   body: [UInt8] = []) -> [UInt8] {
+        precondition(mac.count == 6 && extra.count == 4, "A MAC is 6 bytes, the extra field 4")
+        return VENS.bigEndian(UInt32(VENS.clientHeaderLength + body.count)) + magic + VENS.bigEndian(command)
+            + VENS.bigEndian(UInt32(0)) + mac + [0, 0] + extra + VENS.bigEndian(UInt32(0)) + body
+    }
+
+    /// The total length of a frame from the scanner, read from its first 8 bytes (`u32 length | ssNR`).
+    public static func frameLength(header: some Collection<UInt8>) throws(VENSError) -> Int {
+        let head = Array(header.prefix(8))
+        guard head.count == 8 else { throw .truncated(expected: 8, actual: head.count) }
+        guard Array(head[4..<8]) == magic else { throw .badMagic }
+        let length = Int(VENS.readUInt32(head, at: 0))
+        guard (VENS.serverHeaderLength...VENS.maximumFrameLength).contains(length) else { throw .badLength(length) }
+        return length
+    }
+
+    /// A SCSI command for the scan channel, as `VENS.scsiFrame` lays it out, with the host's IPv4 address in the
+    /// extra field.
+    public static func scsiFrame(mac: [UInt8], hostIP: [UInt8], cdb: [UInt8], output: [UInt8] = [],
+                                 inputLength: Int = 0) -> [UInt8] {
+        precondition(cdb.count <= 16, "A CDB is at most 16 bytes")
+        let header = VENS.bigEndian(UInt32(cdb.count)) + VENS.bigEndian(UInt32(inputLength))
+            + VENS.bigEndian(UInt32(output.count)) + VENS.bigEndian(UInt32(0))
+        return clientFrame(command: ControlCommand.scsi.rawValue, mac: mac, extra: hostIP,
+                           body: header + cdb + [UInt8](repeating: 0, count: 16 - cdb.count) + output)
+    }
+
+    /// The scanner's answer on the scan channel: SCSI status at 12, data from 40.
+    public static func scsiReply(frame: [UInt8]) throws(VENSError) -> VENS.SCSIReply {
+        guard frame.count >= VENS.scsiReplyHeaderLength else {
+            throw .truncated(expected: VENS.scsiReplyHeaderLength, actual: frame.count)
+        }
+        guard Array(frame[4..<8]) == magic else { throw .badMagic }
+        return VENS.SCSIReply(status: VENS.readUInt32(frame, at: 12), data: Array(frame[VENS.scsiReplyHeaderLength...]))
+    }
+
+    /// Hardware status as ScanSnap Home asks the iX1500 for it: 0x30 bytes back. Bytes 3 and 4 are the iX500's
+    /// (`VENS.hopperHasPaper`, `VENS.scanButton`); byte 16 is `PanelState`.
+    public static let hardwareStatus: [UInt8] = [0xC2, 0, 0, 0, 0, 0, 0, 0, 0x30, 0]
+
+    /// Hardware status byte 16.
+    public enum PanelState: Sendable, Equatable {
+        /// `80`: no host connected.
+        case idle
+        /// `e0`: a host connected.
+        case connected
+        /// `e1`: a host is pairing (writing profiles).
+        case pairing
+        /// Anything else; `d0` was seen while the panel's settings screen was open.
+        case other(UInt8)
+
+        public init(status: [UInt8]) {
+            switch status.count > 16 ? status[16] : 0 {
+            case 0x80: self = .idle
+            case 0xE0: self = .connected
+            case 0xE1: self = .pairing
+            case let byte: self = .other(byte)
+            }
+        }
+    }
+
+    /// The host ID a registration carries: the MAC shifted left 16 bits, as ScanSnap Home makes its own.
+    public static func hostID(mac: [UInt8]) -> [UInt8] {
+        precondition(mac.count == 6, "A MAC address is 6 bytes")
+        return mac + [0, 0]
+    }
+
+    // MARK: Registration
+
+    public enum RegistrationMode: UInt32, Sendable {
+        /// Connect to scan. Refused unless this host's user is the one chosen on the touch panel.
+        case connect = 0
+        /// Pair, to write the profile list. End it with `connect` (ScanSnap Home's way), or with `JSONCall.leave`.
+        case pair = 5
+    }
+
+    /// The local date and time a registration carries.
+    public struct Timestamp: Sendable, Equatable {
+        public var year, month, day, hour, minute, second: Int
+        /// Seconds east of UTC.
+        public var utcOffset: Int
+
+        public init(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int, utcOffset: Int) {
+            (self.year, self.month, self.day, self.hour, self.minute, self.second) = (year, month, day, hour, minute, second)
+            self.utcOffset = utcOffset
+        }
+    }
+
+    /// The 352-byte body of `ControlCommand.register`: `01 00 1e 00`, mode at 4, the host's IPv4 address at 12, its
+    /// port at 18, the local time at 68 (`u16 year`, then month, day, hour, minute and second, one byte each), the
+    /// host ID at 76 and the time zone bias (`-utcOffset`, `i32`) at 84. Byte for byte as ScanSnap Home sends it.
+    public static func registrationBody(_ mode: RegistrationMode, hostIP: [UInt8], hostPort: UInt16,
+                                        hostID: [UInt8], time: Timestamp) -> [UInt8] {
+        precondition(hostIP.count == 4 && hostID.count == 8, "An IPv4 address is 4 bytes, a host ID 8")
+        var body = [UInt8](repeating: 0, count: 352)
+        body.replaceSubrange(0..<4, with: [0x01, 0x00, 0x1E, 0x00])
+        body.replaceSubrange(4..<8, with: VENS.bigEndian(mode.rawValue))
+        body.replaceSubrange(12..<16, with: hostIP)
+        body.replaceSubrange(18..<20, with: VENS.bigEndian(hostPort))
+        body.replaceSubrange(68..<70, with: VENS.bigEndian(UInt16(time.year)))
+        body.replaceSubrange(70..<75, with: [time.month, time.day, time.hour, time.minute, time.second].map { UInt8($0) })
+        body.replaceSubrange(76..<84, with: hostID)
+        body.replaceSubrange(84..<88, with: VENS.bigEndian(Int32(-time.utcOffset)))
+        return body
+    }
+
+    /// The answer to a registration (u32 at 12). ScanSnap Home's were `01000000`.
+    public enum RegistrationResult: Sendable, Equatable {
+        case accepted
+        /// `fffffff9`: this host's user is not the one chosen on the touch panel (ScanSnack's notes).
+        case notChosenOnPanel
+        /// `fffffffc`: the scanner is still pairing (ScanSnack's notes).
+        case pairing
+        case refused(UInt32)
+
+        public init(frame: [UInt8]) {
+            let status = frame.count >= 16 ? VENS.readUInt32(frame, at: 12) : 0xFFFF_FFFF
+            switch status {
+            case 0xFFFF_FFF9: self = .notChosenOnPanel
+            case 0xFFFF_FFFC: self = .pairing
+            case let value where value & 0x8000_0000 != 0: self = .refused(value)
+            default: self = .accepted
+            }
+        }
+    }
+
+    // MARK: JSON calls
+
+    /// The body of `ControlCommand.json`: `u32 length of the rest | u16 call | 10 B zero | u32 LE JSON length | JSON`.
+    public static func jsonBody(_ call: JSONCall, json: [UInt8] = []) -> [UInt8] {
+        let count = UInt32(json.count)
+        let rest = VENS.bigEndian(call.rawValue) + [UInt8](repeating: 0, count: 10)
+            + [UInt8(count & 0xFF), UInt8(count >> 8 & 0xFF), UInt8(count >> 16 & 0xFF), UInt8(count >> 24)] + json
+        return VENS.bigEndian(UInt32(rest.count)) + rest
+    }
+
+    /// The answer to a JSON call: the 16-byte header, then the body's layout. With no JSON it is an
+    /// acknowledgement, whose status (0 for done) is the u32 at 24.
+    public struct JSONReply: Sendable, Equatable {
+        public let call: UInt16
+        /// The JSON, or nil for an acknowledgement.
+        public let json: [UInt8]?
+        public let status: UInt32
+
+        public init(frame: [UInt8]) throws(VENSError) {
+            guard frame.count >= 36 else { throw .truncated(expected: 36, actual: frame.count) }
+            guard Array(frame[4..<8]) == magic else { throw .badMagic }
+            call = VENS.readUInt16(frame, at: 20)
+            status = VENS.readUInt32(frame, at: 24)
+            let count = Int(frame[32]) | Int(frame[33]) << 8 | Int(frame[34]) << 16 | Int(frame[35]) << 24
+            guard count > 0 else {
+                json = nil
+                return
+            }
+            guard frame.count >= 36 + count else { throw .truncated(expected: 36 + count, actual: frame.count) }
+            json = Array(frame[36..<36 + count])
+        }
+    }
+
+    /// `JSONCall.announce`'s (and `leave`'s) JSON, laid out as ScanSnap Home writes it.
+    public static func announceJSON(hostAddress: String, userID: String, hostPort: UInt16) -> [UInt8] {
+        Array("""
+        {
+          "host_address" : "\(hostAddress)",
+          "function_level" : 2,
+          "current_user_id" : "\(userID)",
+          "host_port" : \(hostPort),
+          "version" : 1
+        }
+        """.utf8)
+    }
+
+    /// A profile from `JSONCall.readProfiles` or `panelProfile`: the fields this package uses. The scanner keeps
+    /// more (scan settings, description, cloud settings); write the list back from the scanner's own JSON.
+    public struct Profile: Sendable, Equatable, Decodable {
+        public let id: String
+        public let name: String
+        /// The owner: the `current_user_id` its host announces.
+        public let userID: String
+        public let userName: String?
+        public let iconID: Int?
+        public let colorID: Int?
+        public let displayOrder: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case id = "prof_id", name = "prof_name", userID = "user_id", userName = "user_name", iconID = "icon_id"
+            case colorID = "color_id", displayOrder = "disp_order"
+        }
+    }
+
+    /// The profile list's outline, as `readProfiles` and `panelProfile` return it.
+    public struct ProfileList: Sendable, Equatable, Decodable {
+        public let profiles: [Profile]
+        public let version: Int?
+        /// The users on the panel and which one is chosen (`readProfiles` only).
+        public let users: Users?
+
+        enum CodingKeys: String, CodingKey {
+            case profiles, version, users = "conn_user"
+        }
+
+        public struct Users: Sendable, Equatable, Decodable {
+            public let select: Selection?
+            public let users: [User]
+        }
+
+        /// The chosen user: `id` is its host ID as 16 lowercase hexadecimal digits.
+        public struct Selection: Sendable, Equatable, Decodable {
+            public let id: String
+            public let kind: Int?
+        }
+
+        public struct User: Sendable, Equatable, Decodable {
+            public let name: String
+            public let hostID: String
+
+            enum CodingKeys: String, CodingKey {
+                case name, hostID = "host_id"
+            }
+        }
+    }
+
+    /// A host ID as the profile list writes it: 16 lowercase hexadecimal digits.
+    public static func hostIDText(mac: [UInt8]) -> String {
+        hostID(mac: mac).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// A profile this host puts on the touch panel.
+    public struct PanelProfile: Sendable, Equatable {
+        /// 32 uppercase hexadecimal digits; keep it the same across writes.
+        public var id: String
+        public var name: String
+        /// The tile's picture: 1 ScanSnap Home, 2 business cards, 3 email, 7 folder, 24 receipts, 66 to 91 the
+        /// letters A to Z (68 is C).
+        public var iconID: Int
+        /// The description under the tile, up to 48 characters.
+        public var description: String
+
+        public init(id: String, name: String, iconID: Int, description: String = "") {
+            self.id = id
+            self.name = name
+            self.iconID = iconID
+            self.description = description
+        }
+    }
+
+    /// `JSONCall.writeProfiles`' JSON for one user: the user (as `conn_user`, with the current selection) and its
+    /// profiles, laid out as ScanSnap Home writes it. The settings are the Healthcare template's that ScanSnap Home
+    /// wrote for a new profile (automatic colour and resolution, both sides); the computer applies its own settings.
+    public static func profileWriteJSON(userName: String, userID: String, hostID: String, colorID: Int,
+                                        hostAddress: String, selection: ProfileList.Selection,
+                                        profiles: [PanelProfile]) -> [UInt8] {
+        func quoted(_ text: String) -> String {
+            var out = "\""
+            for scalar in text.unicodeScalars {
+                switch scalar {
+                case "\"": out += "\\\""
+                case "\\": out += "\\\\"
+                case _ where scalar.value < 0x20: out += String(format: "\\u%04x", scalar.value)
+                default: out.unicodeScalars.append(scalar)
+                }
+            }
+            return out + "\""
+        }
+        let entries = profiles.enumerated().map { index, profile in
+            """
+                {
+                  "scan_info" : [
+                    {
+                      "service_name" : "",
+                      "paper_handling" : "both",
+                      "doc_type" : "document",
+                      "resolution" : "auto",
+                      "color_mode_select" : [ "auto", "color", "gray", "monochrome" ],
+                      "long_page" : true,
+                      "paper_handling_select" : [ "both", "single" ],
+                      "resolution_select" : [ "auto", "normal", "fine", "superfine", "excellent" ],
+                      "color_mode" : "auto"
+                    }
+                  ],
+                  "operate_limit" : 0,
+                  "prof_type" : 0,
+                  "prof_id" : \(quoted(profile.id)),
+                  "user_name" : \(quoted(userName)),
+                  "user_id" : \(quoted(userID)),
+                  "feed" : "normal",
+                  "scan_limit" : 0,
+                  "color_id" : \(colorID),
+                  "prof_revision" : 1,
+                  "prof_name" : \(quoted(profile.name)),
+                  "classification_type" : 1,
+                  "host_address" : \(quoted(hostAddress)),
+                  "isScanSnapCloud" : false,
+                  "prof_desc" : \(quoted(profile.description)),
+                  "use_default" : true,
+                  "feed_select" : [ "normal", "continuous", "manual" ],
+                  "disp_order" : \(index + 1),
+                  "sdk_prof" : 0,
+                  "icon_id" : \(profile.iconID)
+                }
+            """
+        }
+        let selectionKind = selection.kind.map { ",\n      \"kind\" : \($0)" } ?? ""
+        return Array("""
+        {
+          "conn_user" : {
+            "users" : [
+              {
+                "name" : \(quoted(userName)),
+                "app_ver" : 1,
+                "prof_stat" : 1,
+                "scloud_user" : "",
+                "host_id" : \(quoted(hostID)),
+                "icon_id" : 9,
+                "color_id" : \(colorID)
+              }
+            ],
+            "select" : {
+              "id" : \(quoted(selection.id))\(selectionKind)
+            }
+          },
+          "version" : 3,
+          "profiles" : [
+        \(entries.joined(separator: ",\n"))
+          ]
+        }
+        """.utf8)
+    }
+
+    // MARK: Notices
+
+    /// A 48-byte notice from the scanner: `u32 length | ssNR | u32 kind | u32 0 | counter | ... | IPv4 at 20 | MAC at 24`.
+    public struct Notice: Sendable, Equatable {
+        public enum Kind: Sendable, Equatable {
+            /// Kind 1, to the chosen user's host port: Scan was pressed on the panel. Sent three times, 0.5 s
+            /// apart, with the same counter. Ask `JSONCall.panelProfile` which profile it was for.
+            case scanButton
+            /// Kind 0x30, to UDP 53220: seen after each profile-list write.
+            case profilesChanged
+            /// Kind 0x11, to the host port: another user was chosen on the touch panel. The scanner then holds no
+            /// profiles and waits ("Waiting for the user ... to connect") for the chosen user's host to write them.
+            case userChosen
+            case other(UInt32)
+        }
+
+        public let kind: Kind
+        /// Shared by all notices; a repeat of one notice carries the same value.
+        public let counter: UInt8
+
+        public init?(_ bytes: [UInt8]) {
+            guard bytes.count >= 48, Array(bytes[4..<8]) == SSNR.magic else { return nil }
+            kind = switch VENS.readUInt32(bytes, at: 8) {
+            case 1: .scanButton
+            case 0x30: .profilesChanged
+            case 0x11: .userChosen
+            case let value: .other(value)
+            }
+            counter = bytes[16]
+        }
+    }
+
+    // MARK: Discovery
+
+    /// A discovery probe or heartbeat: VENS's 32-byte layout with `ssNR` (`VENS.probe`).
+    public static func probe(hostIP: [UInt8], hostMAC: [UInt8], replyPort: UInt16, flag: UInt16 = discoveryFlag,
+                             sequence: UInt32 = 0) -> [UInt8] {
+        magic + Array(VENS.probe(hostIP: hostIP, hostMAC: hostMAC, replyPort: replyPort, flag: flag,
+                                 sequence: sequence).dropFirst(4))
+    }
+
+    // MARK: Scan settings
+
+    /// `VENS.Command.setParameters` data for the iX1500: the iX500's block (`VENS.parameterBlock`) with ScanSnap
+    /// Home's iX1500 quality byte (40) for 300 dpi, `0d` where the iX500's is `00`. Other resolutions are sent as
+    /// for the iX500 and are not yet checked on an iX1500.
+    public static func parameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
+        var block = VENS.parameterBlock(parameters)
+        if parameters.resolution == 300 { block[40] = 0x0D }
+        return block
+    }
+}

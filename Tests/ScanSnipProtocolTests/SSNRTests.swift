@@ -1,0 +1,276 @@
+import Foundation
+import Testing
+@testable import ScanSnipProtocol
+
+// Expected bytes come from ScanSnack's iX1500 notes and from ScanSnap Home's frames in our captures (2026-12-06),
+// with documentation addresses (192.0.2.x, 198.51.100.x), locally administered MACs and made-up IDs.
+
+private let mac: [UInt8] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55]
+private let hostIP: [UInt8] = [192, 0, 2, 10]
+
+private func bytes(_ hex: String) -> [UInt8] {
+    let digits = Array(hex.filter { !$0.isWhitespace })
+    return stride(from: 0, to: digits.count, by: 2).map { UInt8(String(digits[$0...$0 + 1]), radix: 16)! }
+}
+
+/// A frame from the scanner: the 16-byte header, then `body`.
+private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
+    VENS.bigEndian(UInt32(16 + body.count)) + Array("ssNR".utf8) + [0, 0, 0, 0] + VENS.bigEndian(status) + body
+}
+
+@Suite struct SSNRFramingTests {
+    @Test func controlFrame() {
+        #expect(SSNR.clientFrame(command: 0x13, mac: mac) == bytes("""
+            00000020 73734e52 00000013 00000000 021122334455 0000 00000000 00000000
+            """))
+    }
+
+    @Test func cancelCarriesOneInTheExtraField() {
+        let frame = SSNR.clientFrame(command: SSNR.ControlCommand.cancel.rawValue, mac: mac, extra: [0, 0, 0, 1])
+        #expect(Array(frame[24..<28]) == [0, 0, 0, 1])
+    }
+
+    @Test func scsiFrameCarriesTheHostAddress() {
+        let frame = SSNR.scsiFrame(mac: mac, hostIP: hostIP, cdb: SSNR.hardwareStatus, inputLength: 0x30)
+        #expect(frame == bytes("""
+            00000040 73734e52 00000001 00000000 021122334455 0000 c000020a 00000000
+            0000000a 00000030 00000000 00000000
+            c2000000000000003000 000000000000
+            """))
+    }
+
+    @Test func scsiFrameWithData() {
+        let frame = SSNR.scsiFrame(mac: mac, hostIP: hostIP, cdb: VENS.Command.startJob, output: [0, 0, 0, 0, 0, 0, 0, 0],
+                                   inputLength: 8)
+        #expect(frame.count == 72)
+        #expect(Array(frame[32..<48]) == bytes("00000006 00000008 00000008 00000000"))
+        #expect(Array(frame[48..<54]) == [0xD5, 0, 0, 0, 8, 8])
+    }
+
+    @Test func frameLength() throws {
+        #expect(try SSNR.frameLength(header: serverFrame()) == 16)
+        #expect(throws: VENSError.badMagic) { try SSNR.frameLength(header: VENS.bigEndian(UInt32(16)) + Array("VENS".utf8)) }
+        #expect(throws: VENSError.badLength(8)) { try SSNR.frameLength(header: VENS.bigEndian(UInt32(8)) + Array("ssNR".utf8)) }
+    }
+
+    @Test func scsiReply() throws {
+        let frame = serverFrame(status: 2, body: [UInt8](repeating: 0, count: 24) + [0xAA, 0xBB])
+        let reply = try SSNR.scsiReply(frame: frame)
+        #expect(reply.isCheckCondition)
+        #expect(reply.data == [0xAA, 0xBB])
+    }
+
+    @Test func panelState() {
+        func state(_ byte: UInt8) -> SSNR.PanelState {
+            var status = [UInt8](repeating: 0, count: 0x30)
+            status[16] = byte
+            return SSNR.PanelState(status: status)
+        }
+        #expect(state(0x80) == .idle)
+        #expect(state(0xE0) == .connected)
+        #expect(state(0xE1) == .pairing)
+        #expect(state(0xD0) == .other(0xD0))
+    }
+
+    @Test func hostIDIsTheMACShifted() {
+        #expect(SSNR.hostID(mac: mac) == mac + [0, 0])
+    }
+}
+
+@Suite struct SSNRRegistrationTests {
+    /// ScanSnap Home's pairing registration had these bytes set (all others zero): 0 `01`, 2 `1e`, 7 `05`, the IP at
+    /// 12, port 55265 at 18, the time at 68, the host ID at 76, and `ffff6550` (UTC+11) at 84.
+    @Test func pairingBody() {
+        let hostID: [UInt8] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55, 0, 0]
+        let time = SSNR.Timestamp(year: 2026, month: 12, day: 6, hour: 1, minute: 12, second: 30, utcOffset: 39600)
+        let body = SSNR.registrationBody(.pair, hostIP: hostIP, hostPort: 55265, hostID: hostID, time: time)
+        var expected = [UInt8](repeating: 0, count: 352)
+        expected[0] = 0x01
+        expected[2] = 0x1E
+        expected[7] = 0x05
+        expected.replaceSubrange(12..<16, with: hostIP)
+        expected.replaceSubrange(18..<20, with: [0xD7, 0xE1])
+        expected.replaceSubrange(68..<76, with: [0x07, 0xEA, 12, 6, 1, 12, 30, 0])
+        expected.replaceSubrange(76..<84, with: hostID)
+        expected.replaceSubrange(84..<88, with: [0xFF, 0xFF, 0x65, 0x50])
+        #expect(body == expected)
+    }
+
+    @Test func connectBodyDiffersOnlyInMode() {
+        let time = SSNR.Timestamp(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, utcOffset: 0)
+        let pair = SSNR.registrationBody(.pair, hostIP: hostIP, hostPort: 1, hostID: [UInt8](repeating: 1, count: 8), time: time)
+        let connect = SSNR.registrationBody(.connect, hostIP: hostIP, hostPort: 1, hostID: [UInt8](repeating: 1, count: 8),
+                                            time: time)
+        #expect(connect[7] == 0)
+        #expect(Array(connect[0..<7]) == Array(pair[0..<7]))
+        #expect(Array(connect[8...]) == Array(pair[8...]))
+        #expect(Array(connect[84..<88]) == [0, 0, 0, 0])
+    }
+
+    @Test func registrationResults() {
+        #expect(SSNR.RegistrationResult(frame: serverFrame(status: 0x0100_0000, body: [0, 0, 0, 0])) == .accepted)
+        #expect(SSNR.RegistrationResult(frame: serverFrame(status: 0)) == .accepted)
+        #expect(SSNR.RegistrationResult(frame: serverFrame(status: 0xFFFF_FFF9)) == .notChosenOnPanel)
+        #expect(SSNR.RegistrationResult(frame: serverFrame(status: 0xFFFF_FFFC)) == .pairing)
+        #expect(SSNR.RegistrationResult(frame: serverFrame(status: 0xFFFF_FFFE)) == .refused(0xFFFF_FFFE))
+    }
+}
+
+@Suite struct SSNRJSONTests {
+    /// ScanSnap Home's `0x0100` body: 20 bytes, no JSON.
+    @Test func readProfilesBody() {
+        #expect(SSNR.jsonBody(.readProfiles) == bytes("00000010 0100 00000000000000000000 00000000"))
+    }
+
+    /// ScanSnap Home's announce: a 13-character address and a 32-character user ID made 160 bytes of JSON, and the
+    /// body started `000000b0 0210 ... a0000000`.
+    @Test func announceMatchesHomesLayout() {
+        let json = SSNR.announceJSON(hostAddress: "198.51.100.12", userID: String(repeating: "A", count: 32), hostPort: 55265)
+        #expect(json.count == 160)
+        #expect(String(decoding: json, as: UTF8.self) == """
+            {\n  "host_address" : "198.51.100.12",\n  "function_level" : 2,\n  "current_user_id" : \
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",\n  "host_port" : 55265,\n  "version" : 1\n}
+            """)
+        let body = SSNR.jsonBody(.announce, json: json)
+        #expect(Array(body[0..<20]) == bytes("000000b0 0210 00000000000000000000 a0000000"))
+        #expect(Array(body[20...]) == json)
+    }
+
+    @Test func acknowledgement() throws {
+        let frame = serverFrame(body: bytes("00000010 0210 0000 00000000 00000000 00000000"))
+        let reply = try SSNR.JSONReply(frame: frame)
+        #expect(reply.call == 0x0210)
+        #expect(reply.json == nil)
+        #expect(reply.status == 0)
+    }
+
+    @Test func refusedAcknowledgement() throws {
+        let frame = serverFrame(body: bytes("00000010 0110 0000 ffffffff 00000000 00000000"))
+        #expect(try SSNR.JSONReply(frame: frame).status == 0xFFFF_FFFF)
+    }
+
+    @Test func panelProfileReply() throws {
+        let json = Array("""
+            {"profiles" : [{"prof_id" : "0123456789ABCDEF0123456789ABCDEF", "prof_name" : "ScanSnip",
+            "user_id" : "FEDCBA9876543210FEDCBA9876543210", "user_name" : "ScanSnip", "icon_id" : 68,
+            "color_id" : 2, "disp_order" : 6, "scan_info" : []}], "version" : 3}
+            """.utf8)
+        let count = UInt32(json.count)
+        let body = VENS.bigEndian(UInt32(16 + json.count)) + [0x02, 0x00] + [UInt8](repeating: 0, count: 10)
+            + [UInt8(count & 0xFF), UInt8(count >> 8 & 0xFF), 0, 0] + json
+        let reply = try SSNR.JSONReply(frame: serverFrame(body: body))
+        #expect(reply.call == 0x0200)
+        let list = try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(try #require(reply.json)))
+        #expect(list.version == 3)
+        #expect(list.profiles == [SSNR.Profile(id: "0123456789ABCDEF0123456789ABCDEF", name: "ScanSnip",
+                                               userID: "FEDCBA9876543210FEDCBA9876543210", userName: "ScanSnip",
+                                               iconID: 68, colorID: 2, displayOrder: 6)])
+    }
+
+    @Test func truncatedReply() {
+        #expect(throws: VENSError.truncated(expected: 36, actual: 20)) {
+            try SSNR.JSONReply(frame: serverFrame(body: [0, 0, 0, 4]))
+        }
+    }
+}
+
+@Suite struct SSNRNoticeTests {
+    private func notice(kind: UInt32, counter: UInt8) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: 48)
+        bytes.replaceSubrange(0..<4, with: [0, 0, 0, 0x30])
+        bytes.replaceSubrange(4..<8, with: Array("ssNR".utf8))
+        bytes.replaceSubrange(8..<12, with: VENS.bigEndian(kind))
+        bytes[16] = counter
+        bytes.replaceSubrange(20..<24, with: [192, 0, 2, 20])
+        bytes.replaceSubrange(24..<30, with: [0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE])
+        return bytes
+    }
+
+    @Test func scanButton() {
+        let parsed = SSNR.Notice(notice(kind: 1, counter: 9))
+        #expect(parsed?.kind == .scanButton)
+        #expect(parsed?.counter == 9)
+    }
+
+    @Test func profilesChanged() {
+        #expect(SSNR.Notice(notice(kind: 0x30, counter: 0x0A))?.kind == .profilesChanged)
+    }
+
+    @Test func userChosen() {
+        #expect(SSNR.Notice(notice(kind: 0x11, counter: 0x10))?.kind == .userChosen)
+    }
+
+    @Test func notANotice() {
+        #expect(SSNR.Notice(Array(notice(kind: 1, counter: 1).prefix(40))) == nil)
+        var vens = notice(kind: 1, counter: 1)
+        vens.replaceSubrange(4..<8, with: Array("VENS".utf8))
+        #expect(SSNR.Notice(vens) == nil)
+    }
+}
+
+@Suite struct SSNRScanSettingsTests {
+    /// ScanSnap Home's `D4` data for a scan from the iX1500's panel (colour, 300 dpi, automatic size), 2026-12-06.
+    @Test func parameterBlockMatchesHome() {
+        #expect(SSNR.parameterBlock(VENS.ScanParameters()) == bytes("""
+            00030101d000c1808080908080000000000000000000000000000000000000300010012c012c05810d00000028d0000044dc040000000000000000000000000000000000000000000000000000000000
+            """))
+    }
+
+    /// Home's `E9` data was the iX500's for the same settings.
+    @Test func windowBlockMatchesHome() {
+        #expect(VENS.windowBlock(VENS.ScanParameters()) == bytes("012c012c000028d0000044dc05") + [UInt8](repeating: 0, count: 19))
+    }
+
+    @Test func probeIsVENSLayoutWithItsOwnMagic() {
+        let probe = SSNR.probe(hostIP: hostIP, hostMAC: mac, replyPort: 0xD7E0, flag: SSNR.heartbeatFlag, sequence: 1)
+        #expect(probe.count == 32)
+        #expect(Array(probe[0..<8]) == Array("ssNR".utf8) + [0, 0, 0, 1])
+        #expect(Array(probe[8..<18]) == hostIP + mac)
+        #expect(Array(probe[22..<26]) == [0xD7, 0xE0, 0x10, 0x00])
+    }
+}
+
+
+@Suite struct SSNRProfileWriteTests {
+    @Test func usersAndSelection() throws {
+        let json = Data("""
+            {"conn_user" : {"users" : [{"name" : "Mac", "app_ver" : 1, "prof_stat" : 1, "scloud_user" : "",
+            "host_id" : "02aabbccddee0000", "icon_id" : 9, "color_id" : 1}], "select" : {"id" : "02aabbccddee0000",
+            "kind" : 1}}, "version" : 3, "profiles" : []}
+            """.utf8)
+        let list = try JSONDecoder().decode(SSNR.ProfileList.self, from: json)
+        #expect(list.users?.select == SSNR.ProfileList.Selection(id: "02aabbccddee0000", kind: 1))
+        #expect(list.users?.users == [SSNR.ProfileList.User(name: "Mac", hostID: "02aabbccddee0000")])
+        #expect(list.profiles.isEmpty)
+    }
+
+    @Test func hostIDText() {
+        #expect(SSNR.hostIDText(mac: [0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0x0E]) == "02aabbccdd0e0000")
+    }
+
+    @Test func writeIsJSONWithOurUserAndTile() throws {
+        let body = SSNR.profileWriteJSON(
+            userName: "Scan \"Snip\"", userID: "FEDCBA9876543210FEDCBA9876543210", hostID: "02aabbccddee0000",
+            colorID: 2, hostAddress: "192.0.2.20",
+            selection: SSNR.ProfileList.Selection(id: "02aabbccddee0000", kind: 1),
+            profiles: [SSNR.PanelProfile(id: "0123456789ABCDEF0123456789ABCD01", name: "Tile", iconID: 68,
+                                         description: "Scan to it")])
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(body)) as? [String: Any])
+        #expect(object["version"] as? Int == 3)
+        let users = try #require(object["conn_user"] as? [String: Any])
+        let user = try #require((users["users"] as? [[String: Any]])?.first)
+        #expect(user["name"] as? String == "Scan \"Snip\"")
+        #expect(user["host_id"] as? String == "02aabbccddee0000")
+        #expect(user["color_id"] as? Int == 2)
+        let select = try #require(users["select"] as? [String: Any])
+        #expect(select["id"] as? String == "02aabbccddee0000")
+        #expect(select["kind"] as? Int == 1)
+        let list = try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(body))
+        #expect(list.profiles == [SSNR.Profile(id: "0123456789ABCDEF0123456789ABCD01", name: "Tile",
+                                               userID: "FEDCBA9876543210FEDCBA9876543210", userName: "Scan \"Snip\"",
+                                               iconID: 68, colorID: 2, displayOrder: 1)])
+        let profile = try #require((object["profiles"] as? [[String: Any]])?.first)
+        #expect(profile["prof_desc"] as? String == "Scan to it")
+        #expect(profile["host_address"] as? String == "192.0.2.20")
+    }
+}
