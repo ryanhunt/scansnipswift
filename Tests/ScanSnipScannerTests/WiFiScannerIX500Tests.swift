@@ -18,7 +18,9 @@ import ScanSnipProtocol
         return scanner
     }
 
-    /// Generous waits, as in `WiFiScannerTests`; an empty feeder passes `emptyFeederWait`.
+    /// Generous waits, as in `WiFiScannerTests`; an empty feeder passes `emptyFeederWait`. The simulator shows every
+    /// sheet at the first poll, so a sheet is never missed and the wait after the last, which has to run out to end
+    /// a scan, is `endOfScanWait`.
     private func client(_ scanner: SimulatedScanner,
                         firstSheetTimeout: Duration = patience) async throws -> WiFiScanner {
         let transport = SimulatedTransport(scanner: scanner)
@@ -27,7 +29,7 @@ import ScanSnipProtocol
         configuration.commandTimeout = .seconds(3)
         configuration.readTimeout = .seconds(3)
         configuration.firstSheetTimeout = firstSheetTimeout
-        configuration.nextSheetTimeout = .seconds(1)
+        configuration.nextSheetTimeout = endOfScanWait
         configuration.pollInterval = .milliseconds(5)
         configuration.heartbeatInterval = .milliseconds(20)
         return WiFiScanner(transport: transport, scanner: found, configuration: configuration)

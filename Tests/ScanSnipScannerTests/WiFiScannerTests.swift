@@ -8,32 +8,49 @@ private let jpeg: [UInt8] = [0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9]
 private let otherJPEG: [UInt8] = [0xFF, 0xD8, 4, 5, 6, 7, 0xFF, 0xD9]
 
 /// Waits that end as soon as the simulator answers are generous (`patience`), so a loaded CI runner does not run
-/// them out. The next-sheet wait ends every scan, so it is shorter, but still several times a slow runner's poll.
+/// them out. The wait after the last sheet has to run out to end a scan, so it is short (`endOfScanWait`): fine for
+/// one sheet, but a scan of several passes `nextSheetTimeout: patience` and is stopped by the test (`collect(_:of:)`).
 /// A scan of an empty feeder passes `firstSheetTimeout: emptyFeederWait`.
 private func configuration(password: String? = nil, firstSheetTimeout: Duration = patience,
+                           nextSheetTimeout: Duration = endOfScanWait,
                            onProgress: (@Sendable (WiFiScanner.Progress) -> Void)? = nil) -> WiFiScanner.Configuration {
     var configuration = WiFiScanner.Configuration(clientMAC: mac, password: password)
     configuration.onProgress = onProgress
     configuration.commandTimeout = .seconds(3)
     configuration.readTimeout = .seconds(3)
     configuration.firstSheetTimeout = firstSheetTimeout
-    configuration.nextSheetTimeout = .seconds(1)
+    configuration.nextSheetTimeout = nextSheetTimeout
     configuration.pollInterval = .milliseconds(5)
     configuration.heartbeatInterval = .milliseconds(20)
     return configuration
 }
 
 private func client(_ scanner: SimulatedScanner, password: String? = nil,
-                    firstSheetTimeout: Duration = patience) async throws -> WiFiScanner {
+                    firstSheetTimeout: Duration = patience,
+                    nextSheetTimeout: Duration = endOfScanWait) async throws -> WiFiScanner {
     let transport = SimulatedTransport(scanner: scanner)
     let found = try await ScannerDiscovery.find(using: transport, timeout: patience, interval: .milliseconds(50))
-    let configuration = configuration(password: password, firstSheetTimeout: firstSheetTimeout)
+    let configuration = configuration(password: password, firstSheetTimeout: firstSheetTimeout,
+                                      nextSheetTimeout: nextSheetTimeout)
     return WiFiScanner(transport: transport, scanner: found, configuration: configuration)
 }
 
 private func collect(_ stream: AsyncThrowingStream<WiFiScanner.Page, Error>) async throws -> [WiFiScanner.Page] {
     var pages: [WiFiScanner.Page] = []
     for try await page in stream { pages.append(page) }
+    return pages
+}
+
+/// Collects the pages of a scan of several sheets, stopping it once `count` pages are in. The client's wait for
+/// each next sheet is `patience`, so it cannot miss one the simulator is slow to show, and the stop, not that wait
+/// running out, ends the scan after the last.
+private func collect(_ wifi: WiFiScanner, of stream: AsyncThrowingStream<WiFiScanner.Page, Error>,
+                     stoppingAfter count: Int) async throws -> [WiFiScanner.Page] {
+    var pages: [WiFiScanner.Page] = []
+    for try await page in stream {
+        pages.append(page)
+        if pages.count == count { await wifi.stopAfterCurrentSheet() }
+    }
     return pages
 }
 
@@ -117,17 +134,19 @@ private func waitForRead(_ scanner: SimulatedScanner) async throws {
     @Test func stoppingWhileWaitingForTheFirstSheetEndsQuietly() async throws {
         let scanner = SimulatedScanner()
         var configuration = configuration()
-        configuration.firstSheetTimeout = .seconds(30)
+        configuration.firstSheetTimeout = .seconds(30)  // the stop, not this, has to end the wait
         let transport = SimulatedTransport(scanner: scanner)
         let found = try await ScannerDiscovery.find(using: transport, timeout: patience, interval: .milliseconds(50))
         let wifi = WiFiScanner(transport: transport, scanner: found, configuration: configuration)
         let consumer = Task { try await collect(wifi.scan()) }
-        try await Task.sleep(for: .milliseconds(100))
-        let asked = ContinuousClock.now
+        // Once the client has polled for a sheet it is waiting; ask for the stop then. A scan that ignored the stop
+        // would wait the 30 s out and throw noSheet.
+        #expect(try await eventually { await scanner.statusPolls >= 2 })
         await wifi.stopAfterCurrentSheet()
+        // The scan ends and releases at once, long before the 30 s wait would (`patience` is 10 s).
+        #expect(try await eventually { await scanner.events.last == "release" })
         let pages = try await consumer.value  // no noSheet error
         #expect(pages.isEmpty)
-        #expect(ContinuousClock.now - asked < .seconds(2))  // at once, not when the 30 s wait runs out
         await wifi.waitUntilIdle()
         #expect(await scanner.events.last == "release")
     }
@@ -135,7 +154,7 @@ private func waitForRead(_ scanner: SimulatedScanner) async throws {
     @Test func aStopWhileWaitingWinsOverASheetLoadedInTheSamePoll() async throws {
         let scanner = SimulatedScanner(sheets: [jpeg])
         var configuration = configuration()
-        configuration.nextSheetTimeout = .seconds(5)  // the stop, not the timeout, has to end the wait
+        configuration.nextSheetTimeout = patience  // the stop, not the timeout, has to end the wait
         let transport = SimulatedTransport(scanner: scanner)
         let found = try await ScannerDiscovery.find(using: transport, timeout: patience, interval: .milliseconds(50))
         let wifi = WiFiScanner(transport: transport, scanner: found, configuration: configuration)
@@ -250,7 +269,8 @@ private func waitForRead(_ scanner: SimulatedScanner) async throws {
 
     @Test func scansEachSheetAndEndsWhenNoMoreCome() async throws {
         let scanner = SimulatedScanner(sheets: [jpeg, otherJPEG])
-        let pages = try await collect(client(scanner).scan())
+        let wifi = try await client(scanner, nextSheetTimeout: patience)
+        let pages = try await collect(wifi, of: wifi.scan(), stoppingAfter: 2)
         #expect(pages.map(\.index) == [0, 1])
         #expect(pages.map(\.data) == [Data(jpeg), Data(otherJPEG)])
         #expect(pages.allSatisfy { $0.format == .jpeg })
@@ -305,8 +325,8 @@ private func waitForRead(_ scanner: SimulatedScanner) async throws {
         // Some blank sheets come back from the iX100 with no image. They are counted, not yielded, and the
         // pages that follow keep counting from where they were.
         let scanner = SimulatedScanner(sheets: [jpeg, [], otherJPEG])
-        let wifi = try await client(scanner)
-        let pages = try await collect(wifi.scan())
+        let wifi = try await client(scanner, nextSheetTimeout: patience)
+        let pages = try await collect(wifi, of: wifi.scan(), stoppingAfter: 2)
         #expect(pages.map(\.index) == [0, 1])
         #expect(pages.map(\.data) == [Data(jpeg), Data(otherJPEG)])
         #expect(await wifi.blankPagesSkipped == 1)
@@ -344,7 +364,7 @@ private func waitForRead(_ scanner: SimulatedScanner) async throws {
 
     @Test func stoppingBetweenSheetsReleasesAndAllowsAnotherScan() async throws {
         let scanner = SimulatedScanner(sheets: [jpeg, otherJPEG, jpeg])
-        let wifi = try await client(scanner)
+        let wifi = try await client(scanner, nextSheetTimeout: patience)
         for try await page in await wifi.scan() {
             #expect(page.index == 0)
             break
@@ -354,7 +374,7 @@ private func waitForRead(_ scanner: SimulatedScanner) async throws {
         #expect(await scanner.jobOpen == false)
         #expect(await scanner.stuck == false)
         // The clean-up is finished, so a new scan starts at once instead of failing with alreadyScanning.
-        let more = try await collect(wifi.scan())
+        let more = try await collect(wifi, of: wifi.scan(), stoppingAfter: 2)
         #expect(more.count == 2)
     }
 
@@ -452,20 +472,20 @@ private func waitForRead(_ scanner: SimulatedScanner) async throws {
         let scanner = SimulatedScanner()
         let transport = SimulatedTransport(scanner: scanner)
         let control = try await transport.connect(port: VENS.controlPort)
-        _ = try await control.receiveFrame(timeout: .seconds(1))
+        _ = try await control.receiveFrame(timeout: patience)
         let body = try VENS.registrationBody(interfaceVersion: 6, hostIP: [192, 0, 2, 10], password: "2345",
                                              registrant: .mobile, date: Date(), timeZone: .current)
         try await control.send(VENS.clientFrame(command: 0x11, mac: mac, body: body))
-        _ = try await control.receiveFrame(timeout: .seconds(1))
+        _ = try await control.receiveFrame(timeout: patience)
         let scan = try await transport.connect(port: VENS.scanPort)
-        _ = try await scan.receiveFrame(timeout: .seconds(1))
+        _ = try await scan.receiveFrame(timeout: patience)
         try await scan.send(VENS.scsiFrame(mac: mac, cdb: VENS.Command.startJob, output: [UInt8](repeating: 0, count: 8),
                                            inputLength: 8))
-        _ = try await scan.receiveFrame(timeout: .seconds(1))
+        _ = try await scan.receiveFrame(timeout: patience)
         let release = try await transport.connect(port: VENS.controlPort)
-        _ = try await release.receiveFrame(timeout: .seconds(1))
+        _ = try await release.receiveFrame(timeout: patience)
         try await release.send(VENS.clientFrame(command: 0x12, mac: mac))
-        _ = try await release.receiveFrame(timeout: .seconds(1))
+        _ = try await release.receiveFrame(timeout: patience)
         #expect(await scanner.stuck)
     }
 }
@@ -474,21 +494,22 @@ private func waitForRead(_ scanner: SimulatedScanner) async throws {
     @Test func readsExactAmountsAcrossAppends() async throws {
         let buffer = ByteBuffer()
         buffer.append([1, 2])
-        async let read = buffer.read(3, timeout: .seconds(1), operation: "test")
+        async let read = buffer.read(3, timeout: patience, operation: "test")
         try await Task.sleep(for: .milliseconds(10))
         buffer.append([3, 4])
         #expect(try await read == [1, 2, 3])
-        #expect(try await buffer.read(1, timeout: .seconds(1), operation: "test") == [4])
+        #expect(try await buffer.read(1, timeout: patience, operation: "test") == [4])
     }
 
     @Test func timesOutAndReportsClosure() async throws {
         let buffer = ByteBuffer()
         await #expect(throws: ScannerError.timedOut("test")) {
+            // A wait that has to run out, so short; a stall can only make it run out sooner.
             try await buffer.read(1, timeout: .milliseconds(10), operation: "test")
         }
         buffer.close(.connectionClosed("gone"))
         await #expect(throws: ScannerError.connectionClosed("gone")) {
-            try await buffer.read(1, timeout: .seconds(1), operation: "test")
+            try await buffer.read(1, timeout: patience, operation: "test")
         }
     }
 
@@ -496,10 +517,10 @@ private func waitForRead(_ scanner: SimulatedScanner) async throws {
         let queue = MessageQueue()
         #expect(try await queue.next(timeout: .milliseconds(10)) == nil)
         queue.push([7])
-        #expect(try await queue.next(timeout: .seconds(1)) == [7])
+        #expect(try await queue.next(timeout: patience) == [7])
         queue.close()
         await #expect(throws: ScannerError.connectionClosed("socket closed")) {
-            try await queue.next(timeout: .seconds(1))
+            try await queue.next(timeout: patience)
         }
     }
 }

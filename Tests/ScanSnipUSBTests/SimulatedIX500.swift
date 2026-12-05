@@ -62,6 +62,14 @@ actor SimulatedIX500: SCSIChannel {
         sheets += more
     }
 
+    /// Sheets that arrive just after a status read finds the feeder empty: a sheet put in for the next press, while a
+    /// client would still be waiting for another. That read answers empty; the next one finds them.
+    private var sheetsAfterEmptyRead: [Int] = []
+
+    func putInAfterAnEmptyRead(_ more: [Int]) {
+        sheetsAfterEmptyRead += more
+    }
+
     func setFaults(shortPageSize: Bool = false, emptyReads: Bool = false) {
         self.shortPageSize = shortPageSize
         self.emptyReads = emptyReads
@@ -99,6 +107,7 @@ actor SimulatedIX500: SCSIChannel {
             }
             var status = [UInt8](repeating: 0, count: 0x20)
             status[3] = sheets.isEmpty ? 0x80 : 0
+            if sheets.isEmpty { sheets += sheetsAfterEmptyRead; sheetsAfterEmptyRead = [] }
             status[4] = buttonReads.isEmpty ? 0 : buttonReads.removeFirst()
             status[5] = 1
             status[16] = 0x80

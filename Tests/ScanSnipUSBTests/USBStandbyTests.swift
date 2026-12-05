@@ -7,15 +7,17 @@ import ScanSnipScanner
 /// The Scan button over USB: hardware status byte 4 as the iX500 showed it (2026-12-05). A press is `01` for one
 /// read as the button is let go; a hold is `20` while still down, `21` as it is let go, then `00`.
 @Suite struct USBStandbyTests {
-    private func configuration() -> USBScanner.Configuration {
+    /// Waits for something the simulator will do are `patience`: they end as soon as it does. A press with an empty
+    /// feeder passes `buttonSheetTimeout: emptyFeederWait`, because that wait has to run out.
+    private func configuration(buttonSheetTimeout: Duration = patience) -> USBScanner.Configuration {
         var configuration = USBScanner.Configuration(resolution: 150)
         configuration.pollInterval = .milliseconds(1)
         configuration.buttonPollInterval = .milliseconds(1)
         // Ends as soon as the button reads released, so it can be long: 200 ms ran out on a loaded CI runner
         // before the simulator's few status reads were polled, and the hold scanned before it was let go.
         configuration.buttonReleaseWait = .seconds(10)
-        configuration.buttonSheetTimeout = .milliseconds(20)
-        configuration.nextSheetTimeout = .milliseconds(20)
+        configuration.buttonSheetTimeout = buttonSheetTimeout
+        configuration.nextSheetTimeout = patience  // a button scan never waits for it (see aButtonScanEndsWhenTheFeederEmpties)
         return configuration
     }
 
@@ -108,7 +110,9 @@ import ScanSnipScanner
         let device = SimulatedIX500(sheets: [10])
         await device.pressButton([0] + [UInt8](repeating: 0x20, count: 2000))
         var configuration = configuration()
-        configuration.buttonReleaseWait = .milliseconds(200)  // over before 2000 polls of at least 1 ms each
+        // A wait that has to run out: over before 2000 polls of at least 1 ms each, and the slower the polls the
+        // surer that is.
+        configuration.buttonReleaseWait = .milliseconds(200)
         let events = try await standby(USBScanner(channel: device, configuration: configuration), until: ended(1))
         #expect(events.compactMap(name) == ["standing by", "held", "long scan", "page 0 front", "page 0 back", "ended"])
     }
@@ -116,7 +120,7 @@ import ScanSnipScanner
     @Test func aPressWithAnEmptyFeederReportsNoSheetAndStandsByAgain() async throws {
         let device = SimulatedIX500(sheets: [])
         await device.pressButton([0, 0x01, 0])
-        let scanner = USBScanner(channel: device, configuration: configuration())
+        let scanner = USBScanner(channel: device, configuration: configuration(buttonSheetTimeout: emptyFeederWait))
         var pressedAgain = false
         var events: [USBScanner.StandbyEvent] = []
         for try await event in await scanner.standby() {
@@ -156,13 +160,13 @@ import ScanSnipScanner
     @Test func aButtonScanEndsWhenTheFeederEmpties() async throws {
         let device = SimulatedIX500(sheets: [10])
         await device.pressButton([0, 0x01, 0])
-        var configuration = configuration()
-        configuration.nextSheetTimeout = .seconds(5)
-        let clock = ContinuousClock()
-        let started = clock.now
-        let events = try await standby(USBScanner(channel: device, configuration: configuration), until: ended(1))
-        #expect(clock.now - started < .seconds(2))
+        // A sheet for the next press arrives just after the status read that finds the feeder empty. A scan that
+        // waited for another sheet (`nextSheetTimeout` is `patience`) would read it and feed it; this one must not.
+        await device.putInAfterAnEmptyRead([10])
+        let events = try await standby(USBScanner(channel: device, configuration: configuration()), until: ended(1))
         #expect(events.compactMap(name) == ["standing by", "pressed", "scan", "page 0 front", "page 0 back", "ended"])
+        // The sheet that arrived after the empty read was not fed (ending the job may eject it, as on hardware).
+        #expect(await device.cdbs.filter { $0 == FujitsuUSB.Command.feed }.count == 1)
     }
 
     @Test func aFailedStatusReadIsRetried() async throws {
