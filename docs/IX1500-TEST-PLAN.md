@@ -49,13 +49,34 @@ Every scan comes from our own tile with `scansnip ix1500 listen <address> --iden
 | 2.3 | Front only (`--front-only`) | One page per sheet; no stray reads |
 | 2.4 | Blank-page removal (`D4` byte 8 `E0`) | Try at 300 dpi before 600: on the iX500 it hung the scanner at 600. If it hangs here too, have `invalidReason` refuse it |
 | 2.5 | Three-sheet labelled stack | Six pages in order, 1F to 3B. The last sheet must be fed fully (the iX500's "empty sensor is not the end" rule) |
-| 2.6 | Long page / receipt over 373 mm | Not cut short; find out whether it needs `PageSize.longPage` as on the iX500 |
+| 2.6 | Long page / receipt over 373 mm | See "Long pages" below |
 | 2.7 | Two slips side by side | One whole-width image (iX500), or two images in one feed (iX100) |
 | 2.8 | Feeder empty when Scan is tapped | A clear `scanEnded` error, with the feeder bit checked first; the scanner is not left busy |
 | 2.9 | Jam and double feed | Force them gently: a folded corner, two stuck sheets. The sense is decoded (`SCSISense`); the job ends; the scanner recovers without a power-cycle, or record that it needs one |
 | 2.10 | Stop mid-stack | `IX1500Scanner` has no `stopAfterCurrentSheet()` yet. **Code gap:** add it as `WiFiScanner` has it, then check that the sheet being read is ejected and the job ends |
 | 2.11 | Job size limit | A test like `VENS.maximumSheetsPerJob`; check the one-byte image index with a stack of about 20 sheets, not 128 |
 | 2.12 | Provenance | `ScanProvenance` on an iX1500 page names the model and firmware (unit test plus one real page) |
+
+### Long pages (2.6)
+
+How the iX1500 does pages longer than its automatic size is not known. On the iX500 a 3-second hold of the Scan
+button asks for a long page (hardware status byte 4 `21` after the notice), and the client must then send
+`PageSize.longPage` (863 mm) or the page is cut at 373 mm. The iX1500's manual offers long pages, but its Scan button
+is on the touch panel, so the gesture and what reaches the host may differ. What is already known: in the iOS app's
+scan `D4` asked for a height of `0x45A4` (377 mm, not the iX500's automatic `0x44DC`), and a plain press read `C2`
+byte 4 `01`, as on the iX500.
+
+| # | Step | Pass / record |
+|---|---|---|
+| 2.6a | Hold the panel's Scan button 3 s and more, in `.scanButton` mode and from a tile, with `--trace` | Whether the panel shows anything; the notice (kind, bytes 16-47) and `C2` byte 4 against a press (`01`). If it matches the iX500 (`21`), `standby()` reads it the same way |
+| 2.6b | A strip of paper about 600 mm long, pen marks at each end, scanned with today's settings | Cut at 373-377 mm (as the iX500), or whole |
+| 2.6c | The same with `PageSize.longPage` forced (a debug flag on `ix1500 listen`) | Whole, upright, with both ends marked; and how the scanner reports a page over 863 mm (sense?) |
+| 2.6d | Capture the iOS app and ScanSnap Home scanning a long page | Their `D4` height and any other difference, if 2.6a-c leave doubt |
+
+**Library:** `IX1500Scanner` scans a long page when the hold says so (`Event.scanStarted` reports it, as
+`WiFiScanner`'s `scanStarted(longPage:)` does), or `Configuration.parameters.pageSize = .longPage` always, if the
+scanner takes 863 mm for every page without harm to short ones. `SSNR.parameterBlock` uses the iX1500's own automatic
+height if 2.6b shows it matters. A test for the hold's status byte and the height sent.
 
 ## Phase 3: the panel and other clients
 
@@ -127,9 +148,9 @@ as the simple choice for any app that sets its own scan settings.
 
 | # | Step | Pass / record |
 |---|---|---|
-| 5.1 | Discovery on iOS | The iX1500 is found by broadcast, and by subnet sweep when broadcast is refused |
-| 5.2 | Add a user from the iPhone | Its own identity; the panel shows a second ScanSnip user, distinct from the Mac's |
-| 5.3 | Scan from its tile, app in front | Phase 2.5's stack arrives in order |
+| 5.1 | Discovery on iOS | The iX1500 is found by broadcast, and by subnet sweep when broadcast is refused. **2026-12-06:** found at its remembered address (iPhone, iOS 27); search not yet run |
+| 5.2 | Add a user from the iPhone | Its own identity; the panel shows a second ScanSnip user, distinct from the Mac's. In one-button mode no user is added: the panel showed the one-button screen with the device's name ("iPhone", as iOS reports it) |
+| 5.3 | Scan from its tile, app in front | Phase 2.5's stack arrives in order. **2026-12-06, one-button mode:** a three-sheet stack came as six pages (both sides of each, 300 dpi colour JPEG, 2608 wide) in about 6 s, and the app stood by again; the order is not yet confirmed against labels |
 | 5.4 | Background | A scan started and then backgrounded finishes within the ~30 s budget, or stops cleanly; needs 2.10 |
 | 5.5 | iPad | 5.1 to 5.3 on the iPad Pro |
 

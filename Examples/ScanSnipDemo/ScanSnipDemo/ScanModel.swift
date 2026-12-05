@@ -7,7 +7,8 @@ import ScanSnipUSB
 import UIKit
 import UniformTypeIdentifiers
 
-/// Finds a ScanSnap and scans from it with `WiFiScanner`. It remembers the scanner it used last and looks there
+/// Finds a ScanSnap and scans from it with `WiFiScanner` (iX500, iX100), or stands by on an iX1500 with `IX1500Scanner`
+/// in one-button mode, as the ScanSnap iOS app does. It remembers the scanner it used last and looks there
 /// first; with no address, or if the scanner is not there any more, it searches the local network.
 ///
 /// Launch arguments (handy from `xcrun devicectl device process launch ... -- <args>`):
@@ -68,6 +69,19 @@ final class ScanModel: ObservableObject {
         let mac = WiFiScanner.Configuration.randomClientMAC()
         UserDefaults.standard.set(Data(mac), forKey: "clientMAC")
         return mac
+    }()
+
+    /// This install's iX1500 identity: in one-button mode only its MAC (the session's key), name and port are sent.
+    /// Kept so the scanner sees the same client each time.
+    private let ix1500Identity: IX1500Scanner.Identity = {
+        if let saved = UserDefaults.standard.data(forKey: "ix1500Identity"),
+           let identity = try? JSONDecoder().decode(IX1500Scanner.Identity.self, from: saved) {
+            return identity
+        }
+        // The panel shows this name; iOS reports a generic "iPhone" or "iPad" without a special entitlement.
+        let identity = IX1500Scanner.Identity.generate(name: UIDevice.current.name)
+        UserDefaults.standard.set(try? JSONEncoder().encode(identity), forKey: "ix1500Identity")
+        return identity
     }()
 
     /// The scanner found last (its name holds the serial number, so it stays on this device and out of logs).
@@ -213,9 +227,16 @@ final class ScanModel: ObservableObject {
             let saved = remembered
             let start = host.isEmpty ? saved : RememberedScanner(host: host, name: saved?.host == host ? saved?.name : nil)
             do {
-                let scanner = try await ScannerDiscovery.locate(remembered: start)
+                let scanner = try await ScannerDiscovery.locate(remembered: start, wiFiProtocols: [.vens, .ssnr])
                 remembered = scanner.remembered
                 self.host = scanner.host
+                if scanner.wiFiProtocol == .ssnr {
+                    // No registration: the panel is left alone.
+                    let info = try await IX1500Scanner(transport: NetworkTransport(host: scanner.host)).readInfo()
+                    if let inquiry = info.inquiry { write("\(inquiry.product), firmware \(inquiry.revision)") }
+                    if let counters = info.counters { write("Pages scanned: \(counters.pages)") }
+                    return
+                }
                 let client = WiFiScanner(transport: NetworkTransport(host: scanner.host), scanner: scanner,
                                          configuration: .init(clientMAC: clientMAC,
                                                               password: password.isEmpty ? nil : password))
@@ -242,6 +263,7 @@ final class ScanModel: ObservableObject {
         scanTask = Task {
             defer { busy = false }
             guard let scanner = await find(host: host) else { return }
+            if scanner.wiFiProtocol == .ssnr { return await describeIX1500Panel(scanner) }
             let client = WiFiScanner(transport: NetworkTransport(host: scanner.host, connectTimeout: .seconds(60)),
                                      scanner: scanner,
                                      configuration: .init(clientMAC: clientMAC, password: password.isEmpty ? nil : password))
@@ -250,6 +272,24 @@ final class ScanModel: ObservableObject {
             } catch {
                 write("Owner check failed: \(error)")
             }
+        }
+    }
+
+    /// The iX1500's panel decides who gets Scan: the chosen computer user, or a one-button client while one holds it.
+    /// Read without registering (`IX1500Scanner.readStatus()`).
+    private func describeIX1500Panel(_ scanner: DiscoveredScanner) async {
+        do {
+            let status = try await IX1500Scanner(transport: NetworkTransport(host: scanner.host)).readStatus()
+            if status.panel == .scanButtonClient {
+                write("A phone or app holds the iX1500's panel with one Scan button (ScanSnap's, or one using this package)")
+            } else if let chosen = status.chosenUser {
+                write("\"\(chosen.name)\" is chosen on the iX1500's panel and gets Scan from its tiles; "
+                      + "\"Scan with the scanner's button\" here takes the panel until it stops")
+            } else {
+                write("Nobody is chosen on the iX1500's panel")
+            }
+        } catch {
+            write("Owner check failed: \(error)")
         }
     }
 
@@ -314,7 +354,7 @@ final class ScanModel: ObservableObject {
             // A long connect timeout for the address itself: the first connection waits while iOS shows the
             // local-network alert. locate() still gives up on that address after 6 s and searches instead.
             scanner = try await ScannerDiscovery.locate(
-                remembered: start, addressTimeout: .seconds(6), browseTimeout: .seconds(10),
+                remembered: start, addressTimeout: .seconds(6), browseTimeout: .seconds(10), wiFiProtocols: [.vens, .ssnr],
                 transport: { NetworkTransport(host: $0, connectTimeout: .seconds(60)) })
         } catch is CancellationError {
             write("Stopped")
@@ -332,6 +372,7 @@ final class ScanModel: ObservableObject {
 
     private func runStandby(host: String, mode: VENS.IX100ScanParameters.ColorMode, removeBlanks: Bool) async {
         guard let scanner = await find(host: host) else { return }
+        if scanner.wiFiProtocol == .ssnr { return await runIX1500Standby(scanner) }
         let settings: WiFiScanner.ButtonScan
         switch scanner.model {
         case .iX100: settings = .iX100(.init(colorMode: mode, removesBlankPages: removeBlanks))
@@ -387,6 +428,49 @@ final class ScanModel: ObservableObject {
         write("Scanner released")
     }
 
+    /// The iX1500 as the ScanSnap iOS app uses it (`IX1500Scanner`, `.scanButton`): no panel user or tiles. While this
+    /// runs the panel shows "Scan to the mobile device", this device's name and one Scan button, whichever computer is
+    /// chosen there; stopping gives the panel back. Both sides in colour at 300 dpi, the only resolution checked on
+    /// the iX1500 so far.
+    private func runIX1500Standby(_ scanner: DiscoveredScanner) async {
+        var configuration = IX1500Scanner.Configuration(identity: ix1500Identity, profiles: [])
+        configuration.mode = .scanButton
+        configuration.parameters.resolution = 300
+        let client = IX1500Scanner(transport: NetworkTransport(host: scanner.host, connectTimeout: .seconds(60)),
+                                   configuration: configuration)
+        do {
+            for try await event in await client.standby() {
+                switch event {
+                case .connected:
+                    write("Standing by: the iX1500's panel shows one Scan button for \"\(ix1500Identity.name)\". "
+                          + "Put a sheet in and press it")
+                case .scanStarted:
+                    buttonScanRunning = true
+                    write("Scan pressed on the panel: scanning")
+                case .page(let page):
+                    keep(page)
+                case .scanEnded(let error):
+                    buttonScanRunning = false
+                    write((error.map { "Scan ended: \($0)" } ?? "Scan done") + ". Standing by for the next press.")
+                    if UIApplication.shared.applicationState == .background {
+                        write("In the background: releasing the scanner")
+                        scanTask?.cancel()
+                    }
+                case .notice(let notice):
+                    if notice.kind != .scanButton { write("  · scanner notice: \(notice.kind)") }
+                case .statusChanged, .scanButton:
+                    break
+                case .waitingForPanel, .profilesWritten, .chosenOnPanel, .notChosenOnPanel, .notOurProfile:
+                    break  // panel-user mode only
+                }
+            }
+        } catch {
+            write("Standing by ended: \(error)")
+        }
+        await client.waitUntilIdle()
+        write("Scanner released: the panel is back to the computer chosen before")
+    }
+
     /// Shows a Wi-Fi page and saves it to Documents.
     private func keep(_ page: WiFiScanner.Page) {
         savedPages += 1
@@ -403,6 +487,9 @@ final class ScanModel: ObservableObject {
     private func run(host: String, mode: VENS.IX100ScanParameters.ColorMode, removeBlanks: Bool) async {
         guard let scanner = await find(host: host) else { return }
         let transport = NetworkTransport(host: scanner.host, connectTimeout: .seconds(60))
+        if scanner.wiFiProtocol == .ssnr {
+            return write("The iX1500 scans from its panel: tap \"Scan with the scanner's button\", then press Scan on the panel.")
+        }
         guard scanner.model == .iX100 || scanner.model == .iX500 else {
             return write("This scanner is not supported.")
         }
