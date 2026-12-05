@@ -8,7 +8,8 @@ private let jpeg: [UInt8] = [0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9]
 private let otherJPEG: [UInt8] = [0xFF, 0xD8, 4, 5, 6, 7, 0xFF, 0xD9]
 
 /// Waits that end as soon as the simulator answers are generous (`patience`), so a loaded CI runner does not run
-/// them out. The next-sheet wait ends every scan, so it is shorter, but still several times a slow runner's poll.
+/// them out. The next-sheet wait ends every scan, so it is shorter, but still several times a slow runner's poll:
+/// 1 s was too short once (a second sheet missed on a loaded runner, 2026-12-06), so 3 s.
 /// A scan of an empty feeder passes `firstSheetTimeout: emptyFeederWait`.
 private func configuration(password: String? = nil, firstSheetTimeout: Duration = patience,
                            onProgress: (@Sendable (WiFiScanner.Progress) -> Void)? = nil) -> WiFiScanner.Configuration {
@@ -17,7 +18,7 @@ private func configuration(password: String? = nil, firstSheetTimeout: Duration 
     configuration.commandTimeout = .seconds(3)
     configuration.readTimeout = .seconds(3)
     configuration.firstSheetTimeout = firstSheetTimeout
-    configuration.nextSheetTimeout = .seconds(1)
+    configuration.nextSheetTimeout = .seconds(3)
     configuration.pollInterval = .milliseconds(5)
     configuration.heartbeatInterval = .milliseconds(20)
     return configuration
