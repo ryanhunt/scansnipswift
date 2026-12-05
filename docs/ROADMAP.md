@@ -114,6 +114,11 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   (2026-11-30; the iX100 in Cloud mode, on battery, and twice in one session), rechecked after #45 (2026-12-01): a
   button scan, standing by again, and the release on Ctrl-C. The demo app's "Scan with the scanner's button" does it
   (iPhone 15 Pro with the iX100, 2026-11-30); `scansnip listen --scan`.
+- **The same scanner on USB and Wi-Fi [HW]** (iX500 on a Mac, 2026-12-05): `USBScanner.readWiFiMACAddress()` reads
+  the network state (`0x07`) in a setup session of its own and returns the MAC address at 304, which equals the one in
+  the scanner's discovery reply (offset 28); `VENS.Announcement.hasMACAddress(_:)` matches them, renamed or not.
+  `scansnip usb mac` reads it and finds the scanner on Wi-Fi. Not yet checked: the iX100, and a scanner that has never
+  joined a network.
 - **Who holds the scanner [HW]** (2026-12-01 to 03): `WiFiScanner.owner()` (registers and releases at once, and never
   over a paired holder) and `VENS.Announcement.holder` from discovery: free, a mobile registration, ScanSnap Home on
   USB (`.computerOnUSB`), a paired host (state 4, this package's pairing and ScanSnap Home for Windows over Wi-Fi). A

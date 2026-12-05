@@ -160,6 +160,7 @@ actor SimulatedSetupScanner: SCSIChannel {
         case 0x07: {
             var state = [UInt8](repeating: 0, count: 560)
             state[116] = 1
+            state.replaceSubrange(304..<321, with: Array("02:00:5e:10:00:01".utf8))
             let (address, netmask, gateway) = dhcp ? leased : fixed
             state.replaceSubrange(424..<424 + address.utf8.count, with: Array(address.utf8))
             state.replaceSubrange(440..<440 + netmask.utf8.count, with: Array(netmask.utf8))
@@ -191,6 +192,21 @@ actor SimulatedSetupScanner: SCSIChannel {
         #expect(await device.sent == ["SETUP NET START ", "SETUP NET CMD   a", "SETUP NET CMD   1",
                                       "SETUP NET CMD   2", "SETUP NET CMD   7", "SETUP NET CMD   6",
                                       "GET HOSTID LEN  ", "GET HOSTID DATA ", "SETUP NET END   "])
+    }
+
+    @Test func readsTheWiFiMACAddressAlone() async throws {
+        let device = SimulatedSetupScanner()
+        let mac = try await USBScanner(channel: device).readWiFiMACAddress()
+        #expect(mac == [0x02, 0x00, 0x5E, 0x10, 0x00, 0x01])
+        #expect(await device.sent == ["SETUP NET START ", "SETUP NET CMD   7", "SETUP NET END   "])
+        #expect(try await USBScanner(channel: device).readNetworkSetup().macAddress == mac)
+    }
+
+    @Test func endsTheSessionWhenTheMACReadFails() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setFaults(echoWrongOpcode: true)
+        await #expect(throws: ScannerError.self) { try await USBScanner(channel: device).readWiFiMACAddress() }
+        #expect(await device.sent == ["SETUP NET START ", "SETUP NET CMD   7", "SETUP NET END   "])
     }
 
     @Test func endsTheSessionWhenAReadFails() async throws {

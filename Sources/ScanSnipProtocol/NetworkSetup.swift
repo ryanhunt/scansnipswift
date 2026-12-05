@@ -579,6 +579,20 @@ extension FujitsuUSB {
             return command(portOpcode, dataLength: payload.count, payload: payload)
         }
 
+        /// Where the network state holds the scanner's own Wi-Fi MAC address, as text (`xx:xx:xx:xx:xx:xx`).
+        public static let stateMACAddressRange = 304..<321
+
+        /// The scanner's own Wi-Fi MAC address from the network state (text at 304 of the `0x07` reply's data): the
+        /// one its discovery reply carries (`VENS.Announcement.macAddress`), so a scanner found on USB can be matched
+        /// to the same scanner found on Wi-Fi. Nil if the state is too short or the field is not a MAC, or is all
+        /// zeros.
+        public static func stateMACAddress(_ state: [UInt8]) -> [UInt8]? {
+            guard state.count >= stateMACAddressRange.upperBound,
+                  let mac = VENS.macAddress(field(state, stateMACAddressRange)),
+                  mac.contains(where: { $0 != 0 }) else { return nil }
+            return mac
+        }
+
         static func littleEndian(_ value: UInt32) -> [UInt8] {
             (0..<4).map { UInt8(value >> (8 * $0) & 0xFF) }
         }

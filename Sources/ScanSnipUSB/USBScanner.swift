@@ -309,6 +309,9 @@ public actor USBScanner {
         public var addresses: (address: String, netmask: String, gateway: String)? {
             FujitsuUSB.NetworkSetup.stateAddresses(networkState)
         }
+        /// The scanner's own Wi-Fi MAC address (`FujitsuUSB.NetworkSetup.stateMACAddress`), the one its Wi-Fi
+        /// discovery reply carries.
+        public var macAddress: [UInt8]? { FujitsuUSB.NetworkSetup.stateMACAddress(networkState) }
         /// Whether the settings file says DHCP (`[wlan] DhcpMode` 1); nil when it has no such key.
         public var usesDHCP: Bool? { settings.value("DhcpMode", in: "wlan").map { $0 == "1" } }
         /// The number of computers paired for Wi-Fi (byte 0 of the host table).
@@ -323,6 +326,20 @@ public actor USBScanner {
     /// is sent even when a read fails. Not during a scan. Checked on the iX500 and the iX100 (2026-11-30).
     public func readNetworkSetup(listNetworks: Bool = false) async throws -> NetworkSetupReading {
         try await inSetupSession { try await self.readSetup(listNetworks: listNetworks) }
+    }
+
+    /// The scanner's own Wi-Fi MAC address, read over USB: `SETUP NET START`, the network state (`0x07`), then
+    /// `SETUP NET END`, sent even when the read fails. Changes nothing. A scanner found on Wi-Fi with the same address
+    /// (`VENS.Announcement.hasMACAddress`) is this one, even when renamed (its Wi-Fi name then has no serial
+    /// number). Not during a scan. Throws `ScannerError.unexpectedReply` if the state holds no MAC address.
+    public func readWiFiMACAddress() async throws -> [UInt8] {
+        let state = try await inSetupSession {
+            try await self.setupRead(.networkState, dataLength: 560).data
+        }
+        guard let mac = FujitsuUSB.NetworkSetup.stateMACAddress(state) else {
+            throw ScannerError.unexpectedReply("network state without a MAC address")
+        }
+        return mac
     }
 
     /// What `reapplyNetwork()` read before and after the join.
