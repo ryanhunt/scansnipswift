@@ -135,9 +135,46 @@ private func announcement(name: String = "iX500-A0XX012345", hostID: [UInt8] = [
 
     @Test func rejectsShortOrForeignReplies() {
         #expect(VENS.Announcement(Array(announcement().prefix(100))) == nil)
-        var iX1500 = announcement()
-        iX1500.replaceSubrange(0..<4, with: Array("ssNR".utf8))
-        #expect(VENS.Announcement(iX1500) == nil)
+        var foreign = announcement()
+        foreign.replaceSubrange(0..<4, with: Array("V2ss".utf8))
+        #expect(VENS.Announcement(foreign) == nil)
+        #expect(VENS.Announcement(announcement())?.wiFiProtocol == .vens)
+    }
+
+    /// The iX1500's 144-byte `ssNR` reply, laid out as an iX1500 (firmware AB00) sent it on 2026-12-06 with its
+    /// name, addresses and last 12 bytes made up: interface version 0x0100, device type 0x30, state `00400001`.
+    @Test func iX1500Announcement() throws {
+        var reply = [UInt8](repeating: 0, count: 144)
+        reply.replaceSubrange(0..<4, with: Array("ssNR".utf8))
+        reply.replaceSubrange(8..<12, with: [0x01, 0x00, 0x00, 0x30])
+        reply.replaceSubrange(16..<20, with: [192, 0, 2, 40])
+        reply.replaceSubrange(28..<34, with: [0x02, 0x15, 0x00, 0x00, 0x00, 0x01])
+        reply.replaceSubrange(36..<40, with: [0x00, 0x40, 0x00, 0x01])
+        reply.replaceSubrange(40..<57, with: Array("iX1500-A0XX012345".utf8))
+        reply.replaceSubrange(104..<120, with: Array("ScanSnap iX1500 ".utf8))
+        reply.replaceSubrange(132..<144, with: [UInt8](repeating: 0x5A, count: 12))
+        let info = try #require(VENS.Announcement(reply))
+        #expect(info.wiFiProtocol == .ssnr)
+        #expect(info.interfaceVersion == 0x0100)
+        #expect(info.deviceType == 0x30)
+        #expect(info.ipAddress == [192, 0, 2, 40])
+        #expect(info.macAddress == [0x02, 0x15, 0x00, 0x00, 0x00, 0x01])
+        #expect(info.holdStatus == 1)
+        #expect(info.holder == nil)
+        #expect(info.model == "ScanSnap iX1500")
+        #expect(info.knownModel == .iX1500)
+        #expect(info.serialNumber == "A0XX012345")
+        #expect(info.hasMACAddress([0x02, 0x15, 0x00, 0x00, 0x00, 0x01]))
+    }
+
+    @Test func discoveryProbesCoverBothDialects() {
+        let probes = VENS.discoveryProbes(hostIP: hostIP, replyPort: 0xD7E0)
+        #expect(probes.count == 2)
+        #expect(Array(probes[0][0..<4]) == Array("VENS".utf8))
+        #expect(Array(probes[0][22..<26]) == [0xD7, 0xE0, 0x00, 0x10])
+        #expect(Array(probes[1][0..<4]) == Array("ssNR".utf8))
+        #expect(Array(probes[1][22..<26]) == [0xD7, 0xE0, 0x01, 0x00])
+        #expect(probes.allSatisfy { $0.count == 32 && Array($0[12..<18]) == [0, 0, 0, 0, 0, 0] })
     }
 
     @Test func noticeParsing() throws {

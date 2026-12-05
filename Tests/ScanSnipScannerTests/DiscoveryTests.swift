@@ -169,6 +169,15 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
         #expect(found == ix100)
     }
 
+    @Test func anIX1500IsTakenOnlyWhenItsDialectIsAsked() async throws {
+        let ix1500 = DiscoveredScanner(announcement: announcement(ip: [192, 0, 2, 52], model: "ScanSnap iX1500"),
+                                       localIPv4: [192, 0, 2, 10], method: .broadcast)
+        let ix100 = broadcastFound(ip: [192, 0, 2, 51])
+        #expect(try await ScannerDiscovery.locate(remembered: nil, browser: FakeBrowser([ix1500, ix100])) == ix100)
+        #expect(try await ScannerDiscovery.locate(remembered: nil, wiFiProtocols: [.vens, .ssnr],
+                                                  browser: FakeBrowser([ix1500, ix100])) == ix1500)
+    }
+
     @Test func nothingFoundIsNoAnswer() async throws {
         await #expect(throws: ScannerError.noAnswer) {
             try await ScannerDiscovery.locate(remembered: nil, browser: FakeBrowser([]))

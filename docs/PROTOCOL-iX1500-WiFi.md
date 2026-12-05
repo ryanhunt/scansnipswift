@@ -1,8 +1,8 @@
 # ScanSnap iX1500 Wi-Fi protocol
 
 Observed by scansnipswift on 2026-12-05 and 2026-12-06 with an iX1500 (INQUIRY revision `AB00`) on a home Wi-Fi
-network. scansnipswift does not speak this protocol yet; these are notes for adding it, and for putting our own
-profiles on the scanner's touch panel. Sources:
+network. scansnipswift speaks it with `SSNR` and `IX1500Scanner` (experimental, Wi-Fi only); these notes are what
+that code rests on. Sources:
 
 - a read-only request from a Mac: discovery, device name (`0x13`) and the profile list (`0x41` sub `0x0100`), with
   no registration;
@@ -207,6 +207,30 @@ tiles when a tile's colour on the scanner differs from it.
 
 The panel also shows the chosen tile's `prof_desc` on the Scan button ("Scan to ScanSnip").
 
+## Next to the iX500 and iX100: discovery and reads without registering (2026-12-06)
+
+Checked from a Mac with ScanSnap Home quit and the panel idle, to bring the iX500 and iX100 features that need no scan
+to the iX1500:
+
+- **Discovery.** A broadcast of the `VENS` probe (flag `0x0010`) got no answer from the iX1500; the `ssNR` probe (flag
+  `0x0100`) got its 144-byte reply. The first 132 bytes have the iX500's fields at the same offsets: interface version
+  `0x0100` at 8, device type `0x30` at 10, the scanner's IP at 16, its Wi-Fi MAC at 28, state `00400001` at 36 (idle;
+  last byte 1, as on an idle iX500), the factory name `iX1500-` and ten capitals and digits at 40, `ScanSnap iX1500`
+  at 104, the holder's IP at 120 (zeros while idle). Bytes 124-131 were not zero while nobody was registered, so they
+  are not a host ID here; 132-143 are not understood. `VENS.Announcement` reads it with `wiFiProtocol` `.ssnr`, and
+  each discovery round sends both probes (`VENS.discoveryProbes`).
+- **The scan channel answers before any registration:** INQUIRY (`FUJITSU`, `ScanSnap iX1500`, `AB00`), `C2` with
+  0x30 bytes, and `D9`: 32 bytes, the page count three times then zeros, which reads as `VENS.PageCounters` (the
+  iX500's `D9` too). That is the `D9` ScanSnap Home reads after adding the scanner. `IX1500Scanner.readInfo()`
+  sends INQUIRY and `D9`.
+- **`E6` closed the connection.** The iX500's power-off read (`E6 00 01 00 00 00 00 04`), sent unregistered, got no
+  reply: the scanner closed the scan channel. It answered discovery and INQUIRY straight afterwards. Not tried
+  while registered; ScanSnap Home's power-off setting for the iX1500 is not captured, so `scansnip power-off` refuses
+  the iX1500.
+- **Who is chosen, without registering:** `C2` (bytes 16 and 32-39) and sub `0x0100`'s `conn_user`, which needs no
+  registration, give the panel's state, the chosen user's host ID and every user's name: `IX1500Scanner.readStatus()`,
+  `scansnip owner`. This is the iX1500's answer to `WiFiScanner.owner()`, which registers and releases.
+
 ## Open questions
 
 1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.
@@ -214,8 +238,11 @@ The panel also shows the chosen tile's `prof_desc` on the Scan button ("Scan to 
 3. The other `icon_id` numbers (letters A = 66 to Z = 91: C = 68 and S = 84 seen), and whether
    `color_id` belongs to the computer: every profile this Mac owns has colour 1, and Home offers no colour choice
    (answered: the user's colour, 1 to 8; see the table above).
-4. The UDP 53220 notice (u32 at 8 `0x30`) and the `D9` reply; `C2` byte 16 (`80` before connecting, `e0`
+4. The UDP 53220 notice (u32 at 8 `0x30`) and the `D9` reply's two repeats of the page count (answered in part: the
+   first is the page count); `C2` byte 16 (`80` before connecting, `e0`
    connected, `e1` pairing, `d0` while the panel's settings screen was open) and byte 20.
 5. What `prof_desc` holds: 48 characters in every profile seen.
 6. How long the panel waits for a chosen user's host before "The device is not responding", and how to remove a
    user from the panel.
+7. The iX1500's power-off and Wi-Fi setup over Wi-Fi (`E6` closed the connection; control command `0x40` not tried),
+   and the discovery reply's bytes 124-143.
