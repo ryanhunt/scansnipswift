@@ -18,14 +18,16 @@ import ScanSnipProtocol
         return scanner
     }
 
-    private func client(_ scanner: SimulatedScanner) async throws -> WiFiScanner {
+    /// Generous waits, as in `WiFiScannerTests`; an empty feeder passes `emptyFeederWait`.
+    private func client(_ scanner: SimulatedScanner,
+                        firstSheetTimeout: Duration = patience) async throws -> WiFiScanner {
         let transport = SimulatedTransport(scanner: scanner)
-        let found = try await ScannerDiscovery.find(using: transport, timeout: .seconds(1), interval: .milliseconds(50))
+        let found = try await ScannerDiscovery.find(using: transport, timeout: patience, interval: .milliseconds(50))
         var configuration = WiFiScanner.Configuration(clientMAC: [0x02, 0x11, 0x22, 0x33, 0x44, 0x55])
-        configuration.commandTimeout = .milliseconds(300)
-        configuration.readTimeout = .seconds(1)
-        configuration.firstSheetTimeout = .milliseconds(300)
-        configuration.nextSheetTimeout = .milliseconds(100)
+        configuration.commandTimeout = .seconds(3)
+        configuration.readTimeout = .seconds(3)
+        configuration.firstSheetTimeout = firstSheetTimeout
+        configuration.nextSheetTimeout = .seconds(1)
         configuration.pollInterval = .milliseconds(5)
         configuration.heartbeatInterval = .milliseconds(20)
         return WiFiScanner(transport: transport, scanner: found, configuration: configuration)
@@ -86,7 +88,7 @@ import ScanSnipProtocol
 
     @Test func anEmptyFeederIsNoSheetAndOpensNoJob() async throws {
         let scanner = await iX500([])
-        let client = try await client(scanner)
+        let client = try await client(scanner, firstSheetTimeout: emptyFeederWait)
         await #expect(throws: ScannerError.noSheet) {
             _ = try await collect(await client.scan(VENS.ScanParameters()))
         }

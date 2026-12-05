@@ -6,14 +6,17 @@ import ScanSnipProtocol
 private let mac: [UInt8] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55]
 private let jpeg: [UInt8] = [0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9]
 
-private func standbyClient(_ scanner: SimulatedScanner) async throws -> WiFiScanner {
+/// Generous waits, as in `WiFiScannerTests`; a press with an empty feeder passes `emptyFeederWait`, and a test whose
+/// scans never get a next sheet can pass it for the next-sheet wait too.
+private func standbyClient(_ scanner: SimulatedScanner, firstSheetTimeout: Duration = patience,
+                           nextSheetTimeout: Duration = .seconds(1)) async throws -> WiFiScanner {
     let transport = SimulatedTransport(scanner: scanner)
-    let found = try await ScannerDiscovery.find(using: transport, timeout: .seconds(1), interval: .milliseconds(50))
+    let found = try await ScannerDiscovery.find(using: transport, timeout: patience, interval: .milliseconds(50))
     var configuration = WiFiScanner.Configuration(clientMAC: mac)
-    configuration.commandTimeout = .seconds(1)
-    configuration.readTimeout = .seconds(1)
-    configuration.firstSheetTimeout = .milliseconds(300)
-    configuration.nextSheetTimeout = .milliseconds(150)
+    configuration.commandTimeout = .seconds(3)
+    configuration.readTimeout = .seconds(3)
+    configuration.firstSheetTimeout = firstSheetTimeout
+    configuration.nextSheetTimeout = nextSheetTimeout
     configuration.pollInterval = .milliseconds(5)
     configuration.heartbeatInterval = .milliseconds(20)
     return WiFiScanner(transport: transport, scanner: found, configuration: configuration)
@@ -42,10 +45,7 @@ private actor Recorder {
 }
 
 private func waitFor(_ recorder: Recorder, line: String) async throws {
-    for _ in 0..<400 {
-        if await recorder.lines.contains(line) { return }
-        try await Task.sleep(for: .milliseconds(5))
-    }
+    if try await eventually({ await recorder.lines.contains(line) }) { return }
     Issue.record("never saw \"\(line)\"; saw \(await recorder.lines)")
 }
 
@@ -96,7 +96,8 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
 
     @Test func theScanButtonScansOnTheSameRegistration() async throws {
         let scanner = SimulatedScanner()
-        let client = try await standbyClient(scanner)
+        // The first press's sheet is loaded before the press, so the first poll finds it; the second has none.
+        let client = try await standbyClient(scanner, firstSheetTimeout: emptyFeederWait)
         let recorder = Recorder()
         let task = record(await client.standby(scanOnButton: .iX100(.init()), noticePort: 0), into: recorder)
         try await waitFor(recorder, line: "listening 61000")
@@ -168,8 +169,7 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
         await scanner.loadSheet(jpeg)
         await scanner.holdNextStatus()
         await scanner.sendNotice(0x01)
-        for _ in 0..<400 where !(await scanner.isHoldingStatus) { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(await scanner.isHoldingStatus)
+        #expect(try await eventually { await scanner.isHoldingStatus })
         // Stopped while the status read waits: the read is cancelled, and no scan follows it.
         task.cancel()
         _ = await task.result
@@ -183,7 +183,8 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
 
     @Test func theStatusConnectionIsClosedBeforeTheScanOpensItsOwn() async throws {
         let scanner = SimulatedScanner()
-        let client = try await standbyClient(scanner)
+        // One sheet per press, so each scan's wait for a next sheet runs out: keep it short.
+        let client = try await standbyClient(scanner, nextSheetTimeout: emptyFeederWait)
         let recorder = Recorder()
         let task = record(await client.standby(scanOnButton: .iX100(.init()), noticePort: 0), into: recorder)
         try await waitFor(recorder, line: "listening 61000")
@@ -191,9 +192,7 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
         for press in 0..<10 {
             await scanner.loadSheet(jpeg)
             await scanner.sendNotice(0x01)
-            for _ in 0..<400 where await recorder.lines.filter({ $0 == "scan ended" }).count <= press {
-                try await Task.sleep(for: .milliseconds(5))
-            }
+            _ = try await eventually { await recorder.lines.filter { $0 == "scan ended" }.count > press }
         }
         task.cancel()
         _ = await task.result

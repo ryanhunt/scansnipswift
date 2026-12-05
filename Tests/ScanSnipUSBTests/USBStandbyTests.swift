@@ -11,7 +11,9 @@ import ScanSnipScanner
         var configuration = USBScanner.Configuration(resolution: 150)
         configuration.pollInterval = .milliseconds(1)
         configuration.buttonPollInterval = .milliseconds(1)
-        configuration.buttonReleaseWait = .milliseconds(200)
+        // Ends as soon as the button reads released, so it can be long: 200 ms ran out on a loaded CI runner
+        // before the simulator's few status reads were polled, and the hold scanned before it was let go.
+        configuration.buttonReleaseWait = .seconds(10)
         configuration.buttonSheetTimeout = .milliseconds(20)
         configuration.nextSheetTimeout = .milliseconds(20)
         return configuration
@@ -105,7 +107,9 @@ import ScanSnipScanner
     @Test func aHoldNeverLetGoScansAfterTheWait() async throws {
         let device = SimulatedIX500(sheets: [10])
         await device.pressButton([0] + [UInt8](repeating: 0x20, count: 2000))
-        let events = try await standby(USBScanner(channel: device, configuration: configuration()), until: ended(1))
+        var configuration = configuration()
+        configuration.buttonReleaseWait = .milliseconds(200)  // over before 2000 polls of at least 1 ms each
+        let events = try await standby(USBScanner(channel: device, configuration: configuration), until: ended(1))
         #expect(events.compactMap(name) == ["standing by", "held", "long scan", "page 0 front", "page 0 back", "ended"])
     }
 

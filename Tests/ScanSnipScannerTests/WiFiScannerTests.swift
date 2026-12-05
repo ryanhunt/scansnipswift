@@ -7,24 +7,28 @@ private let mac: [UInt8] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55]
 private let jpeg: [UInt8] = [0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9]
 private let otherJPEG: [UInt8] = [0xFF, 0xD8, 4, 5, 6, 7, 0xFF, 0xD9]
 
-/// Short timeouts so the tests run in well under a second each.
-private func configuration(password: String? = nil,
+/// Waits that end as soon as the simulator answers are generous (`patience`), so a loaded CI runner does not run
+/// them out. The next-sheet wait ends every scan, so it is shorter, but still several times a slow runner's poll.
+/// A scan of an empty feeder passes `firstSheetTimeout: emptyFeederWait`.
+private func configuration(password: String? = nil, firstSheetTimeout: Duration = patience,
                            onProgress: (@Sendable (WiFiScanner.Progress) -> Void)? = nil) -> WiFiScanner.Configuration {
     var configuration = WiFiScanner.Configuration(clientMAC: mac, password: password)
     configuration.onProgress = onProgress
-    configuration.commandTimeout = .seconds(1)
-    configuration.readTimeout = .seconds(1)
-    configuration.firstSheetTimeout = .milliseconds(300)
-    configuration.nextSheetTimeout = .milliseconds(150)
+    configuration.commandTimeout = .seconds(3)
+    configuration.readTimeout = .seconds(3)
+    configuration.firstSheetTimeout = firstSheetTimeout
+    configuration.nextSheetTimeout = .seconds(1)
     configuration.pollInterval = .milliseconds(5)
     configuration.heartbeatInterval = .milliseconds(20)
     return configuration
 }
 
-private func client(_ scanner: SimulatedScanner, password: String? = nil) async throws -> WiFiScanner {
+private func client(_ scanner: SimulatedScanner, password: String? = nil,
+                    firstSheetTimeout: Duration = patience) async throws -> WiFiScanner {
     let transport = SimulatedTransport(scanner: scanner)
-    let found = try await ScannerDiscovery.find(using: transport, timeout: .seconds(1), interval: .milliseconds(50))
-    return WiFiScanner(transport: transport, scanner: found, configuration: configuration(password: password))
+    let found = try await ScannerDiscovery.find(using: transport, timeout: patience, interval: .milliseconds(50))
+    let configuration = configuration(password: password, firstSheetTimeout: firstSheetTimeout)
+    return WiFiScanner(transport: transport, scanner: found, configuration: configuration)
 }
 
 private func collect(_ stream: AsyncThrowingStream<WiFiScanner.Page, Error>) async throws -> [WiFiScanner.Page] {
@@ -35,17 +39,22 @@ private func collect(_ stream: AsyncThrowingStream<WiFiScanner.Page, Error>) asy
 
 /// Waits until the scanner has been released (the clean-up runs after the stream ends).
 private func waitForRelease(_ scanner: SimulatedScanner) async throws {
-    for _ in 0..<200 {
-        if await scanner.registeredMAC == nil, await scanner.events.last == "release" { return }
-        try await Task.sleep(for: .milliseconds(5))
+    let released = try await eventually {
+        let (holder, last) = (await scanner.registeredMAC, await scanner.events.last)
+        return holder == nil && last == "release"
     }
-    Issue.record("the scanner was not released")
+    if !released { Issue.record("the scanner was not released") }
+}
+
+/// Waits until the client has sent the page read the simulator holds back.
+private func waitForRead(_ scanner: SimulatedScanner) async throws {
+    #expect(try await eventually { await scanner.events.last == "28#0" })
 }
 
 @Suite struct DiscoveryTests {
     @Test func findsTheScannerAndTheLocalAddress() async throws {
         let found = try await ScannerDiscovery.find(using: SimulatedTransport(scanner: SimulatedScanner()),
-                                                    timeout: .seconds(1), interval: .milliseconds(50))
+                                                    timeout: patience, interval: .milliseconds(50))
         #expect(found.model == .iX100)
         #expect(found.localIPv4 == [192, 0, 2, 10])
         #expect(found.announcement.factoryPassword == "2345")
@@ -77,9 +86,7 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         await scanner.setLateReads(true)
         let wifi = try await client(scanner)
         let consumer = Task { try await collect(wifi.scan()) }
-        for _ in 0..<200 where await scanner.events.last != "28#0" {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitForRead(scanner)
         await wifi.stopAfterCurrentSheet()
         await scanner.setLateReads(false)
         await scanner.releaseLateReply()
@@ -96,9 +103,7 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         await scanner.setLateReads(true)
         let wifi = try await client(scanner)
         let consumer = Task { try await collect(wifi.scan()) }
-        for _ in 0..<200 where await scanner.events.last != "28#0" {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitForRead(scanner)
         await wifi.stopAfterCurrentSheet()
         await scanner.setLateReads(false)
         await scanner.releaseLateReply()
@@ -114,7 +119,7 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         var configuration = configuration()
         configuration.firstSheetTimeout = .seconds(30)
         let transport = SimulatedTransport(scanner: scanner)
-        let found = try await ScannerDiscovery.find(using: transport, timeout: .seconds(1), interval: .milliseconds(50))
+        let found = try await ScannerDiscovery.find(using: transport, timeout: patience, interval: .milliseconds(50))
         let wifi = WiFiScanner(transport: transport, scanner: found, configuration: configuration)
         let consumer = Task { try await collect(wifi.scan()) }
         try await Task.sleep(for: .milliseconds(100))
@@ -132,22 +137,17 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         var configuration = configuration()
         configuration.nextSheetTimeout = .seconds(5)  // the stop, not the timeout, has to end the wait
         let transport = SimulatedTransport(scanner: scanner)
-        let found = try await ScannerDiscovery.find(using: transport, timeout: .seconds(1), interval: .milliseconds(50))
+        let found = try await ScannerDiscovery.find(using: transport, timeout: patience, interval: .milliseconds(50))
         let wifi = WiFiScanner(transport: transport, scanner: found, configuration: configuration)
         var pages: [WiFiScanner.Page] = []
         for try await page in await wifi.scan() {
             pages.append(page)
             guard pages.count == 1 else { continue }
             // Wait for the job to end first: the poll right after an image, for a slip fed beside it, comes before `D6`.
-            for _ in 0..<400 where await !scanner.events.contains("D6") {
-                try await Task.sleep(for: .milliseconds(5))
-            }
+            #expect(try await eventually { await scanner.events.contains("D6") })
             // Hold the client's next poll for a sheet; ask for the stop and load a sheet before it is answered.
             await scanner.holdNextStatus()
-            for _ in 0..<400 where await !scanner.isHoldingStatus {
-                try await Task.sleep(for: .milliseconds(5))
-            }
-            #expect(await scanner.isHoldingStatus)
+            #expect(try await eventually { await scanner.isHoldingStatus })
             await wifi.stopAfterCurrentSheet()
             await scanner.loadSheet(otherJPEG)
             await scanner.releaseStatus()
@@ -162,7 +162,7 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
     @Test func readInfoReportsBatteryProductAndCounters() async throws {
         let scanner = SimulatedScanner()
         await scanner.setBattery(6)
-        let wifi = try await client(scanner)
+        let wifi = try await client(scanner, firstSheetTimeout: emptyFeederWait)
         let info = try await wifi.readInfo()
         #expect(info.status == VENS.ControlStatus(word: 3, batteryPercent: 6, batteryLow: true))
         #expect(info.inquiry?.product == "ScanSnap iX100" && info.inquiry?.revision == "0V00")
@@ -219,7 +219,7 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         await scanner.setBattery(42)
         let events = LockedBox<[WiFiScanner.Progress]>([])
         let transport = SimulatedTransport(scanner: scanner)
-        let found = try await ScannerDiscovery.find(using: transport, timeout: .seconds(1), interval: .milliseconds(50))
+        let found = try await ScannerDiscovery.find(using: transport, timeout: patience, interval: .milliseconds(50))
         let wifi = WiFiScanner(transport: transport, scanner: found, configuration: configuration { events.value.append($0) })
         _ = try await collect(wifi.scan())
         #expect(events.value.first == .scannerStatus(VENS.ControlStatus(word: 3, batteryPercent: 42, batteryLow: false)))
@@ -229,7 +229,7 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         let scanner = SimulatedScanner(sheets: [jpeg])
         let events = LockedBox<[WiFiScanner.Progress]>([])
         let transport = SimulatedTransport(scanner: scanner)
-        let found = try await ScannerDiscovery.find(using: transport, timeout: .seconds(1), interval: .milliseconds(50))
+        let found = try await ScannerDiscovery.find(using: transport, timeout: patience, interval: .milliseconds(50))
         let wifi = WiFiScanner(transport: transport, scanner: found, configuration: configuration { event in
             events.value.append(event)
         })
@@ -282,7 +282,7 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
     @Test func noSheetStartsNoJobAndReleases() async throws {
         let scanner = SimulatedScanner()
         await #expect(throws: ScannerError.noSheet) {
-            try await collect(client(scanner).scan())
+            try await collect(client(scanner, firstSheetTimeout: emptyFeederWait).scan())
         }
         try await waitForRelease(scanner)
         #expect(await scanner.events == ["register", "status", "release"])
@@ -363,10 +363,7 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         await scanner.setLateReads(true)  // the read stays unanswered, so the cancel lands inside the job
         let wifi = try await client(scanner)
         let consumer = Task { try await collect(wifi.scan()) }
-        for _ in 0..<200 where await scanner.events.last != "28#0" {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(await scanner.events.last == "28#0")
+        try await waitForRead(scanner)
         consumer.cancel()
         await wifi.waitUntilIdle()
         #expect(await scanner.events.suffix(3) == ["28#0", "D6", "release"])
@@ -402,18 +399,31 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         #expect(await scanner.stuck == false)
     }
 
+    /// Scans an empty feeder until `condition` holds or `patience` passes, then stops the scan: the test waits for
+    /// the heartbeats, not for a time in which a loaded runner might send fewer.
+    private func scanWhileWaitingForASheet(_ scanner: SimulatedScanner,
+                                           until condition: @escaping @Sendable () async -> Bool) async throws {
+        let wifi = try await client(scanner)
+        let consumer = Task { try await collect(wifi.scan()) }
+        #expect(try await eventually(condition))
+        await wifi.stopAfterCurrentSheet()
+        #expect(try await consumer.value.isEmpty)
+        await wifi.waitUntilIdle()
+    }
+
     @Test func heartbeatsReopenAClosedSocket() async throws {
         let scanner = SimulatedScanner()
         await scanner.setCloseSocketsAfterHeartbeats(2)
-        _ = try? await collect(client(scanner).scan())
-        // One socket for discovery, then the heartbeat's first and at least one replacement.
-        #expect(await scanner.datagramSockets >= 3)
-        #expect(await scanner.heartbeats >= 4)
+        // One socket for discovery, then the heartbeat's first and at least one replacement, which beats on.
+        try await scanWhileWaitingForASheet(scanner) {
+            let (sockets, beats) = (await scanner.datagramSockets, await scanner.heartbeats)
+            return sockets >= 3 && beats >= 4
+        }
     }
 
     @Test func oneScanAtATime() async throws {
         let scanner = SimulatedScanner()
-        let wifi = try await client(scanner)
+        let wifi = try await client(scanner, firstSheetTimeout: emptyFeederWait)
         let first = await wifi.scan()
         await #expect(throws: ScannerError.alreadyScanning) {
             try await collect(wifi.scan())
@@ -425,8 +435,7 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
 
     @Test func heartbeatsRunDuringTheScan() async throws {
         let scanner = SimulatedScanner()
-        _ = try? await collect(client(scanner).scan())
-        #expect(await scanner.heartbeats >= 2)
+        try await scanWhileWaitingForASheet(scanner) { await scanner.heartbeats >= 2 }
     }
 
     @Test func theIX100ScanIsRefusedOnAnIX500() async throws {
@@ -563,7 +572,7 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
 
     private func pairedClient(_ scanner: SimulatedScanner) async throws -> WiFiScanner {
         let transport = SimulatedTransport(scanner: scanner)
-        let found = try await ScannerDiscovery.find(using: transport, timeout: .seconds(1), interval: .milliseconds(50))
+        let found = try await ScannerDiscovery.find(using: transport, timeout: patience, interval: .milliseconds(50))
         var settings = configuration()
         settings.pairedHostID = Self.hostID
         return WiFiScanner(transport: transport, scanner: found, configuration: settings)
@@ -581,7 +590,7 @@ private func waitForRelease(_ scanner: SimulatedScanner) async throws {
         }
         // Another client sees a paired host holding it: ScanSnap Home's way in, here this package's.
         let transport = SimulatedTransport(scanner: scanner)
-        let found = try await ScannerDiscovery.find(using: transport, timeout: .seconds(1), interval: .milliseconds(50))
+        let found = try await ScannerDiscovery.find(using: transport, timeout: patience, interval: .milliseconds(50))
         var settings = configuration()
         settings.clientMAC = [0x02, 0x77, 0x77, 0x77, 0x77, 0x77]
         let other = WiFiScanner(transport: transport, scanner: found, configuration: settings)
