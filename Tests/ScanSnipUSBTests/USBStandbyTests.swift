@@ -157,11 +157,12 @@ import ScanSnipScanner
         let device = SimulatedIX500(sheets: [10])
         await device.pressButton([0, 0x01, 0])
         var configuration = configuration()
-        configuration.nextSheetTimeout = .seconds(5)
+        configuration.nextSheetTimeout = .seconds(30)
         let clock = ContinuousClock()
         let started = clock.now
         let events = try await standby(USBScanner(channel: device, configuration: configuration), until: ended(1))
-        #expect(clock.now - started < .seconds(2))
+        // Far below the 30 s next-sheet wait it must skip; a 2 s bound failed on a loaded CI runner (2.2 s).
+        #expect(clock.now - started < .seconds(15))
         #expect(events.compactMap(name) == ["standing by", "pressed", "scan", "page 0 front", "page 0 back", "ended"])
     }
 

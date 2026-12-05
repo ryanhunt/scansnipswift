@@ -143,7 +143,8 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
             remembered: RememberedScanner(host: "192.0.2.20", name: "iX100-A0XX012345"),
             addressTimeout: .milliseconds(200), transport: { _ in NeverConnects() }, browser: FakeBrowser([moved]))
         #expect(found == moved)
-        #expect(ContinuousClock.now - start < .seconds(2))
+        // Far below the 60 s connect it must not wait for; a 2 s bound failed on a loaded CI runner (2.4 s).
+        #expect(ContinuousClock.now - start < .seconds(15))
     }
 
     @Test func anotherScannerAtTheAddressIsNotTakenForTheRememberedOne() async throws {
