@@ -74,8 +74,7 @@ func quickConfiguration() -> USBScanner.Configuration {
         let scanner = USBScanner(channel: device, configuration: quickConfiguration())
         await device.holdNextStatus()
         let recovery = Task { try await scanner.recover() }
-        for _ in 0..<400 where !(await device.isHoldingStatus) { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(await device.isHoldingStatus)
+        #expect(try await eventually { await device.isHoldingStatus })
         await #expect(throws: ScannerError.alreadyScanning) { try await scanner.readInfo() }
         await #expect(throws: ScannerError.alreadyScanning) { try await scanner.readNetworkSetup() }
         await #expect(throws: ScannerError.alreadyScanning) {
