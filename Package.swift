@@ -18,6 +18,9 @@ let package = Package(
         // Optional scan provenance (scanner, firmware, time, resolution, side) written into JPEG, PNG and TIFF pages
         // without re-encoding, and into a PDFDocument's info. Apple frameworks only (ImageIO, CoreGraphics, PDFKit).
         .library(name: "ScanSnipMetadata", targets: ["ScanSnipMetadata"]),
+        // macOS only: pictures of each model from the user's installed ScanSnap Home (PFU's artwork, not shipped
+        // here); nothing when Home is not installed.
+        .library(name: "ScanSnipHomeImages", targets: ["ScanSnipHomeImages"]),
     ],
     targets: [
         .target(name: "ScanSnipProtocol"),
@@ -33,5 +36,7 @@ let package = Package(
         .testTarget(name: "ScanSnipUSBTests", dependencies: ["ScanSnipUSB", "ScanSnipMetadata"]),
         .target(name: "ScanSnipCapture", dependencies: ["ScanSnipProtocol"]),
         .testTarget(name: "ScanSnipCaptureTests", dependencies: ["ScanSnipCapture"]),
+        .target(name: "ScanSnipHomeImages", dependencies: ["ScanSnipProtocol"]),
+        .testTarget(name: "ScanSnipHomeImagesTests", dependencies: ["ScanSnipHomeImages"]),
     ]
 )
