@@ -1,6 +1,6 @@
 # Roadmap
 
-Scope: the ScanSnap **iX500** and **iX100**, the models the maintainer can test. Apps own the UI, storage,
+Scope: the ScanSnap **iX500**, **iX100** and **iX1500**, the models the maintainer can test. Apps own the UI, storage,
 OCR and PDF assembly; this package supplies what talks to the scanner and what turns its output into pages.
 
 **[HW]** marks work that needs a real scanner. Dates are when something was checked on hardware.
@@ -220,17 +220,29 @@ names in ScanSnap Manager 7.2.70's files.
 | Model | USB ID | USB commands | Wi-Fi | What it would take |
 |---|---|---|---|---|
 | iX500 EE | `13F3` | Fujitsu SCSI, as the iX500 | none known | The iX500's USB path |
-| iX1300 | `162C` | Fujitsu SCSI | unknown dialect; ScanSnap Manager handles it with the iX500 and iX100 | A capture from an owner; the most likely next Wi-Fi model |
-| iX1600 | `1632` | Fujitsu SCSI | treated like the iX1500 by ScanSnap Manager | Checking `IX1500Scanner` on one; the iX1500's USB path |
-| iX1400 | `1630` | Fujitsu SCSI | none | The iX500's USB path |
+| iX1600 | `1632` | Fujitsu SCSI | likely `ssNR`, as the iX1500: Ricoh's manuals set up its Wi-Fi with the iX1500's, and ScanSnap Manager treats them alike | Checking `IX1500Scanner` and the iX1500's USB path on one: the closest model, and the best next one to test |
+| iX1400 | `1630` | Fujitsu SCSI | none (no Wi-Fi, no panel) | The iX1500's or iX500's USB path; with no panel, its Scan button over USB may poll as the iX500's |
+| iX1300 | `162C` | Fujitsu SCSI | unknown dialect, likely the iX100's branch: Ricoh's manuals set up its Wi-Fi with the iX100's, and it has no panel | A capture from an owner: its scan settings and its two paper paths (U-turn feeder, Return slot) are new |
 | S1500, S500/S510, fi-5110EOX | `11A2`, `10FE`/`1155`, `1096` | Fujitsu SCSI | none | The USB path; low priority |
 | S300, S1300, S1300i, S1100 | `1156`, `11ED`, `128D` | a different protocol that needs PFU's firmware uploaded by the computer | none | A separate driver and firmware we cannot ship: out of scope |
 | SV600 | `128E` | a camera with its own commands | none | Out of scope |
-| iX2400, iX2500 | `05CA:03E3` (iX2400) | unknown | unknown | Out of scope for now |
+| iX2400, iX2500 | `05CA:03E3` (iX2400, Ricoh's vendor ID) | unknown; USB-C | iX2500 only, unknown: Wi-Fi 6 and Bluetooth 5.2 for setup; the iX2400 is USB only | A new generation: out of scope for now |
 
 ScanSnap Manager's Wi-Fi framework names the iX1300, iX1500 and iX1600 next to the iX500 and iX100, and
 its interface version 0x0100 matches the iX1500 registration ScanSnack captured, so one family of protocols
-covers them; the dialects differ enough that our client would not work unchanged.
+covers them; the dialects differ (`VENS` for the iX500 and iX100, `ssNR` for the iX1500), so a model is not
+driven until its own sequence is checked.
+
+From public sources (as of 2026-12-06): the iX1600 is the iX1500 with a faster feed (40 ppm, 40 sheets) and
+user switching on the panel, which matches the iX1500's "only the chosen user's profiles" seen here
+([PFU FAQ](https://scansnap-faq.pfu.ricoh.com/hc/en-us/articles/21619450199321-What-are-the-differences-among-ScanSnap-iX1600-iX1400-and-iX1500)).
+Ricoh's manuals pair the models in their Wi-Fi pages, iX1600 with iX1500 and iX1300 with iX100
+([iX1600 / iX1500](https://www.pfu.fujitsu.com/imaging/downloads/manual/basic/mac/en/topics/connect_wireless_pc_mb_lcd.html),
+[iX1300 / iX100](https://www.pfu.fujitsu.com/imaging/downloads/manual/basic/mac/en/topics/connect_wireless_pc_mb_100.html)):
+a guess at the families, not proof. The iX2500 adds Bluetooth and Wi-Fi 6
+([Ricoh](https://www.pfu.ricoh.com/global/scanners/scansnap/ix2500/)). No public work on the Wi-Fi protocol of
+the iX1300, iX1600 or iX2500 was found; SANE's `fujitsu` backend (GPL: facts only) and VueScan cover the iX
+models over USB only.
 
 ## Out of scope
 
