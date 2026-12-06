@@ -251,6 +251,48 @@ back after each:
 `updateUser()` writes nothing when the scanner already holds the identity's name and colour and, while our user is
 chosen, the same tiles (`SSNR.differs`); tiles are written only while our user is chosen, as with `standby()`.
 
+## The ScanSnap iOS app: one Scan button, no panel user (2026-12-06)
+
+From four captures of the ScanSnap Home app on an iPhone (iOS 27, `rvictl`): connecting, connecting again with a
+computer's user chosen on the panel (ScanSnap Home running on the Mac and holding the scanner), a scan from the
+panel, then the app sent to the background and quit.
+
+- **The panel.** While the app is in front the panel shows no tiles and no user list: a phone icon, "Scan to the
+  mobile device", the phone's name, one large Scan button, and an X at top left. Quitting the app put the panel
+  back on the computer user chosen before. The phone never joins the panel's user list (`conn_user` was the same
+  three computers before and after), and it sends no JSON call (`0x41`) at all: no `0x0100`, `0x0110`, `0x0210` or
+  `0x0200`.
+- **Registration is mode 1**: `0x11` with the usual 352-byte body (`01 00 1e 00`), mode `1` at 4, the phone's IP at
+  12 and its notification port at 18, the local time at 68 and the time zone bias at 84 as ScanSnap Home sends
+  them, **no host ID** (76-83 zero), and the phone's name as ASCII at 96 (the name the panel shows; its maximum
+  length is not known). Answered `01000000`, straight away, while a computer's user was chosen and ScanSnap Home was
+  connected: no pairing, no panel choice, no profile write. The same as the iX500's and iX100's mobile registration
+  (reserve mode 1, zero host ID), except that no password was sent.
+- **After registering** the app read, each on a new connection: INQUIRY and INQUIRY page `F0`, `0x30`, `0x40`
+  (the iX100's `WiFiTool`, request `0x0A`: answered with the version text `03.03`, so control command `0x40` answers
+  on the iX1500), `E7`, `0x30`, `D9`, **`E6`, answered with 44 bytes** (byte 40 `0x10`: the power-off read works
+  once registered, where it closed the connection unregistered), and `C2`. Heartbeats as for a computer.
+- **Scan.** Pressing Scan sent the 48-byte notice kind 1 to the registration's port, three times 0.5 s apart.
+  The app then scanned on one scan connection with the iX500's Wi-Fi sequence and no `E9`: `D8`; `D4` with 128 bytes
+  (32 bytes of parameters, then a front window descriptor `00 10 ...` and a back one `01 10 ...`, 48 bytes each; at
+  200 dpi); `D5` with 8 zero bytes; `C2`; `E0`; `28` for side 0 and side 1, each followed by REQUEST SENSE (end of
+  medium); `C2`; `E0`, answered with status 2 and sense 3/80/03 (no paper: the end of the job); `C2`; `D6`. A blank
+  sheet, so both sides were small JPEGs.
+- **Background and quit.** Sent to the background, the app released (`0x12`) at once; brought back, it registered
+  again with the same sequence; quit, it released again.
+
+So a client can drive the iX1500 like an iX500 from a phone, with no panel user, tiles or pairing, by registering
+in mode 1.
+
+**From a Mac too** (2026-12-06): `IX1500Scanner` in `.scanButton` mode (`scansnip ix1500 listen --scan-button`)
+registered in mode 1 with a new identity's name, while ScanSnap Home on the same Mac was running and its user chosen.
+Accepted at once; the panel showed the one-button screen with our name. `C2` byte 16 read `c0` while we held it
+(`SSNR.PanelState.scanButtonClient`; the iOS app's capture had `c0` there too), and bytes 32-39 kept the chosen user's
+host ID. Scan sent kind 1 to our port, and our usual scan (`D5`, `D8`, `E9`, `D4` ... `D6`, 300 dpi) brought both sides of
+a marked slip, upright, 2608 × 1416. On `0x12` the panel went back to the user chosen before (`80` idle, ScanSnap
+Home's user chosen), and the user list was unchanged: nothing was written. Not checked: what ScanSnap Home makes of it
+(it showed nothing), and a scan from an iPhone with our code.
+
 ## Open questions
 
 1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.
@@ -260,7 +302,8 @@ chosen, the same tiles (`SSNR.differs`); tiles are written only while our user i
    (answered: the user's colour, 1 to 8; see the table above).
 4. The UDP 53220 notice (u32 at 8 `0x30`) and the `D9` reply's two repeats of the page count (answered in part: the
    first is the page count); `C2` byte 16 (`80` before connecting, `e0`
-   connected, `e1` pairing, `d0` while the panel's settings screen was open) and byte 20.
+   connected, `e1` pairing, `d0` while the panel's settings screen was open, `c0` while a mode-1 client holds it) and
+   byte 20.
 5. What `prof_desc` holds: 48 characters in every profile seen.
 6. How long the panel waits for a chosen user's host before "The device is not responding" (removing a user is
    answered above).

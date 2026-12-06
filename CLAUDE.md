@@ -276,6 +276,12 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   deleted, though Home's writes never dropped one (it writes back every user it read). Remove a user only while
   another is chosen (`removeUser()` refuses otherwise).
 
+- **iX1500: one Scan button needs no panel user** (2026-12-06): the ScanSnap iOS app registers in mode 1 (`0x11` body
+  offset 4 = 1, no host ID, its name at 96), sends no JSON call, and the panel shows "Scan to the mobile device" and one
+  Scan button whichever user is chosen, even with ScanSnap Home connected; `0x12` gives the panel back. `C2` byte 16 is
+  `c0` meanwhile. Same from a Mac (`IX1500Scanner` `.scanButton`); it scanned with our usual sequence. The tiles and
+  pairing are only for a computer that wants several destinations.
+
 ## Conventions
 
 - Swift 6 language mode, strict concurrency, no warnings. No third-party dependencies.

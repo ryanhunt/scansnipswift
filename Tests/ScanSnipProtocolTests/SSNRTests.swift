@@ -69,6 +69,7 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         #expect(state(0x80) == .idle)
         #expect(state(0xE0) == .connected)
         #expect(state(0xE1) == .pairing)
+        #expect(state(0xC0) == .scanButtonClient)
         #expect(state(0xD0) == .other(0xD0))
     }
 
@@ -94,6 +95,35 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         expected.replaceSubrange(76..<84, with: hostID)
         expected.replaceSubrange(84..<88, with: [0xFF, 0xFF, 0x65, 0x50])
         #expect(body == expected)
+    }
+
+    /// The ScanSnap iOS app's registration (captured 2026-12-06): mode 1, no host ID, its name at 96, at UTC+11.
+    @Test func scanButtonBody() {
+        let time = SSNR.Timestamp(year: 2026, month: 12, day: 6, hour: 9, minute: 24, second: 18, utcOffset: 39600)
+        let body = SSNR.registrationBody(.scanButton, hostIP: hostIP, hostPort: 55275,
+                                         hostID: [UInt8](repeating: 0, count: 8), time: time, name: "iPhone")
+        var expected = [UInt8](repeating: 0, count: 352)
+        expected[0] = 0x01
+        expected[2] = 0x1E
+        expected[7] = 0x01
+        expected.replaceSubrange(12..<16, with: hostIP)
+        expected.replaceSubrange(18..<20, with: [0xD7, 0xEB])
+        expected.replaceSubrange(68..<76, with: [0x07, 0xEA, 12, 6, 9, 24, 18, 0])
+        expected.replaceSubrange(84..<88, with: [0xFF, 0xFF, 0x65, 0x50])
+        expected.replaceSubrange(96..<102, with: [0x69, 0x50, 0x68, 0x6F, 0x6E, 0x65])
+        #expect(body == expected)
+    }
+
+    @Test func registrationNameIsASCIIAndCut() {
+        let time = SSNR.Timestamp(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, utcOffset: 0)
+        let accented = SSNR.registrationBody(.scanButton, hostIP: hostIP, hostPort: 1, hostID: [UInt8](repeating: 0, count: 8),
+                                             time: time, name: "Zoë's\u{7F}")
+        #expect(Array(accented[96..<103]) == [0x5A, 0x6F, 0x3F, 0x27, 0x73, 0x3F, 0])
+        let long = SSNR.registrationBody(.scanButton, hostIP: hostIP, hostPort: 1, hostID: [UInt8](repeating: 0, count: 8),
+                                         time: time, name: String(repeating: "x", count: 200))
+        #expect(long[96 + 62] == 0x78)
+        #expect(long[96 + 63] == 0)
+        #expect(long.count == 352)
     }
 
     @Test func connectBodyDiffersOnlyInMode() {

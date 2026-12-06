@@ -118,6 +118,10 @@ public enum SSNR {
         case connected
         /// `e1`: a host is pairing (writing profiles).
         case pairing
+        /// `c0`: a mode-1 client (`RegistrationMode.scanButton`, as the ScanSnap iOS app) holds the panel, which shows
+        /// its one Scan button; the chosen user (bytes 32-39) is unchanged and gets the panel back when it leaves.
+        /// Seen from the iOS app and from `IX1500Scanner` on a Mac (2026-12-06).
+        case scanButtonClient
         /// Anything else; `d0` was seen while the panel's settings screen or its user list was open.
         case other(UInt8)
 
@@ -126,6 +130,7 @@ public enum SSNR {
             case 0x80: self = .idle
             case 0xE0: self = .connected
             case 0xE1: self = .pairing
+            case 0xC0: self = .scanButtonClient
             case let byte: self = .other(byte)
             }
         }
@@ -144,7 +149,15 @@ public enum SSNR {
         case connect = 0
         /// Pair, to write the profile list. End it with `connect` (ScanSnap Home's way), or with `JSONCall.leave`.
         case pair = 5
+        /// The ScanSnap iOS app's registration: no panel user, no host ID, the client's name at 96. Accepted whichever
+        /// user is chosen; the panel then shows "Scan to the mobile device", the name and one Scan button until the
+        /// client releases (`0x12`), and goes back to the user chosen before (captured 2026-12-06).
+        case scanButton = 1
     }
+
+    /// The most bytes of name `registrationBody` writes at 96. The scanner's own limit is not known; the iOS app
+    /// sent 6. This keeps a terminating zero inside the field and well short of the body's end.
+    public static let registrationNameLength = 63
 
     /// The local date and time a registration carries.
     public struct Timestamp: Sendable, Equatable {
@@ -161,8 +174,10 @@ public enum SSNR {
     /// The 352-byte body of `ControlCommand.register`: `01 00 1e 00`, mode at 4, the host's IPv4 address at 12, its
     /// port at 18, the local time at 68 (`u16 year`, then month, day, hour, minute and second, one byte each), the
     /// host ID at 76 and the time zone bias (`-utcOffset`, `i32`) at 84. Byte for byte as ScanSnap Home sends it.
+    /// `name`, for `.scanButton` (the iOS app sends a zero host ID and its name), goes at 96 as ASCII: other
+    /// characters become `?`, and it is cut at `registrationNameLength` bytes.
     public static func registrationBody(_ mode: RegistrationMode, hostIP: [UInt8], hostPort: UInt16,
-                                        hostID: [UInt8], time: Timestamp) -> [UInt8] {
+                                        hostID: [UInt8], time: Timestamp, name: String = "") -> [UInt8] {
         precondition(hostIP.count == 4 && hostID.count == 8, "An IPv4 address is 4 bytes, a host ID 8")
         var body = [UInt8](repeating: 0, count: 352)
         body.replaceSubrange(0..<4, with: [0x01, 0x00, 0x1E, 0x00])
@@ -173,6 +188,8 @@ public enum SSNR {
         body.replaceSubrange(70..<75, with: [time.month, time.day, time.hour, time.minute, time.second].map { UInt8($0) })
         body.replaceSubrange(76..<84, with: hostID)
         body.replaceSubrange(84..<88, with: VENS.bigEndian(Int32(-time.utcOffset)))
+        let ascii = name.unicodeScalars.prefix(registrationNameLength).map { (0x20..<0x7F).contains($0.value) ? UInt8($0.value) : 0x3F }
+        body.replaceSubrange(96..<96 + ascii.count, with: ascii)
         return body
     }
 
