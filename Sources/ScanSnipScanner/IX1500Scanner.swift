@@ -503,7 +503,16 @@ public actor IX1500Scanner {
                         continue
                     }
                 }
-                let status = try await command(poll, SSNR.hardwareStatus, inputLength: 0x30).data
+                let status: [UInt8]
+                do {
+                    status = try await command(poll, SSNR.hardwareStatus, inputLength: 0x30).data
+                } catch ScannerError.timedOut {
+                    // Once on an iPhone (2026-12-06) a status read went unanswered and standing by ended, though the
+                    // same scan worked on the next try: give it one fresh connection before giving up.
+                    await poll.close()
+                    poll = try await openScanChannel()
+                    status = try await command(poll, SSNR.hardwareStatus, inputLength: 0x30).data
+                }
                 let statusChanged = status != lastStatus
                 if statusChanged {
                     if !lastStatus.isEmpty { continuation.yield(.statusChanged(status)) }
@@ -846,6 +855,9 @@ public actor IX1500Scanner {
             let reply = try await stream.receiveSSNRFrame(timeout: wait)
             await stream.close()
             return reply
+        } catch ScannerError.timedOut(let what) {
+            await stream.close()
+            throw ScannerError.timedOut("\(what) to control command \(String(format: "0x%02X", command.rawValue))")
         } catch {
             await stream.close()
             throw error
@@ -887,6 +899,9 @@ public actor IX1500Scanner {
         } catch {
             // A late reply could be taken for the next command's: never reuse this connection.
             await stream.close()
+            if case ScannerError.timedOut(let what) = error, let opcode = cdb.first {
+                throw ScannerError.timedOut("\(what) to \(String(format: "%02X", opcode))")
+            }
             throw error
         }
         return try wire { () throws(VENSError) in try SSNR.scsiReply(frame: frame) }

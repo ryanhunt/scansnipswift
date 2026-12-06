@@ -136,4 +136,39 @@ import ScanSnipProtocol
         let (pages, _) = try await scanOnce(scanner, client)
         #expect(pages.count == 4)
     }
+
+    /// One unanswered status read (seen once from an iPhone) costs a new connection, not standing by.
+    @Test func anUnansweredStatusReadIsRetriedOnANewConnection() async throws {
+        // A notice that is not Scan first, so the first status read is standing by's poll, then the press.
+        var other = Self.scanNotice(counter: 1)
+        other[11] = 0x30
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
+                                 notices: [other, Self.scanNotice(counter: 2)], sheets: 1, statusRepliesToDrop: 1)
+        let (pages, ended) = try await scanOnce(scanner, client(scanner))
+        #expect(ended == nil)
+        #expect(pages.count == 2)
+    }
+
+    /// Two in a row end standing by, with an error that names the command.
+    @Test func twoUnansweredStatusReadsEndStandingByNamingTheCommand() async throws {
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
+                                 statusRepliesToDrop: 2)
+        let client = client(scanner)
+        let watch = Task { () -> (any Error)? in
+            do {
+                for try await _ in await client.standby() {}
+                return nil
+            } catch {
+                return error
+            }
+        }
+        let error = await watch.value
+        await client.waitUntilIdle()
+        guard case ScannerError.timedOut(let what)? = error else {
+            Issue.record("expected a timeout, got \(String(describing: error))")
+            return
+        }
+        #expect(what.hasSuffix("to C2"))
+        #expect(scanner.controlCommands.last == SSNR.ControlCommand.cancel.rawValue)  // still released
+    }
 }

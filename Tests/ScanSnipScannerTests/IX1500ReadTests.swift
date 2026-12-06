@@ -104,8 +104,12 @@ final class FakeIX1500: VENSTransport, @unchecked Sendable {
     /// Called (awaited) when the scanner is asked for the front of each sheet, before it answers: the image index.
     private let onFrontRead: (@Sendable (Int) async -> Void)?
 
+    /// Hardware status reads (`C2`) to leave unanswered, from the first: the reply never comes.
+    private var statusRepliesToDrop: Int
+
     init(status: [UInt8], profileList: [UInt8]?, notices: [[UInt8]] = [], sheets: Int = 0,
-         onFrontRead: (@Sendable (Int) async -> Void)? = nil) {
+         statusRepliesToDrop: Int = 0, onFrontRead: (@Sendable (Int) async -> Void)? = nil) {
+        self.statusRepliesToDrop = statusRepliesToDrop
         self.status = status
         self.profileList = profileList
         self.notices = notices
@@ -170,6 +174,13 @@ final class FakeIX1500: VENSTransport, @unchecked Sendable {
                 return Self.frame([UInt8](repeating: 0, count: 24) + [UInt8(index), 0] + Self.jpeg)
             case 0x03:
                 return Self.frame([UInt8](repeating: 0, count: 24) + lock.withLock { self.sense })
+            case 0xC2:
+                let drop: Bool = lock.withLock {
+                    guard statusRepliesToDrop > 0 else { return false }
+                    statusRepliesToDrop -= 1
+                    return true
+                }
+                if drop { return [] }
             default:
                 break
             }

@@ -150,7 +150,7 @@ as the simple choice for any app that sets its own scan settings.
 |---|---|---|
 | 5.1 | Discovery on iOS | The iX1500 is found by broadcast, and by subnet sweep when broadcast is refused. **2026-12-06:** found at its remembered address (iPhone, iOS 27); search not yet run |
 | 5.2 | Add a user from the iPhone | Its own identity; the panel shows a second ScanSnip user, distinct from the Mac's. In one-button mode no user is added: the panel showed the one-button screen with the device's name ("iPhone", as iOS reports it) |
-| 5.3 | Scan from its tile, app in front | Phase 2.5's stack arrives in order. **2026-12-06, one-button mode:** a three-sheet stack came as six pages (both sides of each, 300 dpi colour JPEG, 2608 wide) in about 6 s, in the order fed; the app stood by again, and quitting it gave the panel back to the computer chosen before |
+| 5.3 | Scan from its tile, app in front | Phase 2.5's stack arrives in order. **2026-12-06, one-button mode:** a three-sheet stack came as six pages (both sides of each, 300 dpi colour JPEG, 2608 wide) in about 6 s, in the order fed; the app stood by again, and quitting it gave the panel back to the computer chosen before. Twenty sheets in about 20 s, in order |
 | 5.4 | Background | A scan started and then backgrounded finishes within the ~30 s budget, or stops cleanly. The demo app calls `stopAfterCurrentSheet()` with 15 s of background time left; check it with a stack long enough to outlast the budget |
 | 5.5 | iPad | 5.1 to 5.3 on the iPad Pro |
 

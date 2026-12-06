@@ -293,6 +293,26 @@ a marked slip, upright, 2608 × 1416. On `0x12` the panel went back to the user 
 Home's user chosen), and the user list was unchanged: nothing was written. Not checked: what ScanSnap Home makes of it
 (it showed nothing), and a scan from an iPhone with our code.
 
+## One-button mode from an iPhone with our code (2026-12-06)
+
+The demo app (`IX1500Scanner`, `.scanButton`) on an iPhone (iOS 27):
+
+- **Stacks.** Three sheets, then twenty, came back in the order fed, both sides, at 300 dpi; twenty sheets took about
+  20 s from the press. The Mac did the same with sixteen. Quitting the app gave the panel back to the computer chosen
+  before.
+- **A phone client hides the scanner.** While another one-button client held the iX1500 (ScanSnap's iOS app, also
+  named "iPhone" on the panel), the scanner answered ping and accepted TCP connections on 53218 and 53219, but sent
+  no discovery reply to anyone: `scansnip discover` and the demo found nothing ("noAnswer"). Once that client was
+  closed, discovery answered at once. An app that cannot find an iX1500 that is on the network should say another
+  device may hold it. (`scansnip owner` printed nothing either while our Mac listener held it.)
+- **One unanswered status read.** Once, standing by from the iPhone, a `C2` poll got no reply for 10 s and standing by
+  ended before a press could scan; the next try, captured, was clean (heartbeats every 0.5 s, the notice three times,
+  twenty sheets). Cause unknown. `standby()` now retries a status read once on a new connection, and timeouts name
+  the command (`timedOut("reply to C2")`).
+- **The panel counts sheets.** During a scan the panel showed a sheet count, "29 sheets" at the first sheet of a
+  twenty-sheet stack scanned after earlier scans that day; what it counts (since power-on, or something else) is not
+  known.
+
 ## Open questions
 
 1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.
