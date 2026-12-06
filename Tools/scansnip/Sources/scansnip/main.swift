@@ -32,7 +32,7 @@ let usage = """
            scansnip ix1500 remove-user <scanner address> --identity <file> [--trace]
            scansnip ix1500 listen <scanner address> --identity <file> [--color <id>] [tile options] [--out <dir>] [--front-only] [--trace]
              tile options: [--tile-name <name>] [--icon <id>] [--tile-color <id>] | --no-tile
-           scansnip ix1500 listen <scanner address> --scan-button --identity <file> [--name <name>] [--dpi 150|200|300|600] [--out <dir>] [--front-only] [--trace]
+           scansnip ix1500 listen <scanner address> --scan-button --identity <file> [--name <name>] [--dpi 150|200|300|600] [--automatic-size] [--out <dir>] [--front-only] [--trace]
                 (as the ScanSnap iOS app: no panel user or tiles; the panel shows one Scan button while it runs)
                                                     experimental, iX1500 over Wi-Fi: connect as the touch-panel user
                                                     in <file> (JSON: mac, user_id, host_port; its user and profiles
@@ -1187,6 +1187,9 @@ do {
                 configuration.parameters.resolution = value
             }
         }
+        // IX1500Scanner asks for a long page (863 mm); this asks for the automatic size (373 mm), on which a longer
+        // sheet jams (test plan 2.6b).
+        if arguments.contains("--automatic-size") { configuration.parameters.pageSize = .automatic }
         let client = IX1500Scanner(transport: makeTransport(host), configuration: configuration)
         if action == "add-user" {
             switch try await client.addUser() {
@@ -1243,9 +1246,9 @@ do {
                     stamped("Scan pressed" + (scanButton ? "" : " with " + (profile.map { "\"\($0.name)\" on the panel" } ?? "no profile named")))
                 case .notOurProfile:
                     stamped("that profile is another user's: not scanning")
-                case .scanStarted:
+                case .scanStarted(_, let longPage):
                     stamp = Int(Date().timeIntervalSince1970)
-                    stamped("scan started")
+                    stamped(longPage ? "scan started (Scan held: long page)" : "scan started")
                 case .page(let page):
                     let name = pageName(page, stamp: stamp)
                     try page.data.write(to: directory.appendingPathComponent(name))

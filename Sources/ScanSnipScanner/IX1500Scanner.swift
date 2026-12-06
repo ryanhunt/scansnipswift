@@ -98,9 +98,12 @@ public actor IX1500Scanner {
         /// The tiles this user shows on the touch panel. The scanner keeps only the chosen user's profiles and drops
         /// them when another user is chosen, so they are written again whenever this user is chosen.
         public var profiles: [SSNR.PanelProfile]
-        /// The scan settings. The iX1500 scans colour and both sides; 300 dpi with automatic size is what ScanSnap
-        /// Home sends from the panel, and the only setting checked on hardware.
-        public var parameters = VENS.ScanParameters()
+        /// The scan settings. The iX1500 scans colour and both sides at 300 dpi, the only resolution checked on
+        /// hardware. The page size is `.longPage` (863 mm): with the automatic size (373 mm) a longer sheet, such as a
+        /// receipt, stops the scan with a jam (sense 3/80/01) instead of being cut, and in `.scanButton` mode a hold of
+        /// Scan does not reach the host. Shorter sheets still come back at their own length (checked 2026-12-06; a
+        /// long page's JPEG is cut to the sheet). A hold on a tile scans a long page whatever this says.
+        public var parameters = VENS.ScanParameters(pageSize: .longPage)
         /// Whether backs are returned as pages (blank backs too: blank-page removal is off).
         public var includeBacks = true
         public var commandTimeout: Duration = .seconds(10)
@@ -138,8 +141,10 @@ public actor IX1500Scanner {
         case scanButton(SSNR.Profile?)
         /// The profile belongs to another user, so nothing was scanned.
         case notOurProfile(SSNR.Profile?)
-        /// A scan began: from this profile, or nil in `.scanButton` mode.
-        case scanStarted(SSNR.Profile?)
+        /// A scan began: from this profile, or nil in `.scanButton` mode. `longPage` when Scan was held for 3 s or more
+        /// (the button turns yellow), which asks for a long page; the scan then uses `PageSize.longPage` whatever
+        /// `Configuration.parameters` says. Only a tile's Scan can be held: in `.scanButton` mode a hold reads as a press.
+        case scanStarted(SSNR.Profile?, longPage: Bool)
         case page(WiFiScanner.Page)
         /// The scan ended: nil when the feeder ran empty, else why it stopped. Standing by goes on.
         case scanEnded((any Error)?)
@@ -739,9 +744,15 @@ public actor IX1500Scanner {
     /// standing by.
     private func scan(on stream: any VENSStream, profile: SSNR.Profile?,
                       _ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async throws {
-        continuation.yield(.scanStarted(profile))
+        // The first status after the notice tells a hold (byte 4 `21`, then `20`) from a press (`01`), as on the iX500.
+        // The `20` stays until the next press, so a status read before the notice says nothing about this one
+        // (checked from a tile, 2026-12-06). A status that cannot be read counts as a press.
+        let status = try? await command(stream, SSNR.hardwareStatus, inputLength: 0x30).data
+        try Task.checkCancellation()
+        let longPage = status.flatMap(VENS.scanButton) == .held
+        continuation.yield(.scanStarted(profile, longPage: longPage))
         do {
-            try await scanJob(stream) { continuation.yield(.page($0)) }
+            try await scanJob(stream, longPage: longPage) { continuation.yield(.page($0)) }
             continuation.yield(.scanEnded(nil))
         } catch let error as CancellationError {
             await endJob(stream)
@@ -754,15 +765,17 @@ public actor IX1500Scanner {
 
     /// ScanSnap Home's panel scan: `D5`, `D8`, `E9`, `D4`, then per sheet `E0`, both sides and the image
     /// information, until the feeder is empty; then `D6` on the same connection.
-    private func scanJob(_ stream: any VENSStream, _ emit: (WiFiScanner.Page) -> Void) async throws {
+    private func scanJob(_ stream: any VENSStream, longPage: Bool,
+                         _ emit: (WiFiScanner.Page) -> Void) async throws {
         scanning = true
         stopRequested = false
         defer {
             scanning = false
             stopRequested = false
         }
-        let parameters = configuration.parameters
-        try await expectGood("StartJob", stream, VENS.Command.startJob, output: [UInt8](repeating: 0, count: 8),
+        var parameters = configuration.parameters
+        if longPage { parameters.pageSize = .longPage }
+        try await expectGood("StartJob", stream, SSNR.startJob, output: [UInt8](repeating: 0, count: 8),
                              inputLength: 8)
         _ = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
         try await expectGood("CancelRead", stream, VENS.Command.cancelRead)
@@ -786,9 +799,11 @@ public actor IX1500Scanner {
             let imageIndex = sheet * 2
             let front = try await readSide(stream, back: false, imageIndex: imageIndex)
             let back = try await readSide(stream, back: true, imageIndex: imageIndex + 1)
-            _ = try await command(stream, VENS.imageInfoCommand(imageIndex: imageIndex + 1), inputLength: 0x20)
-            for (side, image) in [(FujitsuUSB.Side.front, front), (.back, back)]
-            where !image.isEmpty && (side == .front || configuration.includeBacks) {
+            let info = try await command(stream, VENS.imageInfoCommand(imageIndex: imageIndex + 1), inputLength: 0x20)
+            let lines = FujitsuUSB.PageSize(data: info.data)?.lines ?? 0
+            for (side, read) in [(FujitsuUSB.Side.front, front), (.back, back)]
+            where !read.isEmpty && (side == .front || configuration.includeBacks) {
+                let image = Self.cutting(read, to: lines)
                 emit(WiFiScanner.Page(index: index, format: .jpeg, data: Data(image), side: side, sheet: sheet))
                 index += 1
             }
@@ -804,6 +819,16 @@ public actor IX1500Scanner {
         guard let fresh = try? await openScanChannel() else { return }
         _ = try? await command(fresh, VENS.Command.endJob)
         await fresh.close()
+    }
+
+    /// `jpeg` cut to the sheet's length when it is longer. The image information after each sheet gives the window's
+    /// size, then the sheet's, as the iX500's USB page size does. A long page's JPEG has the whole window's height
+    /// (10192 lines at 300 dpi for an 863 mm window), grey below a 752 mm receipt, where the information gave 8880;
+    /// a short sheet's JPEG already had its own height (checked 2026-12-06). Never lengthens a JPEG.
+    static func cutting(_ jpeg: [UInt8], to lines: Int) -> [UInt8] {
+        guard lines > 0, let height = FujitsuUSB.jpegSize(jpeg)?.height, height > lines,
+              let cut = FujitsuUSB.settingJPEGHeight(jpeg, to: lines) else { return jpeg }
+        return cut
     }
 
     /// One side's JPEG: reads until CHECK CONDITION with end of medium, each read's data after its 2-byte header.

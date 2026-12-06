@@ -69,14 +69,19 @@ byte 4 `01`, as on the iX500.
 | # | Step | Pass / record |
 |---|---|---|
 | 2.6a | Hold the panel's Scan button 3 s and more, in `.scanButton` mode and from a tile, with `--trace` | Whether the panel shows anything; the notice (kind, bytes 16-47) and `C2` byte 4 against a press (`01`). If it matches the iX500 (`21`), `standby()` reads it the same way |
+|  | **Result (2026-12-06):** in `.scanButton` mode a hold looks exactly like a press (the same notice, `C2` byte 4 `01` or `00` on a second try with a 5-second hold, the button never yellow). From our tile, a hold turned the button yellow and the first `C2` after the notice read byte 4 `21`, then `20`; a press read `01`. The `20` stayed until the next press, which read `01`. The tile reply (`0x0200`) was the same for both |
 | 2.6b | A strip of paper about 600 mm long, pen marks at each end, scanned with today's settings | Cut at 373-377 mm (as the iX500), or whole |
-| 2.6c | The same with `PageSize.longPage` forced (a debug flag on `ix1500 listen`) | Whole, upright, with both ends marked; and how the scanner reports a page over 863 mm (sense?) |
+|  | **Result (2026-12-06):** neither: a 752 mm receipt stopped with a jam (3/80/01) after about 37 cm of the front, twice, and no page was kept. `scansnip ix1500 listen --automatic-size` repeats it |
+| 2.6c | The same with `PageSize.longPage` (now `IX1500Scanner`'s default) | Whole, upright, with both ends marked; and how the scanner reports a page over 863 mm (sense?) |
+|  | **Result (2026-12-06):** the receipt came whole, both sides, in a JPEG of the window's 10192 lines (grey below); the image information gave 8880, and cutting the JPEG to it left the receipt alone. A normal sheet came at its own 1928 lines. A sheet over 863 mm not yet tried |
 | 2.6d | Capture the iOS app and ScanSnap Home scanning a long page | Their `D4` height and any other difference, if 2.6a-c leave doubt |
 
-**Library:** `IX1500Scanner` scans a long page when the hold says so (`Event.scanStarted` reports it, as
-`WiFiScanner`'s `scanStarted(longPage:)` does), or `Configuration.parameters.pageSize = .longPage` always, if the
-scanner takes 863 mm for every page without harm to short ones. `SSNR.parameterBlock` uses the iX1500's own automatic
-height if 2.6b shows it matters. A test for the hold's status byte and the height sent.
+**Library (done, 2026-12-06):** `IX1500Scanner.Configuration.parameters` defaults to `PageSize.longPage`, since the
+automatic size jams and one-button mode cannot see a hold; a hold on a tile is reported
+(`Event.scanStarted(_, longPage: true)`) and always scans a long page; each side is cut to the image information's
+lines (`IX1500Scanner.cutting`). Tests: `aLongPageIsCutToTheSheetsLength`, `aJPEGIsNeverLengthened`,
+`scansAskForALongPageByDefault`, `aHeldScanAsksForALongPage`. Still open: a sheet over 863 mm (2.6c) and the iOS app's or Home's own long-page
+bytes (2.6d).
 
 ## Phase 3: the panel and other clients
 

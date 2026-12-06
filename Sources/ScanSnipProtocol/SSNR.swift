@@ -104,6 +104,12 @@ public enum SSNR {
     /// (`chosenHostID`).
     public static let hardwareStatus: [UInt8] = [0xC2, 0, 0, 0, 0, 0, 0, 0, 0x30, 0]
 
+    /// StartJob as the ScanSnap iOS app sends it to the iX1500: the iX500's `D5` (`VENS.Command.startJob`) with byte 3
+    /// set. With it the touch panel's sheet count starts again at each scan; with byte 3 clear it runs on from scan to
+    /// scan (checked 2026-12-06, firmware AB00: 2 sheets, then 3, counted 2 and 3, where the clear byte had counted on
+    /// from 29 to the 70s). 8 bytes out, 8 in, as the iX500's.
+    public static let startJob: [UInt8] = [0xD5, 0, 0, 1, 8, 8]
+
     /// The host ID of the user chosen on the touch panel: hardware status bytes 32-39 (checked 2026-12-06: they
     /// changed to the new user's within a second of choosing it, while byte 16 read `d0`). Nil for a short reply.
     public static func chosenHostID(status: [UInt8]) -> [UInt8]? {

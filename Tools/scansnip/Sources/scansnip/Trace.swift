@@ -4,7 +4,8 @@ import ScanSnipScanner
 import ScanSnipUSB
 
 /// Wraps a transport and prints every frame's shape: commands, reply sizes, statuses and the first data bytes.
-/// Registration bodies (which carry the encoded password) and image data are not printed.
+/// Registration bodies (which carry the encoded password) and image data are not printed. With a dump directory,
+/// image reads and control replies' JSON (without ScanSnap Cloud details) are saved there.
 struct TracingTransport: VENSTransport {
     let base: any VENSTransport
     /// Where to save the data of each large scan-channel reply (image reads), if anywhere.
@@ -73,17 +74,39 @@ final class TracingStream: VENSStream, @unchecked Sendable {
                 ? UInt32(frame[12]) << 24 | UInt32(frame[13]) << 16 | UInt32(frame[14]) << 8 | UInt32(frame[15]) : 0
             let dataStart = port == VENS.scanPort ? 40 : 12
             let data = frame.count > dataStart ? Array(frame[dataStart...]) : []
-            let preview = data.prefix(16).map { String(format: "%02x", $0) }.joined(separator: " ")
+            let preview = data.prefix(data.count <= 32 ? 32 : 16).map { String(format: "%02x", $0) }.joined(separator: " ")
             trace("← \(frame.count) bytes, status \(status), data \(data.count): \(preview)")
             if let dumpDirectory, port == VENS.scanPort, data.count > 1000 {
                 let url = dumpDirectory.appendingPathComponent(String(format: "read-%02d.bin", Self.counter.next()))
                 try? Data(data).write(to: url)
                 trace("  saved \(url.lastPathComponent)")
             }
+            if let dumpDirectory, port != VENS.scanPort, let json = Self.jsonWithoutCloud(data) {
+                let url = dumpDirectory.appendingPathComponent(String(format: "json-%02d.json", Self.counter.next()))
+                try? json.write(to: url)
+                trace("  saved \(url.lastPathComponent)")
+            }
         } else if count == 8, bytes.count == 8, (UInt32(bytes[3]) | UInt32(bytes[2]) << 8) == 8 {
             trace("← 8-byte frame")
         }
         return bytes
+    }
+
+    /// A control reply's JSON (the iX1500's profile list or tile), pretty-printed with every `scloud_info` removed:
+    /// that object holds ScanSnap Cloud tokens and passwords. Nil if the reply holds no JSON object.
+    static func jsonWithoutCloud(_ data: [UInt8]) -> Data? {
+        guard let start = data.firstIndex(of: UInt8(ascii: "{")),
+              let object = try? JSONSerialization.jsonObject(with: Data(data[start...].prefix { $0 != 0 })) else {
+            return nil
+        }
+        func strip(_ value: Any) -> Any {
+            if let dictionary = value as? [String: Any] {
+                return dictionary.filter { $0.key != "scloud_info" }.mapValues(strip)
+            }
+            if let array = value as? [Any] { return array.map(strip) }
+            return value
+        }
+        return try? JSONSerialization.data(withJSONObject: strip(object), options: [.prettyPrinted, .sortedKeys])
     }
 
     private func swapHead(_ new: [UInt8]?) -> [UInt8]? {

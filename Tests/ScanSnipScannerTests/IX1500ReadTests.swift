@@ -106,10 +106,17 @@ final class FakeIX1500: VENSTransport, @unchecked Sendable {
 
     /// Hardware status reads (`C2`) to leave unanswered, from the first: the reply never comes.
     private var statusRepliesToDrop: Int
+    /// Each side's image (after the 2-byte chunk header).
+    private let image: [UInt8]
+    /// The answer to the image information read after each sheet (0x20 bytes, or none).
+    private let imageInfo: [UInt8]
 
     init(status: [UInt8], profileList: [UInt8]?, notices: [[UInt8]] = [], sheets: Int = 0,
-         statusRepliesToDrop: Int = 0, onFrontRead: (@Sendable (Int) async -> Void)? = nil) {
+         statusRepliesToDrop: Int = 0, image: [UInt8] = FakeIX1500.jpeg, imageInfo: [UInt8] = [],
+         onFrontRead: (@Sendable (Int) async -> Void)? = nil) {
         self.statusRepliesToDrop = statusRepliesToDrop
+        self.image = image
+        self.imageInfo = imageInfo
         self.status = status
         self.profileList = profileList
         self.notices = notices
@@ -125,6 +132,12 @@ final class FakeIX1500: VENSTransport, @unchecked Sendable {
     private var feeds = 0
 
     var cdbOpcodes: [UInt8] { lock.withLock { opcodes } }
+    /// Each scan-channel command's CDB (its first 10 bytes).
+    var cdbs: [[UInt8]] { lock.withLock { commandBlocks } }
+    private var commandBlocks: [[UInt8]] = []
+    /// The data each scan-channel command carried, keyed by opcode (the last one sent).
+    var dataOut: [UInt8: [UInt8]] { lock.withLock { outputs } }
+    private var outputs: [UInt8: [UInt8]] = [:]
     var controlCommands: [UInt32] { lock.withLock { commands } }
     /// Each control command's body (after the 32-byte client header).
     var controlBodies: [[UInt8]] { lock.withLock { bodies } }
@@ -146,7 +159,11 @@ final class FakeIX1500: VENSTransport, @unchecked Sendable {
         let command = u32(request, 8)
         if port == VENS.scanPort {
             let opcode = request[48]
-            lock.withLock { opcodes.append(opcode) }
+            lock.withLock {
+                opcodes.append(opcode)
+                commandBlocks.append(Array(request[48..<min(58, request.count)]))
+                if request.count > 64 { outputs[opcode] = Array(request.dropFirst(64)) }
+            }
             func sense(_ bytes: [UInt8]) -> [UInt8] {
                 lock.withLock { self.sense = bytes }
                 return Self.frame([UInt8](repeating: 0, count: 24), status: VENS.SCSIReply.checkCondition)
@@ -171,7 +188,9 @@ final class FakeIX1500: VENSTransport, @unchecked Sendable {
                 let index = Int(request[48 + 10])
                 let first = lock.withLock { sidesRead.insert(index).inserted }
                 if !first { return sense(senseData(0x40)) }
-                return Self.frame([UInt8](repeating: 0, count: 24) + [UInt8(index), 0] + Self.jpeg)
+                return Self.frame([UInt8](repeating: 0, count: 24) + [UInt8(index), 0] + image)
+            case 0x28 where request[48 + 2] == 0x80:
+                return Self.frame([UInt8](repeating: 0, count: 24) + imageInfo)
             case 0x03:
                 return Self.frame([UInt8](repeating: 0, count: 24) + lock.withLock { self.sense })
             case 0xC2:

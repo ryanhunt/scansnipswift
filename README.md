@@ -251,8 +251,8 @@ for try await event in await client.standby() {
 .scanButton`. No `addUser()`, no pairing, nothing written to the scanner. While `standby()` runs the panel shows
 "Scan to the mobile device", the identity's name and one Scan button, whichever user was chosen (even with ScanSnap
 Home connected), and each press scans with `configuration.parameters`; when it stops, the panel goes back to the user
-chosen before. The simple choice for an app that picks its own scan settings (checked from a Mac at 300 dpi,
-2026-12-06; not yet from an iPhone; `scansnip ix1500 listen <address> --scan-button --identity <file>`).
+chosen before. The simple choice for an app that picks its own scan settings (checked from a Mac and an iPhone at
+300 dpi, 2026-12-06; `scansnip ix1500 listen <address> --scan-button --identity <file>`).
 
 ```swift
 var configuration = IX1500Scanner.Configuration(identity: identity, profiles: [])
@@ -263,7 +263,16 @@ for try await event in await IX1500Scanner(transport: transport, configuration: 
 ```
 
 `stopAfterCurrentSheet()` ends a scan once the sheet being read is done (both its sides come back and the job is
-ended), for an iOS app about to run out of background time; standing by goes on. Not yet checked on hardware.
+ended), for an iOS app about to run out of background time; standing by goes on (checked from an iPhone in the
+background, 2026-12-06).
+
+Every scan asks for a long page (863 mm, `PageSize.longPage`): with the automatic size the iX1500 stops a longer
+sheet, such as a receipt, with a jam rather than cutting it. Holding a tile's Scan for 3 s or more (the button turns
+yellow) is reported as `scanStarted(_, longPage: true)` and scans a long page whatever the settings say; in
+`.scanButton` mode a hold reads as a press, so that mode relies on the default.
+A long page's JPEG has the window's height, so `IX1500Scanner` cuts it to the sheet's length from the image
+information; shorter sheets come back at their own length (checked at 300 dpi, 2026-12-06). Each scan also restarts
+the panel's sheet count (`SSNR.startJob`).
 
 Quit ScanSnap Home before `addUser()`: the scanner pairs with one computer at a time. `WiFiScanner` refuses an
 iX1500 (`ScannerError.unsupportedModel`), and so do `scansnip scan`, `listen`, `power-off` and `wifi-setup`; `scansnip

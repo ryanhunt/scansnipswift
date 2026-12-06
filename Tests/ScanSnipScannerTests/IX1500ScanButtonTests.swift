@@ -62,7 +62,7 @@ import ScanSnipProtocol
         for try await event in await client.standby() {
             switch event {
             case .scanButton(let profile): seen.append(profile == nil ? "button" : "button with a profile")
-            case .scanStarted(let profile): seen.append(profile == nil ? "started" : "started with a profile")
+            case .scanStarted(let profile, _): seen.append(profile == nil ? "started" : "started with a profile")
             // The fake answers reads with no image, so the job ends with an error and standing by goes on.
             case .scanEnded: seen.append("ended")
             default: continue
@@ -76,6 +76,8 @@ import ScanSnipProtocol
         // One scan for the notice and its repeat; the job began with D5 and was ended with D6.
         #expect(seen == ["button", "started", "ended"])
         #expect(scanner.cdbOpcodes.contains(0xD5))
+        // StartJob with byte 3 set, as the iOS app sends it, so the panel counts this scan's sheets from 1.
+        #expect(scanner.cdbs.first { $0.first == 0xD5 }.map { Array($0.prefix(6)) } == [0xD5, 0, 0, 1, 8, 8])
         #expect(scanner.cdbOpcodes.contains(0xD6))
         #expect(!scanner.controlCommands.contains(SSNR.ControlCommand.json.rawValue))
     }
@@ -108,6 +110,74 @@ import ScanSnipProtocol
         #expect(pages.allSatisfy { $0.data == Data(FakeIX1500.jpeg) })
         #expect(scanner.sheetsFed == 3)
         #expect(scanner.cdbOpcodes.last == 0xD6)
+    }
+
+    /// A baseline JPEG's start: start of image, then a start-of-frame segment with this height and width.
+    static func jpeg(width: Int, height: Int) -> [UInt8] {
+        [0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, UInt8(height >> 8), UInt8(height & 0xFF), UInt8(width >> 8),
+         UInt8(width & 0xFF), 0x03, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xD9]
+    }
+
+    /// The image information: window width and lines, then the sheet's width and lines (big-endian u32s), padded to 0x20.
+    static func imageInfo(windowLines: Int, lines: Int) -> [UInt8] {
+        VENS.bigEndian(UInt32(2608)) + VENS.bigEndian(UInt32(windowLines)) + VENS.bigEndian(UInt32(2608))
+            + VENS.bigEndian(UInt32(lines)) + [UInt8](repeating: 0, count: 16)
+    }
+
+    /// A long page comes as a JPEG of the whole 863 mm window (10192 lines at 300 dpi) with grey below the sheet; the
+    /// image information gives the sheet's 8880 lines, and both sides are cut to them (receipt, 2026-12-06).
+    @Test func aLongPageIsCutToTheSheetsLength() async throws {
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
+                                 notices: [Self.scanNotice(counter: 1)], sheets: 1,
+                                 image: Self.jpeg(width: 2608, height: 10192),
+                                 imageInfo: Self.imageInfo(windowLines: 10192, lines: 8880))
+        let (pages, ended) = try await scanOnce(scanner, client(scanner))
+        #expect(ended == nil)
+        #expect(pages.count == 2)
+        #expect(pages.allSatisfy { FujitsuUSB.jpegSize([UInt8]($0.data))?.height == 8880 })
+        #expect(pages.allSatisfy { FujitsuUSB.jpegSize([UInt8]($0.data))?.width == 2608 })
+    }
+
+    /// The first status after the Scan notice, byte 4: `21` when Scan was held on a tile, `01` for a press (2026-12-06).
+    /// A hold scans a long page even when the settings ask for the automatic size, and says so.
+    @Test(arguments: [(UInt8(0x21), true), (0x20, true), (0x01, false)])
+    func aHeldScanAsksForALongPage(buttonByte: UInt8, held: Bool) async throws {
+        var status = IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8))
+        status[4] = buttonByte
+        let scanner = FakeIX1500(status: status, profileList: nil, notices: [Self.scanNotice(counter: 1)], sheets: 1)
+        var configuration = IX1500Scanner.Configuration(identity: Self.identity, profiles: [])
+        configuration.mode = .scanButton
+        configuration.statusInterval = .milliseconds(10)
+        configuration.parameters.pageSize = .automatic
+        let client = IX1500Scanner(transport: scanner, configuration: configuration)
+        // Up to the scan's end, so the whole job (and its D4) was sent.
+        let watch = Task { () -> Bool? in
+            var longPage: Bool?
+            for try await event in await client.standby() {
+                if case .scanStarted(_, let value) = event { longPage = value }
+                if case .scanEnded = event { return longPage }
+            }
+            return nil
+        }
+        #expect(try await watch.value == held)
+        await client.waitUntilIdle()
+        var expected = configuration.parameters
+        if held { expected.pageSize = .longPage }
+        #expect(scanner.dataOut[0xD4] == SSNR.parameterBlock(expected))
+    }
+
+    /// Every scan asks for a long page: the automatic size jams on a longer sheet, and a hold is not seen.
+    @Test func scansAskForALongPageByDefault() {
+        #expect(IX1500Scanner.Configuration(identity: Self.identity, profiles: []).parameters.pageSize == .longPage)
+    }
+
+    /// A short sheet's JPEG already has its own height: it is left as it came, and never made longer.
+    @Test func aJPEGIsNeverLengthened() {
+        let short = Self.jpeg(width: 2608, height: 1928)
+        #expect(IX1500Scanner.cutting(short, to: 1928) == short)
+        #expect(IX1500Scanner.cutting(short, to: 10192) == short)
+        #expect(IX1500Scanner.cutting(short, to: 0) == short)
+        #expect(IX1500Scanner.cutting(FakeIX1500.jpeg, to: 100) == FakeIX1500.jpeg)  // no frame header
     }
 
     /// Stopping while the first sheet is read: that sheet's two sides still come back, no other sheet is fed, and the
