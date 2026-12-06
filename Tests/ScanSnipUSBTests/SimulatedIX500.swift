@@ -75,6 +75,17 @@ actor SimulatedIX500: SCSIChannel {
         self.emptyReads = emptyReads
     }
     private var lines = 0
+    /// Picks the last sheet while reading the one before, as the iX1500 did on an iPad (2026-12-06): from then on the
+    /// feeder reads empty, with byte 2 bit 7 set for the picked sheet when `showsPickedSheet`.
+    var picksLastSheetEarly = false
+    var showsPickedSheet = true
+    private var fed = 0
+
+    func setPicking(lastSheetEarly: Bool, showsPickedSheet: Bool) {
+        picksLastSheetEarly = lastSheetEarly
+        self.showsPickedSheet = showsPickedSheet
+    }
+
     /// INQUIRY's product name and revision: an iX1500 (firmware AB00) answers the iX500's sequence the same way.
     private let product: String
     private let revision: String
@@ -115,6 +126,10 @@ actor SimulatedIX500: SCSIChannel {
             }
             var status = [UInt8](repeating: 0, count: 0x20)
             status[3] = sheets.isEmpty ? 0x80 : 0
+            if picksLastSheetEarly, fed > 0, sheets.count == 1 {
+                status[3] = 0x80
+                if showsPickedSheet { status[2] = 0x80 }
+            }
             if sheets.isEmpty { sheets += sheetsAfterEmptyRead; sheetsAfterEmptyRead = [] }
             status[4] = buttonReads.isEmpty ? 0 : buttonReads.removeFirst()
             status[5] = 1
@@ -132,6 +147,7 @@ actor SimulatedIX500: SCSIChannel {
             return good([])
         case 0x31 where cdb[1] == 0x01:
             guard !sheets.isEmpty else { return check(SimulatedUSBScanner.sense(key: 3, code: 0x80, qualifier: 0x03)) }
+            fed += 1
             lines = sheets.removeFirst()
             var expected: [FujitsuUSB.Side: [UInt8]] = [:]
             for side in FujitsuUSB.Side.allCases {

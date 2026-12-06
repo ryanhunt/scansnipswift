@@ -15,7 +15,7 @@ docs/ROADMAP.md for what is next.
   `captures/`. Test data is synthetic, built in code.
 - **Hardware the maintainer owns: iX500, iX100 and iX1500** (the iX1500 since 2026-12-05: over Wi-Fi
   discovery, `IX1500Scanner`'s reads, its own panel user and a scan from its tile, also from an iPhone in one-button mode;
-  over USB on a Mac, scans with the iX500's sequence and the setup reads; the iPad driver matches it, not yet run there). Do not claim support for other models. Anything not run on one of those is "not yet
+  over USB on a Mac, scans with the iX500's sequence and the setup reads; and on an iPad through the driver). Do not claim support for other models. Anything not run on one of those is "not yet
   checked on hardware", and docs must say so.
 - **Licences.** Upstreams are MIT: [holgerkrupp/Scan](https://github.com/holgerkrupp/Scan) (Swift),
   [elte0/scansnack](https://github.com/elte0/scansnack) (Python) and
@@ -275,6 +275,11 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   showed Home's user, Scan greyed, "The device is not responding"). Home does that over USB too (`SshResident`'s
   "Iris" code: `saveScannerProfilesViaUSB`, `SETUP PROF INFO`, `CONF DATA READ/SEND/SAVE`), not yet captured, so
   `standby()`, the setup writes and `setPowerOff` refuse it.
+- **iX1500 over USB: it picks the next sheet while reading one** (iPad, 2026-12-06): after the second of three sheets
+  the feeder bit read empty with byte 2 bit 7 set (`00 00 80 80`, a sheet already picked), and the feed that ends the
+  job pushed the third out unscanned; the panel then stayed on its scanning screen until a later scan ended cleanly.
+  `USBScanner` takes byte 2 bit 7 as paper on the iX1500 and feeds once more before ending (3/80/03 means none). On a
+  Mac the same stack had come through, by timing: test stacks of three or more on each host.
 - **iX1500: the scanner keeps only the chosen panel user's profiles** (2026-12-06). Choosing another user on the
   panel empties the list until that user's host writes its profiles, which needs the pairing registration (`0x11`
   flag 5, `0x0110`, flag 0; a plain write is refused). A tile written once is gone after the next switch; it looked

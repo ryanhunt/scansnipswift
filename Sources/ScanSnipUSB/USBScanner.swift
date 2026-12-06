@@ -166,6 +166,11 @@ public actor USBScanner {
     private var endedCloudWait = false
     /// Whether this scan uses the iX500's duplex JPEG sequence.
     private var duplexJPEG = false
+    /// Whether the scanner picks the next sheet while reading one, so its feeder can read empty with a sheet still to
+    /// scan (the iX1500 over USB, 2026-12-06).
+    private var picksAhead = false
+    /// The job already ended with a feed answered 3/80/03, so `finish` sends no other.
+    private var jobEndedByFeed = false
     private var lastStatus: [UInt8] = []
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     /// Sheets that came back with no image during the last scan.
@@ -788,7 +793,9 @@ public actor USBScanner {
     private func run(_ continuation: AsyncThrowingStream<Page, Error>.Continuation) async {
         do {
             try await wake()
-            duplexJPEG = try await scansDuplexJPEG()
+            let model = try await usbModel()
+            duplexJPEG = Self.takesDuplexJPEG(model)
+            picksAhead = model == .iX1500
             try await endCloudWaiting()
             try await scanSheets(firstSheetTimeout: configuration.firstSheetTimeout,
                                  nextSheetTimeout: configuration.nextSheetTimeout, longPage: false) {
@@ -882,6 +889,7 @@ public actor USBScanner {
                                                     + "USB; use scan(), or IX1500Scanner over Wi-Fi")
             }
             duplexJPEG = try await scansDuplexJPEG()
+            picksAhead = false
             try await endCloudWaiting()
             continuation.yield(.standingBy)
             lastStatus = []
@@ -1059,8 +1067,11 @@ public actor USBScanner {
     /// unchanged (firmware AB00, 2026-12-06: both sides at 150 and 300 dpi, three sheets in order, each cut to its
     /// sheet by the 16-byte page size).
     private func scansDuplexJPEG() async throws -> Bool {
-        let model = try await usbModel()
-        return model == .iX500 || model == .iX1500
+        Self.takesDuplexJPEG(try await usbModel())
+    }
+
+    private static func takesDuplexJPEG(_ model: ScanSnapModel?) -> Bool {
+        model == .iX500 || model == .iX1500
     }
 
     /// Throws `ScannerError.unsupportedModel` on an iX1500 for `what`, a USB use checked only on the other models.
@@ -1084,7 +1095,11 @@ public actor USBScanner {
             }
             // A stop asked for while waiting wins over a sheet that is loaded at the same moment.
             if stopRequested { return false }
-            let ready = duplexJPEG ? VENS.hopperHasPaper(status) == true : status.count > 2 && status[2] & 0x80 != 0
+            // The iX1500 sets byte 2 bit 7 for a sheet it has already picked from the feeder, which then reads empty
+            // (2026-12-06, on an iPad: `00 00 80 80` while reading the second of three sheets). The iX500 leaves it clear.
+            let picked = picksAhead && status.count > 2 && status[2] & 0x80 != 0
+            let ready = duplexJPEG ? VENS.hopperHasPaper(status) == true || picked
+                : status.count > 2 && status[2] & 0x80 != 0
             if ready {
                 report(.sheetLoaded)
                 return true
@@ -1207,9 +1222,13 @@ public actor USBScanner {
             paperLeft = duplexJPEG ? VENS.hopperHasPaper(status.data) == true : VENS.iX100SheetReady(status.data) == true
         }
         // A sheet put in between this read and the ending feed would still be half fed: one round trip's window.
+        let endedByFeed = jobEndedByFeed
+        jobEndedByFeed = false
         if cleanly && !paperLeft {
-            _ = try? await channel.run(FujitsuUSB.Command.feed, output: [], inputLength: 0, timeout: short)
-            _ = try? await requestSense()
+            if !endedByFeed {
+                _ = try? await channel.run(FujitsuUSB.Command.feed, output: [], inputLength: 0, timeout: short)
+                _ = try? await requestSense()
+            }
         } else {
             // After an error, or when a scan stops with paper left: the feed that normally ends the job would pull
             // the next sheet in. On the iX500 leaving the job open let the next scan jam a sheet the scanner had
@@ -1236,9 +1255,14 @@ public actor USBScanner {
         var sheet = 0, index = 0
         while !stopRequested, sheet < configuration.maximumSheets ?? .max {
             let timeout = sheet == 0 ? firstSheetTimeout : nextSheetTimeout
-            guard try await waitForSheet(timeout: timeout) else {
+            // On a scanner that picks ahead, a feeder that stays empty is not yet the end: feed once more, and
+            // 3/80/03 means nothing was picked (the iX500's Wi-Fi rule; the iX1500 over USB pushed a picked third
+            // sheet out unscanned with the feed that ended the job, 2026-12-06).
+            var lastFeed = false
+            if try await !waitForSheet(timeout: timeout) {
                 if sheet == 0 && !stopRequested { throw ScannerError.noSheet }
-                break
+                guard picksAhead, !stopRequested else { break }
+                lastFeed = true
             }
             jobStarted = true
             if sheet == 0 {
@@ -1261,8 +1285,9 @@ public actor USBScanner {
             do {
                 try await command("feed", FujitsuUSB.Command.feed, timeout: configuration.readTimeout)
             } catch ScannerError.paper(let sense) where sense.paperProblem == .feederEmpty {
-                // The sheet was taken away after the sensor saw it.
+                // The sheet was taken away after the sensor saw it, or (`lastFeed`) none was picked: the job's end.
                 if sheet == 0 { throw ScannerError.paper(sense) }
+                jobEndedByFeed = lastFeed
                 break
             }
             try await command("SCAN", FujitsuUSB.Command.scanBothSides, output: FujitsuUSB.Side.allCases.map(\.rawValue))

@@ -171,3 +171,40 @@ extension IX500USBScannerTests {
         #expect(await !device.opcodes.contains(0x12))
     }
 }
+
+/// The iX1500 picks the next sheet while reading one, so its feeder reads empty with a sheet still to scan: on an iPad
+/// (2026-12-06) the third of three sheets was pushed out unscanned by the feed that ended the job.
+extension IX500USBScannerTests {
+    private func iX1500Pages(showsPickedSheet: Bool) async throws -> ([USBScanner.Page], SimulatedIX500) {
+        let device = SimulatedIX500(sheets: [30, 20, 10], product: "ScanSnap iX1500", revision: "AB00")
+        await device.setPicking(lastSheetEarly: true, showsPickedSheet: showsPickedSheet)
+        let pages = try await pages(USBScanner(channel: device, configuration: configuration()))
+        return (pages, device)
+    }
+
+    @Test func anIX1500SheetPickedEarlyIsScannedWhenItShows() async throws {
+        let (pages, device) = try await iX1500Pages(showsPickedSheet: true)
+        #expect(pages.map(\.height) == [30, 30, 20, 20, 10, 10])
+        // Three sheets and the feed that ends the job, answered 3/80/03; nothing ejected.
+        #expect(await device.cdbs.filter { $0 == FujitsuUSB.Command.feed }.count == 4)
+        #expect(await device.ejected == 0)
+    }
+
+    @Test func anIX1500SheetPickedEarlyIsScannedByOneMoreFeed() async throws {
+        let (pages, device) = try await iX1500Pages(showsPickedSheet: false)
+        #expect(pages.map(\.height) == [30, 30, 20, 20, 10, 10])
+        // The third sheet came with the feed after the wait; one more ended the job (3/80/03, then its sense), and the
+        // end sent only a status read after it, no other feed.
+        let opcodes = await device.opcodes
+        #expect(await device.cdbs.filter { $0 == FujitsuUSB.Command.feed }.count == 4)
+        #expect(Array(opcodes.suffix(3)) == [0x31, 0x03, 0xC2])
+    }
+
+    @Test func anIX500EndsWhenItsFeederReadsEmpty() async throws {
+        let device = SimulatedIX500(sheets: [30, 20, 10])
+        await device.setPicking(lastSheetEarly: true, showsPickedSheet: true)
+        let pages = try await pages(USBScanner(channel: device, configuration: configuration()))
+        // The iX500 is left as checked on hardware: the feeder bit alone decides.
+        #expect(pages.count == 4)
+    }
+}
