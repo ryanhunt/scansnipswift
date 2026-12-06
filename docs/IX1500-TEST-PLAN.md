@@ -172,7 +172,7 @@ Ask before plugging it in. Then go step by step:
 | 6.5 | Pairing / host table | Whether `CLR`/`REG HOSTID` apply, or the iX1500 pairs only through its panel users. **2026-12-06:** the read (`scansnip usb hosts`) answered in the iX500's layout: 24 bytes, one host. No write tried |
 | 6.6 | Wi-Fi setup over USB | `SETUP NET CMD` reads (secrets as shapes only); then the MAC at 304 against discovery's at 28 (`readWiFiMACAddress`). **2026-12-06:** the reads answered with setup version `03.03` (the iX500's is `02.02`) and the iX500's sections, with more in `[system]`: `AutoLogin*`, `AdminPassword`, `MaintePassword`, `ProfileID`, `UserID`, `GuiInformation`. `[conn] ReadyNotificationPort` is 53220, the notice port seen over Wi-Fi. The MAC at 304 matched discovery's, so `scansnip usb mac` found the same scanner on Wi-Fi. The decoded `PwdCode` (4 characters) is not the serial's last four; Wi-Fi registration sends no password on this model anyway. Whether the iX500's key decodes this model's secrets is not checked |
 | 6.7 | Rename, power-off, Scan button over USB | Read-only first; each write behind a yes. **2026-12-06:** `GET POWOFF TIME ` read 4 h (`10 00`), which matches the panel's own setting ("After 4 hours"). **Scan button: not reached by polling.** `scansnip usb listen` saw a sheet go in (byte 3) but no press: with no host holding a panel user, the panel showed ScanSnap Home's user (Home closed) with its tiles, Scan greyed out and "The device is not responding". So over USB, as over Wi-Fi, a host must take a panel user before Scan works. ScanSnap Home does it over USB: its helper `SshResident` calls the iX1500 "Iris" (`SSDevCtlIris`), has `saveScannerProfilesViaUSB`, `DoGetProfileInfo` and `DoProfileConfiguration` for USB as well as Wi-Fi, and the diagnostic names `SETUP PROF INFO`, `CONF DATA READ`/`SEND`/`SAVE` and `EXEC APP FUNC`. Their framing needs a capture (6.3). The panel's settings also have "Display of profiles": selected user (the default), all users, or connected user |
-| 6.8 | iPad over USB | A driver personality for `159F` in `Drivers/ScanSnipUSBDriver/Info.plist`; raise `SCANSNIP_DRIVER_VERSION` |
+| 6.8 | iPad over USB | A driver personality for `159F` in `Drivers/ScanSnipUSBDriver/Info.plist`; raise `SCANSNIP_DRIVER_VERSION`. **2026-12-06:** personality `ScanSnapIX1500` added, the driver builds; not yet run on the iPad |
 
 ## What each step adds to the library
 
@@ -198,7 +198,7 @@ documented "stays unsupported". Each line below lands with a Swift Testing check
 | 4.2 | `readNetworkSetup` for the iX1500, if `0x40` answers |
 | 4a | `Configuration.Mode.scanButton` (above): done 2026-12-06 |
 | 5 | The demo app's iX1500 path |
-| 6 | `supportsUSB` for the iX1500: done 2026-12-06 (scans; standby and writes refused). The driver personality is left |
+| 6 | `supportsUSB` for the iX1500: done 2026-12-06 (scans; standby and writes refused). The driver personality: added 2026-12-06, not yet run on an iPad |
 
 ## When it is done
 

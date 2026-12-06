@@ -15,7 +15,7 @@ docs/ROADMAP.md for what is next.
   `captures/`. Test data is synthetic, built in code.
 - **Hardware the maintainer owns: iX500, iX100 and iX1500** (the iX1500 since 2026-12-05: over Wi-Fi
   discovery, `IX1500Scanner`'s reads, its own panel user and a scan from its tile, also from an iPhone in one-button mode;
-  over USB on a Mac, scans with the iX500's sequence and the setup reads; not the iPad's driver). Do not claim support for other models. Anything not run on one of those is "not yet
+  over USB on a Mac, scans with the iX500's sequence and the setup reads; the iPad driver matches it, not yet run there). Do not claim support for other models. Anything not run on one of those is "not yet
   checked on hardware", and docs must say so.
 - **Licences.** Upstreams are MIT: [holgerkrupp/Scan](https://github.com/holgerkrupp/Scan) (Swift),
   [elte0/scansnack](https://github.com/elte0/scansnack) (Python) and
