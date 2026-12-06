@@ -724,6 +724,9 @@ public actor IX1500Scanner {
             while ContinuousClock.now < deadline {
                 guard (try? await socket.receive(timeout: deadline - .now)) != nil else { break }
             }
+            // A socket that gives up before the deadline (closed, or a test double) must not make this a busy loop: it
+            // would hold a thread of the cooperative pool for good.
+            try? await Task.sleep(until: deadline, clock: .continuous)
         }
     }
 

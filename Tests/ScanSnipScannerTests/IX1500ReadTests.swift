@@ -271,7 +271,11 @@ final class FakeIX1500: VENSTransport, @unchecked Sendable {
         let localIPv4: [UInt8] = [192, 0, 2, 10]
         let localPort: UInt16 = 50000
         func send(_ bytes: [UInt8]) async throws {}
-        func receive(timeout: Duration) async throws -> [UInt8]? { nil }
+        /// No answer, after the timeout, as a real socket: one that returned at once let the heartbeat spin.
+        func receive(timeout: Duration) async throws -> [UInt8]? {
+            try await Task.sleep(for: timeout)
+            return nil
+        }
         func close() async {}
     }
 }
