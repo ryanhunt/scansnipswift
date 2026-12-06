@@ -17,16 +17,37 @@ top.
 > between minor versions (0.1 to 0.2), and shipping on the App Store needs Apple entitlements not yet requested
 > (multicast for broadcast discovery, DriverKit USB for the iPad driver; see the roadmap). The maintainer tests
 > with a **ScanSnap iX500**, a **ScanSnap iX100** and a **ScanSnap iX1500** (since 2026-12-05;
-> see its row below for what is checked), so those are the only models this package aims to support. Other models may
-> be added by people who own them.
+> see its row below for what is checked), so those are the only models this package supports. Some other models are
+> driven from public information only, with warnings; see "Models not yet checked on hardware" below.
 
 ## Supported models
 
 | Model | USB | Wi-Fi | Notes |
 |---|---|---|---|
-| iX500 (the iX500 EE is not yet checked on hardware) | scans both sides with `USBScanner` (macOS; iPadOS through `Drivers/ScanSnipUSBDriver`, checked at 150 and 300 dpi; colour pages are the scanner's JPEGs) | scans both sides with `WiFiScanner.scan(_:includeBacks:)` (checked at 150, 300 and 600 dpi from a Mac and an iPhone; 200 not yet; no blank-page removal at 600) | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
+| iX500 | scans both sides with `USBScanner` (macOS; iPadOS through `Drivers/ScanSnipUSBDriver`, checked at 150 and 300 dpi; colour pages are the scanner's JPEGs) | scans both sides with `WiFiScanner.scan(_:includeBacks:)` (checked at 150, 300 and 600 dpi from a Mac and an iPhone; 200 not yet; no blank-page removal at 600) | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
 | iX1500 | scans both sides with `USBScanner` on a Mac, with the iX500's sequence (checked at 150 and 300 dpi, three sheets in order, 2026-12-06), and reads its setup (Wi-Fi settings, host table, MAC, power-off). On an iPad Pro (M1) through the driver: info, and three sheets at 300 dpi in order (2026-12-06). Its Scan button does nothing over USB: the panel offers it only to a host holding a panel user, not yet worked out over USB, so `standby()` refuses it, and so do the setup writes and `setPowerOff`, none tried on it | `IX1500Scanner` (experimental): adds its own user to the touch panel (`addUser()`), writes its tiles whenever that user is chosen, and scans both sides when Scan is pressed on one (`standby()`; checked at 300 dpi from a Mac, 2026-12-06); or, as the ScanSnap iOS app, holds the panel with one Scan button and no user or tiles (`Configuration.Mode.scanButton`, checked from a Mac, 2026-12-06). Discovery, `readInfo()` (firmware, page counts) and `readStatus()` (who is chosen on the panel) need no registration (checked 2026-12-06). | Duplex sheet feeder with a touch panel. No power-off or Wi-Fi setup yet. From an iPhone (the demo app, one-button mode, 2026-12-06): stacks of up to twenty sheets in order, a 752 mm receipt whole, and a scan sent to the background that stopped cleanly after the current sheet; the panel-user mode from an iPhone, and the iPad (the same code), not yet run. [Notes](docs/PROTOCOL-iX1500-WiFi.md). |
 | iX100 | scans with `USBScanner` (macOS; iPadOS on M-series iPads through `Drivers/ScanSnipUSBDriver`; ends ScanSnap Cloud's wait first) | scans with `WiFiScanner` (checked from a Mac, an iPhone and an iPad) | One sheet at a time, single-sided, battery. [Notes](docs/PROTOCOL-iX100-WiFi.md). |
+
+### Models not yet checked on hardware
+
+These models are in `ScanSnapModel` with `hardwareCheck` `.untested(basis:)`: nobody has run them with this package.
+Each is driven with the sequence of the checked model it most resembles, from public information only (SANE's USB
+IDs, Ricoh's manuals and specifications; docs/ROADMAP.md, "Other models"). Scans may fail, jam or misfeed: test with
+blank sheets first, and report what happens.
+
+| Model | USB | Wi-Fi |
+|---|---|---|
+| iX1600 (`04C5:1632`) | the iX500's sequence, as the iX1500 | `IX1500Scanner` (`ssNR`), as the iX1500 |
+| iX1400 (`04C5:1630`) | the iX500's sequence | none (no Wi-Fi) |
+| iX1300 (`04C5:162C`) | the iX500's sequence (feeder only, not the Return slot) | not driven: its dialect is undocumented |
+| iX500 EE (`04C5:13F3`) | the iX500's sequence | matched as the iX500 if it announces itself so |
+| iX2400 (`05CA:03E3`), iX2500 | recognised, refused: their USB commands are not known | iX2500 recognised, not driven |
+
+The clients warn when they drive one: `ScanSnapModel.untestedWarning` and `DiscoveredScanner.untestedWarning` give
+text to show the user, `USBScanner` reports `Progress.untestedModel` once, and both `USBScanner` and
+`ScannerDiscovery.locate` log a warning (subsystem `ScanSnip`). Setup writes over USB (Wi-Fi network, address, name)
+are refused on them, and so is the Scan button over USB on a touch-panel model (`ScanSnapModel.touchPanel`), as on the
+iX1500. The iPad driver matches their USB IDs, with the iX500's interface assumed.
 
 ## Packages
 

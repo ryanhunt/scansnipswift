@@ -208,3 +208,73 @@ extension IX500USBScannerTests {
         #expect(pages.count == 4)
     }
 }
+
+/// Models not yet checked on hardware are scanned with the sequence of the checked model they resemble, with a warning
+/// reported once; setup writes and a touch panel's Scan button are refused on them.
+extension IX500USBScannerTests {
+    private final class Reports: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [USBScanner.Progress] = []
+        func append(_ item: USBScanner.Progress) { lock.withLock { items.append(item) } }
+        var all: [USBScanner.Progress] { lock.withLock { items } }
+    }
+
+    private func reporting(_ reports: Reports, model: ScanSnapModel? = nil) -> USBScanner.Configuration {
+        var configuration = configuration()
+        configuration.model = model
+        configuration.onProgress = { reports.append($0) }
+        return configuration
+    }
+
+    @Test func anIX1600FoundByInquiryTakesTheIX500sSequenceWithAWarning() async throws {
+        let device = SimulatedIX500(sheets: [300, 120], product: "ScanSnap iX1600", revision: "0A00")
+        let reports = Reports()
+        let scanner = USBScanner(channel: device, configuration: reporting(reports))
+        let pages = try await pages(scanner)
+        #expect(pages.map(\.side) == [.front, .back, .front, .back])
+        #expect(pages.map(\.height) == [300, 300, 120, 120])
+        #expect(reports.all.filter { $0 == .untestedModel(.iX1600) }.count == 1)
+        // A second scan on the same scanner warns no more.
+        _ = try? await self.pages(scanner)
+        #expect(reports.all.filter { $0 == .untestedModel(.iX1600) }.count == 1)
+    }
+
+    @Test func aCheckedModelGivesNoWarning() async throws {
+        let device = SimulatedIX500(sheets: [10], product: "ScanSnap iX1500", revision: "AB00")
+        let reports = Reports()
+        _ = try await pages(USBScanner(channel: device, configuration: reporting(reports)))
+        #expect(!reports.all.contains { if case .untestedModel = $0 { true } else { false } })
+    }
+
+    @Test func anUnknownIX500VariantIsTakenForTheIX500EE() async throws {
+        let device = SimulatedIX500(sheets: [10], product: "ScanSnap iX500EE", revision: "0U00")
+        let reports = Reports()
+        let pages = try await pages(USBScanner(channel: device, configuration: reporting(reports)))
+        #expect(pages.map(\.side) == [.front, .back])
+        #expect(reports.all.contains(.untestedModel(.iX500EE)))
+    }
+
+    @Test func aModelWithUnknownUSBCommandsIsRefused() async throws {
+        let device = SimulatedIX500(sheets: [10])
+        await #expect(throws: ScannerError.self) {
+            _ = try await self.pages(USBScanner(channel: device, configuration: self.reporting(Reports(), model: .iX2400)))
+        }
+        #expect(await !device.opcodes.contains(0x28))
+    }
+
+    @Test func setupWritesAreRefusedOnAnUntestedModel() async throws {
+        let device = SimulatedIX500(sheets: [])
+        let scanner = USBScanner(channel: device, configuration: reporting(Reports(), model: .iX1400))
+        await #expect(throws: ScannerError.self) { _ = try await scanner.rename(to: "Front-desk") }
+        // Refused before the setup session starts: no SEND DIAGNOSTIC.
+        #expect(await !device.opcodes.contains(0x1D))
+    }
+
+    @Test func aTouchPanelModelsScanButtonIsRefusedOverUSB() async throws {
+        let device = SimulatedIX500(sheets: [])
+        let scanner = USBScanner(channel: device, configuration: reporting(Reports(), model: .iX1600))
+        await #expect(throws: ScannerError.self) {
+            for try await _ in await scanner.standby(scanOnButton: true) {}
+        }
+    }
+}

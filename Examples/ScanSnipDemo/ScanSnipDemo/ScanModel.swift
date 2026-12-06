@@ -232,6 +232,7 @@ final class ScanModel: ObservableObject {
                 let scanner = try await ScannerDiscovery.locate(remembered: start, wiFiProtocols: [.vens, .ssnr])
                 remembered = scanner.remembered
                 self.host = scanner.host
+                if let warning = scanner.untestedWarning { write("⚠︎ " + warning) }
                 if scanner.wiFiProtocol == .ssnr {
                     // No registration: the panel is left alone.
                     let info = try await IX1500Scanner(transport: NetworkTransport(host: scanner.host)).readInfo()
@@ -369,6 +370,7 @@ final class ScanModel: ObservableObject {
         self.host = scanner.host
         write("Found \(scanner.announcement.model) at \(scanner.host) \(how(scanner)); "
               + "this device is \(scanner.localIPv4.map(String.init).joined(separator: "."))")
+        if let warning = scanner.untestedWarning { write("⚠︎ " + warning) }
         return scanner
     }
 
@@ -642,7 +644,9 @@ final class ScanModel: ObservableObject {
         guard let channel = openUSB() else { return }
         var configuration = USBScanner.Configuration(resolution: resolution, colorMode: mode.mode)
         configuration.onProgress = { [weak self] event in
-            Task { @MainActor in self?.write("  · \(event)") }
+            let line = if case .untestedModel(let model) = event { "  ⚠︎ " + (model.untestedWarning ?? "\(model)") }
+                       else { "  · \(event)" }
+            Task { @MainActor in self?.write(line) }
         }
         let scanner = USBScanner(channel: channel, configuration: configuration)
         activeUSBScanner = scanner

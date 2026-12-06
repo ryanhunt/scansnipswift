@@ -165,7 +165,8 @@ func refuseIX1500(_ scanner: DiscoveredScanner, _ what: String) {
 
 func describe(_ scanner: DiscoveredScanner) -> String {
     let a = scanner.announcement
-    let model = a.knownModel.map { "\($0)" } ?? "\(a.model) (not supported)"
+    let model = a.knownModel.map { $0.isCheckedOnHardware ? "\($0)" : "\($0) (not yet checked on hardware)" }
+        ?? "\(a.model) (not supported)"
     let ip = a.ipAddress.map(String.init).joined(separator: ".")
     let local = scanner.localIPv4.map(String.init).joined(separator: ".")
     let how = switch scanner.method {
@@ -180,6 +181,7 @@ func describe(_ scanner: DiscoveredScanner) -> String {
     return "\(model) (\(name)) at \(ip), found \(how), interface version \(a.interfaceVersion), "
         + "\(a.hasRegisteredHost ? "a host ID is on record" : "no host ID on record"), Wi-Fi holder \(lastHost), state "
         + String(format: "%08x", a.state) + ", MAC \(VENS.macAddressText(a.macAddress)); this Mac is \(local)"
+        + (scanner.untestedWarning.map { "\nwarning: " + $0 } ?? "")
 }
 
 /// Saves a USB page as a PNG (colour, grey, or 1-bit black and white), with `provenance` in it when given.
@@ -471,7 +473,7 @@ do {
             guard let model = ScanSnapModel.matching(name: name) else {
                 fail("unknown model \(name); use " + ScanSnapModel.usb.map { $0.name.lowercased() }.joined(separator: " or "))
             }
-            guard model.supportsUSB else { fail("\(model) is not supported over USB yet; use it over Wi-Fi (scansnip ix1500 ...)") }
+            guard model.supportsUSB else { fail("\(model) is not supported over USB: its USB commands are not known") }
             productIDs = model.usbProductIDs
         }
         let locationID = option("--location", in: arguments).map { text in
@@ -487,6 +489,7 @@ do {
             fail("\(candidates.count) ScanSnaps match; pick one with --model "
                  + ScanSnapModel.usb.map { $0.name.lowercased() }.joined(separator: "|") + " or --location <location>")
         }
+        if candidates.count == 1, let warning = candidates[0].model?.untestedWarning { print("warning: " + warning) }
         let usbChannel = try IOUSBHostChannel.open(productIDs: productIDs, locationID: locationID)
         let channel: any SCSIChannel = tracing ? TracingSCSIChannel(base: usbChannel) : usbChannel
         if givenHost == "hosts" {
@@ -740,6 +743,7 @@ do {
             case .finishing: print("ending the job")
             case .hardwareStatus(let bytes):
                 if showStatus { print("hardware status: " + bytes.map { String(format: "%02x", $0) }.joined(separator: " ")) }
+            case .untestedModel(let model): print("warning: " + (model.untestedWarning ?? "\(model) is not yet checked on hardware"))
             }
         }
         let out = URL(fileURLWithPath: option("--out", in: arguments) ?? ".")

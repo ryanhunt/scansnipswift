@@ -16,6 +16,9 @@ import ScanSnipProtocol
 /// `Configuration.Mode.scanButton` works as the ScanSnap iOS app does instead: no panel user, no tiles, no pairing.
 /// It registers in mode 1 with the identity's name, the panel shows "Scan to the mobile device" and one Scan button
 /// while it stands by, and each press scans with `Configuration.parameters`.
+///
+/// The iX1600 (`DiscoveredScanner.wiFiProtocol` `.ssnr`) is driven the same way, from public information only: it is
+/// not yet checked on hardware (`ScanSnapModel.iX1600.untestedWarning`), so show the user that warning first.
 public actor IX1500Scanner {
     /// Who this client is on the scanner. Keep it: the scanner's user and profiles name it.
     public struct Identity: Sendable, Equatable, Codable {

@@ -16,7 +16,10 @@ docs/ROADMAP.md for what is next.
 - **Hardware the maintainer owns: iX500, iX100 and iX1500** (the iX1500 since 2026-12-05: over Wi-Fi
   discovery, `IX1500Scanner`'s reads, its own panel user and a scan from its tile, also from an iPhone in one-button mode;
   over USB on a Mac, scans with the iX500's sequence and the setup reads; and on an iPad through the driver). Do not claim support for other models. Anything not run on one of those is "not yet
-  checked on hardware", and docs must say so.
+  checked on hardware", and docs must say so. The maintainer has no plans to buy more (2026-12-06), so other models are
+  driven from public information only: `ScanSnapModel.hardwareCheck` `.untested(basis:)`, the nearest checked sequence
+  (`usbSequence`, `wiFi`), a warning (`untestedWarning`, `USBScanner.Progress.untestedModel`, the log), and no setup
+  writes. Never mark one `.checked` without a run on hardware, and never drive an undocumented dialect.
 - **Licences.** Upstreams are MIT: [holgerkrupp/Scan](https://github.com/holgerkrupp/Scan) (Swift),
   [elte0/scansnack](https://github.com/elte0/scansnack) (Python) and
   [thomergil/open-scansnap](https://github.com/thomergil/open-scansnap) (Python; its `AGENTS.md` holds
@@ -67,7 +70,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 |---|---|
 | `Sources/ScanSnipProtocol/VENS*.swift` | iX500 Wi-Fi wire format, no I/O: framing, discovery and notices, registration, SCSI-tunnel commands and scan parameters |
 | `Sources/ScanSnipProtocol/SCSISense.swift` | Sense data and paper problems, shared by USB and Wi-Fi |
-| `Sources/ScanSnipProtocol/ScanSnapModel.swift` | The models this package knows: USB IDs, duplex, Wi-Fi protocol (`.vens` or `.ssnr`), `supportsUSB` (`ScanSnapModel.usb` lists the USB ones) |
+| `Sources/ScanSnipProtocol/ScanSnapModel.swift` | The models this package knows: USB IDs, duplex, touch panel, Wi-Fi protocol (`.vens`, `.ssnr` or `.undocumented`), `usbSequence` (`ScanSnapModel.usb` lists the USB ones), `hardwareCheck` (`checked` lists the three run on hardware; the rest are untested, with `untestedWarning`) |
 | `Sources/ScanSnipProtocol/VENSiX100.swift` | iX100 scan settings, the sheet-loaded bit, joining multi-read pages |
 | `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs, window data (colour or grey) and the limits page (`VitalProductData`) |
 | `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
