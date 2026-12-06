@@ -309,9 +309,13 @@ The demo app (`IX1500Scanner`, `.scanButton`) on an iPhone (iOS 27):
   ended before a press could scan; the next try, captured, was clean (heartbeats every 0.5 s, the notice three times,
   twenty sheets). Cause unknown. `standby()` now retries a status read once on a new connection, and timeouts name
   the command (`timedOut("reply to C2")`).
-- **The panel counts sheets.** During a scan the panel showed a sheet count, "29 sheets" at the first sheet of a
-  twenty-sheet stack scanned after earlier scans that day; what it counts (since power-on, or something else) is not
-  known.
+- **The panel counts sheets across scans.** During a scan the panel shows a sheet count that does not start again
+  at each scan: "29" at the first sheet of a twenty-sheet stack, then "0", jumping to "50" at the first sheet of the
+  next scan and rising to about 60 over its nine sheets. So it runs on from scan to scan (since power-on, perhaps);
+  the "0" first is not explained.
+- **In the background** (the demo app, iOS 27): with 29 s of background time the scan went on at about 2 s a sheet
+  (1 s in front); `stopAfterCurrentSheet()` with 15 s left finished the sheet in hand, both sides whole, fed no more,
+  ended the job (`D6`) 2 s later, and the app released the scanner; the panel went back to the chosen computer.
 
 ## Open questions
 
