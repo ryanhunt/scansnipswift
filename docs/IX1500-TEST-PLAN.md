@@ -73,7 +73,7 @@ byte 4 `01`, as on the iX500.
 | 2.6b | A strip of paper about 600 mm long, pen marks at each end, scanned with today's settings | Cut at 373-377 mm (as the iX500), or whole |
 |  | **Result (2026-12-06):** neither: a 752 mm receipt stopped with a jam (3/80/01) after about 37 cm of the front, twice, and no page was kept. `scansnip ix1500 listen --automatic-size` repeats it |
 | 2.6c | The same with `PageSize.longPage` (now `IX1500Scanner`'s default) | Whole, upright, with both ends marked; and how the scanner reports a page over 863 mm (sense?) |
-|  | **Result (2026-12-06):** the receipt came whole, both sides, in a JPEG of the window's 10192 lines (grey below); the image information gave 8880, and cutting the JPEG to it left the receipt alone. A normal sheet came at its own 1928 lines. A sheet over 863 mm not yet tried |
+|  | **Result (2026-12-06):** the receipt came whole, both sides, in a JPEG of the window's 10192 lines (grey below); the image information gave 8880, and cutting the JPEG to it left the receipt alone. A normal sheet came at its own 1928 lines. A sheet over 863 mm not yet tried. **From an iPhone (demo app, one-button mode, a normal press):** the same receipt came whole on both sides at 2608×8888, cut with no grey below, in about 12 s; a short slip next came at its own 1392 lines |
 | 2.6d | Capture the iOS app and ScanSnap Home scanning a long page | Their `D4` height and any other difference, if 2.6a-c leave doubt |
 
 **Library (done, 2026-12-06):** `IX1500Scanner.Configuration.parameters` defaults to `PageSize.longPage`, since the
@@ -155,7 +155,7 @@ as the simple choice for any app that sets its own scan settings.
 |---|---|---|
 | 5.1 | Discovery on iOS | The iX1500 is found by broadcast, and by subnet sweep when broadcast is refused. **2026-12-06:** found at its remembered address (iPhone, iOS 27); search not yet run |
 | 5.2 | Add a user from the iPhone | Its own identity; the panel shows a second ScanSnip user, distinct from the Mac's. In one-button mode no user is added: the panel showed the one-button screen with the device's name ("iPhone", as iOS reports it) |
-| 5.3 | Scan from its tile, app in front | Phase 2.5's stack arrives in order. **2026-12-06, one-button mode:** a three-sheet stack came as six pages (both sides of each, 300 dpi colour JPEG, 2608 wide) in about 6 s, in the order fed; the app stood by again, and quitting it gave the panel back to the computer chosen before. Twenty sheets in about 20 s, in order |
+| 5.3 | Scan from its tile, app in front | Phase 2.5's stack arrives in order. A long receipt came whole (2.6c). **2026-12-06, one-button mode:** a three-sheet stack came as six pages (both sides of each, 300 dpi colour JPEG, 2608 wide) in about 6 s, in the order fed; the app stood by again, and quitting it gave the panel back to the computer chosen before. Twenty sheets in about 20 s, in order |
 | 5.4 | Background | **Passed 2026-12-06:** a 30-plus-sheet stack, the app sent to the background at the first sheet with 29 s left. It kept scanning (about 2 s a sheet, against 1 s in front); at 15 s left it asked to stop, finished the ninth sheet, ended the job 2 s later and released the scanner, and the panel went back to the computer chosen before |
 | 5.5 | iPad | 5.1 to 5.3 on the iPad Pro |
 
