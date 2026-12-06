@@ -138,3 +138,36 @@ import ScanSnipScanner
         }
     }
 }
+
+/// The iX1500 over USB scanned with the iX500's sequence unchanged (firmware AB00, 2026-12-06): both sides of each sheet,
+/// in order, each cut to its sheet by the page size.
+extension IX500USBScannerTests {
+    @Test func anIX1500FoundByInquiryTakesTheIX500sSequence() async throws {
+        let device = SimulatedIX500(sheets: [300, 120], product: "ScanSnap iX1500", revision: "AB00")
+        var configuration = USBScanner.Configuration(resolution: 150)
+        configuration.firstSheetTimeout = patience   // the iX100's sequence would wait for a sheet it never sees
+        configuration.nextSheetTimeout = endOfScanWait
+        configuration.pollInterval = .milliseconds(1)
+        var pages: [USBScanner.Page] = []
+        for try await page in await USBScanner(channel: device, configuration: configuration).scan() { pages.append(page) }
+        #expect(pages.map(\.side) == [.front, .back, .front, .back])
+        #expect(pages.map(\.height) == [300, 300, 120, 120])
+        #expect(pages.allSatisfy { $0.format == .jpeg && $0.width == 1304 })
+        let expected = await device.expectedJPEGs
+        #expect(pages.map { [UInt8]($0.data) } == expected.flatMap { [$0[.front]!, $0[.back]!] })
+        #expect(await device.opcodes.contains(0x12))
+    }
+
+    @Test func anIX1500GivenAsTheModelTakesTheIX500sSequence() async throws {
+        let device = SimulatedIX500(sheets: [10], product: "ScanSnap iX1500", revision: "AB00")
+        var configuration = USBScanner.Configuration(resolution: 150)
+        configuration.model = .iX1500
+        configuration.firstSheetTimeout = patience
+        configuration.nextSheetTimeout = endOfScanWait
+        configuration.pollInterval = .milliseconds(1)
+        var pages: [USBScanner.Page] = []
+        for try await page in await USBScanner(channel: device, configuration: configuration).scan() { pages.append(page) }
+        #expect(pages.map(\.side) == [.front, .back])
+        #expect(await !device.opcodes.contains(0x12))
+    }
+}

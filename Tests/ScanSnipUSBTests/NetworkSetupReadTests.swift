@@ -618,3 +618,37 @@ extension NetworkSetupReadTests {
         #expect(await device.nameWrites.isEmpty)
     }
 }
+
+// The iX1500 over USB (firmware AB00, 2026-12-06): its setup reads and power-off read answered as the iX500's; no write
+// was tried, so every write is refused before `SETUP NET START`.
+extension NetworkSetupReadTests {
+    @Test func anIX1500ReadsItsSetupButRefusesEveryWrite() async throws {
+        let device = SimulatedSetupScanner()
+        var configuration = USBScanner.Configuration(resolution: 300)
+        configuration.model = .iX1500
+        let scanner = USBScanner(channel: device, configuration: configuration)
+        #expect(try await scanner.readNetworkSetup().hostCount == 1)
+        #expect(try await scanner.readPowerOff().choice == .fourHours)
+        #expect(try await scanner.readHostTable().count == 1)
+        let reads = await device.sent
+        func refused(_ what: String) -> ScannerError { .unsupportedModel("iX1500: \(what) is not yet checked over USB") }
+        await #expect(throws: refused("re-applying its network")) { try await scanner.reapplyNetwork() }
+        await #expect(throws: refused("joining a network")) {
+            try await scanner.joinNetwork(ssid: "Net-A", passphrase: "12345678")
+        }
+        await #expect(throws: refused("setting its address")) { try await scanner.setAddressing(.dhcp) }
+        await #expect(throws: refused("renaming it")) { try await scanner.rename(to: "Desk2") }
+        await #expect(throws: refused("renaming it")) { try await scanner.restoreFactoryName() }
+        await #expect(throws: refused("writing the host table")) {
+            try await scanner.pair(hostID: [2, 0, 0, 0, 0, 2, 0, 0])
+        }
+        await #expect(throws: refused("writing the host table")) { try await scanner.unpairAll() }
+        await #expect(throws: ScannerError.unsupportedModel("not an iX500")) { try await scanner.setPowerOff(.oneHour) }
+        #expect(await device.sent == reads)
+        #expect(await device.joins.isEmpty)
+        #expect(await device.addressWrites.isEmpty)
+        #expect(await device.nameWrites.isEmpty)
+        #expect(await device.powerOffWrites.isEmpty)
+        #expect(await device.hosts == [[2, 0, 0, 0, 0, 1, 0, 0]])
+    }
+}

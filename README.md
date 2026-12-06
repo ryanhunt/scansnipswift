@@ -3,8 +3,8 @@
 Open-source Swift packages for Fujitsu/Ricoh **ScanSnap** document scanners on iOS, iPadOS and macOS. It has the
 Wi-Fi protocol the iX500 and iX100 share, and the iX1500's dialect of it, as pure tested wire formats, a Wi-Fi client
 that scans from the iX500 and iX100, one that puts its own user and tiles on the iX1500's touch panel and scans from them, a
-USB client that scans from both on a Mac and, through a DriverKit driver the app embeds, on an iPad with an
-M-series chip, and the scanner setup ScanSnap Home does: Wi-Fi network, IP address, pairing and automatic
+USB client that scans from all three on a Mac (the iX500 and iX100 also on an iPad with an M-series chip, through a
+DriverKit driver the app embeds), and the scanner setup ScanSnap Home does: Wi-Fi network, IP address, pairing and automatic
 power-off (see [Configuration and setup](#configuration-and-setup)).
 
 This is a library, not an app: it has no UI. Apps add it as a Swift package and build their own interface on
@@ -16,7 +16,7 @@ top.
 > [table](docs/ROADMAP.md#where-each-path-stands) gives what was checked, and when. Until 1.0 the API may change
 > between minor versions (0.1 to 0.2), and shipping on the App Store needs Apple entitlements not yet requested
 > (multicast for broadcast discovery, DriverKit USB for the iPad driver; see the roadmap). The maintainer tests
-> with a **ScanSnap iX500**, a **ScanSnap iX100** and, over Wi-Fi only, a **ScanSnap iX1500** (since 2026-12-05;
+> with a **ScanSnap iX500**, a **ScanSnap iX100** and a **ScanSnap iX1500** (since 2026-12-05;
 > see its row below for what is checked), so those are the only models this package aims to support. Other models may
 > be added by people who own them.
 
@@ -25,7 +25,7 @@ top.
 | Model | USB | Wi-Fi | Notes |
 |---|---|---|---|
 | iX500 (the iX500 EE is not yet checked on hardware) | scans both sides with `USBScanner` (macOS; iPadOS through `Drivers/ScanSnipUSBDriver`, checked at 150 and 300 dpi; colour pages are the scanner's JPEGs) | scans both sides with `WiFiScanner.scan(_:includeBacks:)` (checked at 150, 300 and 600 dpi from a Mac and an iPhone; 200 not yet; no blank-page removal at 600) | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
-| iX1500 | not supported yet: `USBScanner` refuses it (its USB ID `159F` is not yet checked on hardware) | `IX1500Scanner` (experimental): adds its own user to the touch panel (`addUser()`), writes its tiles whenever that user is chosen, and scans both sides when Scan is pressed on one (`standby()`; checked at 300 dpi from a Mac, 2026-12-06); or, as the ScanSnap iOS app, holds the panel with one Scan button and no user or tiles (`Configuration.Mode.scanButton`, checked from a Mac, 2026-12-06). Discovery, `readInfo()` (firmware, page counts) and `readStatus()` (who is chosen on the panel) need no registration (checked 2026-12-06). | Duplex sheet feeder with a touch panel. No power-off or Wi-Fi setup yet, and not yet checked from an iPhone or iPad. [Notes](docs/PROTOCOL-iX1500-WiFi.md). |
+| iX1500 | scans both sides with `USBScanner` on a Mac, with the iX500's sequence (checked at 150 and 300 dpi, three sheets in order, 2026-12-06), and reads its setup (Wi-Fi settings, host table, MAC, power-off). Not yet on an iPad (the driver has no personality for `159F`). Its Scan button does nothing over USB: the panel offers it only to a host holding a panel user, not yet worked out over USB, so `standby()` refuses it, and so do the setup writes and `setPowerOff`, none tried on it | `IX1500Scanner` (experimental): adds its own user to the touch panel (`addUser()`), writes its tiles whenever that user is chosen, and scans both sides when Scan is pressed on one (`standby()`; checked at 300 dpi from a Mac, 2026-12-06); or, as the ScanSnap iOS app, holds the panel with one Scan button and no user or tiles (`Configuration.Mode.scanButton`, checked from a Mac, 2026-12-06). Discovery, `readInfo()` (firmware, page counts) and `readStatus()` (who is chosen on the panel) need no registration (checked 2026-12-06). | Duplex sheet feeder with a touch panel. No power-off or Wi-Fi setup yet. From an iPhone (the demo app, one-button mode, 2026-12-06): stacks of up to twenty sheets in order, a 752 mm receipt whole, and a scan sent to the background that stopped cleanly after the current sheet; the panel-user mode from an iPhone, and the iPad (the same code), not yet run. [Notes](docs/PROTOCOL-iX1500-WiFi.md). |
 | iX100 | scans with `USBScanner` (macOS; iPadOS on M-series iPads through `Drivers/ScanSnipUSBDriver`; ends ScanSnap Cloud's wait first) | scans with `WiFiScanner` (checked from a Mac, an iPhone and an iPad) | One sheet at a time, single-sided, battery. [Notes](docs/PROTOCOL-iX100-WiFi.md). |
 
 ## Packages
@@ -277,6 +277,11 @@ the panel's sheet count (`SSNR.startJob`).
 Quit ScanSnap Home before `addUser()`: the scanner pairs with one computer at a time. `WiFiScanner` refuses an
 iX1500 (`ScannerError.unsupportedModel`), and so do `scansnip scan`, `listen`, `power-off` and `wifi-setup`; `scansnip
 discover`, `info` and `owner` take it, and `scansnip ix1500 add-user` and `ix1500 listen` drive `IX1500Scanner`.
+
+Over USB, `USBScanner` scans an iX1500 as it scans an iX500 (`scansnip usb scan --model ix1500`) and reads its setup
+(`scansnip usb info`, `wifi`, `mac`, `hosts`, `power-off`). `standby()`, the setup writes and `setPowerOff` throw
+`ScannerError.unsupportedModel` on it: its panel offers Scan only to a host holding a panel user, and ScanSnap Home's
+USB commands for that (`SETUP PROF INFO`, `CONF DATA ...`) are not yet captured.
 
 ## Configuration and setup
 

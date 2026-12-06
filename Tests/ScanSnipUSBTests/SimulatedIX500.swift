@@ -75,8 +75,14 @@ actor SimulatedIX500: SCSIChannel {
         self.emptyReads = emptyReads
     }
     private var lines = 0
+    /// INQUIRY's product name and revision: an iX1500 (firmware AB00) answers the iX500's sequence the same way.
+    private let product: String
+    private let revision: String
 
-    init(sheets: [Int], frontGray: UInt8 = 200, backGray: UInt8 = 60, noisy: Bool = false, readsBeforeData: Int = 2) {
+    init(sheets: [Int], frontGray: UInt8 = 200, backGray: UInt8 = 60, noisy: Bool = false, readsBeforeData: Int = 2,
+         product: String = "ScanSnap iX500", revision: String = "0U00") {
+        self.product = product
+        self.revision = revision
         self.sheets = sheets
         self.noisy = noisy
         self.frontGray = frontGray
@@ -95,7 +101,9 @@ actor SimulatedIX500: SCSIChannel {
             return good(Array(sense.prefix(inputLength)))
         case 0x12 where cdb[1] & 1 == 0:
             var data = [UInt8](repeating: 0x20, count: 0x60)
-            data.replaceSubrange(8..<36, with: Array("FUJITSU ScanSnap iX500  0U00".utf8))
+            // Vendor at 8 (8 bytes), product at 16 (16), revision at 32 (4), each padded with spaces.
+            let padded = { (text: String, width: Int) in Array(text.utf8) + [UInt8](repeating: 0x20, count: width - text.utf8.count) }
+            data.replaceSubrange(8..<36, with: padded("FUJITSU", 8) + padded(product, 16) + padded(revision, 4))
             return good(Array(data.prefix(inputLength)))
         case 0xC2:
             if let before = statusReadsBeforeFailing {

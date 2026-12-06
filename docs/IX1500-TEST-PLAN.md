@@ -157,7 +157,7 @@ as the simple choice for any app that sets its own scan settings.
 | 5.2 | Add a user from the iPhone | Its own identity; the panel shows a second ScanSnip user, distinct from the Mac's. In one-button mode no user is added: the panel showed the one-button screen with the device's name ("iPhone", as iOS reports it) |
 | 5.3 | Scan from its tile, app in front | Phase 2.5's stack arrives in order. A long receipt came whole (2.6c). **2026-12-06, one-button mode:** a three-sheet stack came as six pages (both sides of each, 300 dpi colour JPEG, 2608 wide) in about 6 s, in the order fed; the app stood by again, and quitting it gave the panel back to the computer chosen before. Twenty sheets in about 20 s, in order |
 | 5.4 | Background | **Passed 2026-12-06:** a 30-plus-sheet stack, the app sent to the background at the first sheet with 29 s left. It kept scanning (about 2 s a sheet, against 1 s in front); at 15 s left it asked to stop, finished the ninth sheet, ended the job 2 s later and released the scanner, and the panel went back to the computer chosen before |
-| 5.5 | iPad | 5.1 to 5.3 on the iPad Pro |
+| 5.5 | iPad | Not planned (2026-12-06): Wi-Fi on the iPad runs the iPhone's code. Over USB see 6.8 |
 
 ## Phase 6: USB (once the scanner is plugged into the Mac)
 
@@ -165,13 +165,13 @@ Ask before plugging it in. Then go step by step:
 
 | # | Step | Pass / record |
 |---|---|---|
-| 6.1 | Enumeration | `system_profiler SPUSBDataType`: product ID `159F` (still unchecked), interfaces and endpoints |
-| 6.2 | Identify | A one-off read-only run with `supportsUSB` forced on: INQUIRY, the limits page, hardware status |
+| 6.1 | Enumeration | `system_profiler SPUSBDataType`: product ID `159F` (still unchecked), interfaces and endpoints. **2026-12-06:** `04C5:159F` "ScanSnap iX1500", USB 3, one vendor-class interface (`FF/FF/FF`) with two endpoints and no driver attached, as on the iX500; plugged straight into a Mac |
+| 6.2 | Identify | A one-off read-only run with `supportsUSB` forced on: INQUIRY, the limits page, hardware status. **2026-12-06 (firmware AB00):** all answered as on the iX500: `FUJITSU ScanSnap iX1500`, 50 to 600 dpi, 8.71 × 118.63 in, colour, grey and line art, duplex. Hardware status byte 3 bit 7 is the feeder sensor (set while empty, cleared with a sheet in); byte 16 read `80`, as over Wi-Fi with no client |
 | 6.3 | Capture Home for Windows over USB | Its find, scan and Wi-Fi setup sequences, as `docs/CAPTURING-USB.md` describes for the iX500 |
-| 6.4 | Scan | If the iX500's USB path (`FujitsuUSBiX500`) matches the capture: turn on `supportsUSB`, and check both sides, sizes and page order. If not, write the model's own sequence |
-| 6.5 | Pairing / host table | Whether `CLR`/`REG HOSTID` apply, or the iX1500 pairs only through its panel users |
-| 6.6 | Wi-Fi setup over USB | `SETUP NET CMD` reads (secrets as shapes only); then the MAC at 304 against discovery's at 28 (`readWiFiMACAddress`) |
-| 6.7 | Rename, power-off, Scan button over USB | Read-only first; each write behind a yes |
+| 6.4 | Scan | If the iX500's USB path (`FujitsuUSBiX500`) matches the capture: turn on `supportsUSB`, and check both sides, sizes and page order. If not, write the model's own sequence. **2026-12-06, without a capture:** the iX500's sequence unchanged (`USBScanner` with the model allowed and given the iX500's duplex JPEG path, a local change not committed) scanned a marked slip on both sides at 150 dpi (1304 wide, 696 lines from the 16-byte page size), then three sheets labelled 1F/1B to 3F/3B at 300 dpi (2608 wide): six pages in the order fed, upright, each cut to its sheet. The job ended with 3/80/03, as on the iX500. Not yet: 600 dpi, grey and black and white made on the device, long pages, a halt mid-stack. **Library (2026-12-06):** `supportsUSB` is on and `USBScanner` gives the iX1500 the iX500's sequence; `standby()`, the setup writes and `setPowerOff` throw `unsupportedModel` on it |
+| 6.5 | Pairing / host table | Whether `CLR`/`REG HOSTID` apply, or the iX1500 pairs only through its panel users. **2026-12-06:** the read (`scansnip usb hosts`) answered in the iX500's layout: 24 bytes, one host. No write tried |
+| 6.6 | Wi-Fi setup over USB | `SETUP NET CMD` reads (secrets as shapes only); then the MAC at 304 against discovery's at 28 (`readWiFiMACAddress`). **2026-12-06:** the reads answered with setup version `03.03` (the iX500's is `02.02`) and the iX500's sections, with more in `[system]`: `AutoLogin*`, `AdminPassword`, `MaintePassword`, `ProfileID`, `UserID`, `GuiInformation`. `[conn] ReadyNotificationPort` is 53220, the notice port seen over Wi-Fi. The MAC at 304 matched discovery's, so `scansnip usb mac` found the same scanner on Wi-Fi. The decoded `PwdCode` (4 characters) is not the serial's last four; Wi-Fi registration sends no password on this model anyway. Whether the iX500's key decodes this model's secrets is not checked |
+| 6.7 | Rename, power-off, Scan button over USB | Read-only first; each write behind a yes. **2026-12-06:** `GET POWOFF TIME ` read 4 h (`10 00`), which matches the panel's own setting ("After 4 hours"). **Scan button: not reached by polling.** `scansnip usb listen` saw a sheet go in (byte 3) but no press: with no host holding a panel user, the panel showed ScanSnap Home's user (Home closed) with its tiles, Scan greyed out and "The device is not responding". So over USB, as over Wi-Fi, a host must take a panel user before Scan works. ScanSnap Home does it over USB: its helper `SshResident` calls the iX1500 "Iris" (`SSDevCtlIris`), has `saveScannerProfilesViaUSB`, `DoGetProfileInfo` and `DoProfileConfiguration` for USB as well as Wi-Fi, and the diagnostic names `SETUP PROF INFO`, `CONF DATA READ`/`SEND`/`SAVE` and `EXEC APP FUNC`. Their framing needs a capture (6.3). The panel's settings also have "Display of profiles": selected user (the default), all users, or connected user |
 | 6.8 | iPad over USB | A driver personality for `159F` in `Drivers/ScanSnipUSBDriver/Info.plist`; raise `SCANSNIP_DRIVER_VERSION` |
 
 ## What each step adds to the library
@@ -198,7 +198,7 @@ documented "stays unsupported". Each line below lands with a Swift Testing check
 | 4.2 | `readNetworkSetup` for the iX1500, if `0x40` answers |
 | 4a | `Configuration.Mode.scanButton` (above): done 2026-12-06 |
 | 5 | The demo app's iX1500 path |
-| 6 | `supportsUSB` for the iX1500 and the driver personality, or a documented refusal |
+| 6 | `supportsUSB` for the iX1500: done 2026-12-06 (scans; standby and writes refused). The driver personality is left |
 
 ## When it is done
 

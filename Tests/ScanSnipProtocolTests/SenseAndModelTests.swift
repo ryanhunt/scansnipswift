@@ -78,10 +78,10 @@ import Testing
         #expect(ScanSnapModel.iX100.wiFi == .vens)
         #expect(ScanSnapModel.iX1500.duplex && ScanSnapModel.iX1500.sheetFeeder)
         #expect(ScanSnapModel.iX1500.wiFi == .ssnr)
-        // The iX1500 is driven over Wi-Fi only, so the USB lists leave it out.
-        #expect(ScanSnapModel.iX500.supportsUSB && ScanSnapModel.iX100.supportsUSB && !ScanSnapModel.iX1500.supportsUSB)
-        #expect(ScanSnapModel.usb == [.iX500, .iX100])
-        #expect(!ScanSnapModel.usb.flatMap(\.usbProductIDs).contains(0x159F))
+        // All three scan over USB (the iX1500 since 2026-12-06, with the iX500's sequence).
+        #expect(ScanSnapModel.iX500.supportsUSB && ScanSnapModel.iX100.supportsUSB && ScanSnapModel.iX1500.supportsUSB)
+        #expect(ScanSnapModel.usb == [.iX500, .iX100, .iX1500])
+        #expect(ScanSnapModel.usb.flatMap(\.usbProductIDs).contains(0x159F))
         // ScanSnap Manager's help: the iX500's roller set every 200,000 sheets; the iX100 has no consumables.
         #expect(ScanSnapModel.iX500.rollerSetReplacementSheets == 200_000)
         #expect(ScanSnapModel.iX100.rollerSetReplacementSheets == nil)
