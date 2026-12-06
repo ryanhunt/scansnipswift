@@ -231,6 +231,15 @@ one be suspended mid-job.
 one session about 35 s after registering and stopped answering another after about 57 s; charged, it behaved
 normally. Check `ControlStatus.batteryPercent` before blaming the protocol.
 
+**Power source: not found yet** (2026-12-06, firmware 0V00, battery at 100%). ScanSnap Home for macOS, with the
+scanner on USB, shows "Current power: Battery 100%" with a charging symbol, and ScanSnap Manager's files name a
+"battery status" field next to the level. But the status reply's flags byte (`ControlStatus.batteryFlags`, printed by
+`scansnip info`) read `80` over Wi-Fi unplugged, plugged into the Mac's USB, and unplugged again. USB hardware status
+(`C2`) while plugged in, nobody registered: `00 00 00 80 00 01 20 00`, then bytes 16-18 `80 80 64`; the `c0` seen at
+byte 16 over Wi-Fi was read while registered, and on the iX1500 that byte tracks the holder (`c0` a mode-1 client),
+so it is probably not power. Home may draw the symbol only because the connection is USB. A full battery may not
+charge at all: repeat below about 90%, unplugged and then on a charger, before deciding the scanner does not say.
+
 **Counters and identity.** INQUIRY answered `FUJITSU`, `ScanSnap iX100`, revision `0V00`; the three page
 counters (`D9`) were equal and rose with every sheet.
 

@@ -12,11 +12,15 @@ extension VENS {
         public let batteryPercent: Int?
         /// Bit 0x40 of the flags byte, seen set only with the battery at 6%: probably "battery low".
         public let batteryLow: Bool
+        /// The whole flags byte (byte 22), nil without a battery level. ScanSnap Manager names a "battery status"
+        /// field next to the level; which bits say the power source or charging is not yet known.
+        public let batteryFlags: UInt8?
 
-        public init(word: UInt32, batteryPercent: Int?, batteryLow: Bool) {
+        public init(word: UInt32, batteryPercent: Int?, batteryLow: Bool, batteryFlags: UInt8? = nil) {
             self.word = word
             self.batteryPercent = batteryPercent
             self.batteryLow = batteryLow
+            self.batteryFlags = batteryFlags
         }
 
         /// Parses a whole reply frame (header included). Nil if it is shorter than the status word.
@@ -26,9 +30,11 @@ extension VENS {
             if reply.count >= 24, reply[20] == 0x02, reply[23] <= 100 {
                 batteryPercent = Int(reply[23])
                 batteryLow = reply[22] & 0x40 != 0
+                batteryFlags = reply[22]
             } else {
                 batteryPercent = nil
                 batteryLow = false
+                batteryFlags = nil
             }
         }
     }

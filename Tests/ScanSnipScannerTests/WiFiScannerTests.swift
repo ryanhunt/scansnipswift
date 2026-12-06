@@ -183,7 +183,7 @@ private func waitForRead(_ scanner: SimulatedScanner) async throws {
         await scanner.setBattery(6)
         let wifi = try await client(scanner, firstSheetTimeout: emptyFeederWait)
         let info = try await wifi.readInfo()
-        #expect(info.status == VENS.ControlStatus(word: 3, batteryPercent: 6, batteryLow: true))
+        #expect(info.status == VENS.ControlStatus(word: 3, batteryPercent: 6, batteryLow: true, batteryFlags: 0xC0))
         #expect(info.inquiry?.product == "ScanSnap iX100" && info.inquiry?.revision == "0V00")
         #expect(info.counters?.pages == 206)
         #expect(await scanner.events == ["register", "status", "INQUIRY", "D9", "release"])
@@ -241,7 +241,7 @@ private func waitForRead(_ scanner: SimulatedScanner) async throws {
         let found = try await ScannerDiscovery.find(using: transport, timeout: patience, interval: .milliseconds(50))
         let wifi = WiFiScanner(transport: transport, scanner: found, configuration: configuration { events.value.append($0) })
         _ = try await collect(wifi.scan())
-        #expect(events.value.first == .scannerStatus(VENS.ControlStatus(word: 3, batteryPercent: 42, batteryLow: false)))
+        #expect(events.value.first == .scannerStatus(VENS.ControlStatus(word: 3, batteryPercent: 42, batteryLow: false, batteryFlags: 0x80)))
     }
 
     @Test func progressFollowsTheSheet() async throws {

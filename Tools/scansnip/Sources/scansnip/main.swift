@@ -147,7 +147,8 @@ func printInfo(_ info: WiFiScanner.Info) {
     }
     if let status = info.status {
         let battery = status.batteryPercent.map { "\($0)%\(status.batteryLow ? " (low)" : "")" } ?? "no battery reported"
-        print("battery: \(battery); status word \(status.word)")
+        let flags = status.batteryFlags.map { "; battery flags " + String(format: "%02x", $0) } ?? ""
+        print("battery: \(battery); status word \(status.word)\(flags)")
     }
     if let counters = info.counters {
         print("pages scanned: \(counters.pages)"
