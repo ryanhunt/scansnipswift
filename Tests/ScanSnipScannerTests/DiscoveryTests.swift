@@ -104,7 +104,7 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
         let browser = FakeBrowser([broadcastFound(ip: [192, 0, 2, 99])])
         let found = try await ScannerDiscovery.locate(
             remembered: RememberedScanner(host: "192.0.2.20", name: "iX100-A0XX012345"),
-            addressTimeout: .milliseconds(300), transport: { _ in SimulatedTransport(scanner: scanner) },
+            addressTimeout: patience, transport: { _ in SimulatedTransport(scanner: scanner) },
             browser: browser)
         #expect(found.method == .address)
         #expect(found.host == "192.0.2.20")
@@ -118,7 +118,7 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
         let browser = FakeBrowser([moved])
         let found = try await ScannerDiscovery.locate(
             remembered: RememberedScanner(host: "192.0.2.20", name: "iX100-A0XX012345"),
-            addressTimeout: .milliseconds(200), transport: { _ in SimulatedTransport(scanner: scanner) },
+            addressTimeout: silentAddressWait, transport: { _ in SimulatedTransport(scanner: scanner) },
             browser: browser)
         #expect(found == moved)
         #expect(found.remembered == RememberedScanner(host: "192.0.2.31", name: "iX100-A0XX012345"))
@@ -127,24 +127,37 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
 
     @Test func anAddressThatNeverConnectsStillFallsBackInTime() async throws {
         // A moved scanner's old address has no route: connecting waits until cancelled.
+        // It records that it was cut short, so the test asserts that, not how long it took: the connect waits
+        // 60 s, and a locate that did not cut it off would end with the flag clear (after the 60 s).
+        final class Cancelled: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            var isSet: Bool { lock.withLock { value } }
+            func set() { lock.withLock { value = true } }
+        }
         struct NeverConnects: VENSTransport {
+            let cancelled: Cancelled
             func connect(port: UInt16) async throws -> any VENSStream {
-                try await Task.sleep(for: .seconds(60))
-                throw ScannerError.timedOut("connect")
+                try await hang()
             }
             func datagramSocket(port: UInt16) async throws -> any VENSDatagramSocket {
-                try await Task.sleep(for: .seconds(60))
-                throw ScannerError.timedOut("connect")
+                try await hang()
+            }
+            private func hang() async throws -> Never {
+                try await withTaskCancellationHandler {
+                    try await Task.sleep(for: .seconds(60))
+                    throw ScannerError.timedOut("connect")
+                } onCancel: { cancelled.set() }
             }
         }
         let moved = broadcastFound(ip: [192, 0, 2, 31])
-        let start = ContinuousClock.now
+        let cancelled = Cancelled()
         let found = try await ScannerDiscovery.locate(
             remembered: RememberedScanner(host: "192.0.2.20", name: "iX100-A0XX012345"),
-            addressTimeout: .milliseconds(200), transport: { _ in NeverConnects() }, browser: FakeBrowser([moved]))
+            addressTimeout: silentAddressWait, transport: { _ in NeverConnects(cancelled: cancelled) },
+            browser: FakeBrowser([moved]))
         #expect(found == moved)
-        // Far below the 60 s connect it must not wait for; a 2 s bound failed on a loaded CI runner (2.4 s).
-        #expect(ContinuousClock.now - start < .seconds(15))
+        #expect(cancelled.isSet)
     }
 
     @Test func anotherScannerAtTheAddressIsNotTakenForTheRememberedOne() async throws {
@@ -156,7 +169,7 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
         let browser = FakeBrowser([other, mine])
         let found = try await ScannerDiscovery.locate(
             remembered: RememberedScanner(host: "192.0.2.20", name: "iX100-A0XX012345"),
-            addressTimeout: .milliseconds(300), transport: { _ in SimulatedTransport(scanner: scanner) },
+            addressTimeout: patience, transport: { _ in SimulatedTransport(scanner: scanner) },
             browser: browser)
         #expect(found == mine)
     }

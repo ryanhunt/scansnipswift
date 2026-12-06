@@ -6,10 +6,10 @@ import ScanSnipProtocol
 private let mac: [UInt8] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55]
 private let jpeg: [UInt8] = [0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9]
 
-/// Generous waits, as in `WiFiScannerTests`; a press with an empty feeder passes `emptyFeederWait`, and a test whose
-/// scans never get a next sheet can pass it for the next-sheet wait too.
+/// Generous waits, as in `WiFiScannerTests`; a press with an empty feeder passes `emptyFeederWait`. A press scans one
+/// sheet, so the wait after it, which has to run out to end the scan, is `endOfScanWait`.
 private func standbyClient(_ scanner: SimulatedScanner, firstSheetTimeout: Duration = patience,
-                           nextSheetTimeout: Duration = .seconds(1)) async throws -> WiFiScanner {
+                           nextSheetTimeout: Duration = endOfScanWait) async throws -> WiFiScanner {
     let transport = SimulatedTransport(scanner: scanner)
     let found = try await ScannerDiscovery.find(using: transport, timeout: patience, interval: .milliseconds(50))
     var configuration = WiFiScanner.Configuration(clientMAC: mac)
@@ -183,8 +183,8 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
 
     @Test func theStatusConnectionIsClosedBeforeTheScanOpensItsOwn() async throws {
         let scanner = SimulatedScanner()
-        // One sheet per press, so each scan's wait for a next sheet runs out: keep it short.
-        let client = try await standbyClient(scanner, nextSheetTimeout: emptyFeederWait)
+        // One sheet per press, so each scan's wait for a next sheet runs out.
+        let client = try await standbyClient(scanner)
         let recorder = Recorder()
         let task = record(await client.standby(scanOnButton: .iX100(.init()), noticePort: 0), into: recorder)
         try await waitFor(recorder, line: "listening 61000")

@@ -5,10 +5,12 @@ import ScanSnipScanner
 @testable import ScanSnipUSB
 
 @Suite struct USBScannerTests {
-    private func configuration() -> USBScanner.Configuration {
+    /// Waits for a sheet the simulator is about to load are `patience`; a scan of an empty feeder passes
+    /// `firstSheetTimeout: emptyFeederWait`. The wait after the last sheet runs out, so it is `endOfScanWait`.
+    private func configuration(firstSheetTimeout: Duration = patience) -> USBScanner.Configuration {
         var configuration = USBScanner.Configuration(resolution: 150)
-        configuration.firstSheetTimeout = .milliseconds(300)
-        configuration.nextSheetTimeout = .milliseconds(50)
+        configuration.firstSheetTimeout = firstSheetTimeout
+        configuration.nextSheetTimeout = endOfScanWait
         configuration.pollInterval = .milliseconds(1)
         return configuration
     }
@@ -90,10 +92,16 @@ import ScanSnipScanner
 
     @Test func scansSeveralSheets() async throws {
         let device = SimulatedUSBScanner(sheets: [5, 8])
-        // The second sheet loads after a few polls; 50 ms for them was too short on a busy CI runner.
+        // The second sheet loads after a few polls, however long they take, so the wait for it is `patience`; the
+        // scan is stopped once both pages are in, not left to run out the wait.
         var configuration = configuration()
-        configuration.nextSheetTimeout = .seconds(2)
-        let pages = try await pages(USBScanner(channel: device, configuration: configuration))
+        configuration.nextSheetTimeout = patience
+        let scanner = USBScanner(channel: device, configuration: configuration)
+        var pages: [USBScanner.Page] = []
+        for try await page in await scanner.scan() {
+            pages.append(page)
+            if pages.count == 2 { await scanner.stopAfterCurrentSheet() }
+        }
         #expect(pages.map(\.index) == [0, 1])
         #expect(pages.map(\.height) == [5, 8])
     }
@@ -156,7 +164,7 @@ import ScanSnipScanner
     @Test func aStopWhileWaitingWinsOverASheetLoadedInTheSamePoll() async throws {
         let device = SimulatedUSBScanner(sheets: [5])
         var configuration = configuration()
-        configuration.nextSheetTimeout = .seconds(5)  // the stop, not the timeout, has to end the wait
+        configuration.nextSheetTimeout = patience  // the stop, not the timeout, has to end the wait
         let scanner = USBScanner(channel: device, configuration: configuration)
         var pages: [USBScanner.Page] = []
         for try await page in await scanner.scan() {
@@ -164,10 +172,7 @@ import ScanSnipScanner
             guard pages.count == 1 else { continue }
             // Hold the scanner's next poll for a sheet; ask for the stop and load a sheet before it is answered.
             await device.holdNextStatus()
-            for _ in 0..<400 where await !device.isHoldingStatus {
-                try await Task.sleep(for: .milliseconds(5))
-            }
-            #expect(await device.isHoldingStatus)
+            #expect(try await eventually { await device.isHoldingStatus })
             await scanner.stopAfterCurrentSheet()
             await device.loadSheet(lines: 8)
             await device.releaseStatus()
@@ -181,7 +186,7 @@ import ScanSnipScanner
     @Test func anIX100StopLeavesALoadedSheetForTheNextScan() async throws {
         let device = SimulatedUSBScanner(sheets: [5])
         var configuration = configuration()
-        configuration.nextSheetTimeout = .seconds(5)
+        configuration.nextSheetTimeout = patience  // the stop, not the timeout, has to end the wait
         let scanner = USBScanner(channel: device, configuration: configuration)
         var pages: [USBScanner.Page] = []
         for try await page in await scanner.scan() {
@@ -189,10 +194,7 @@ import ScanSnipScanner
             guard pages.count == 1 else { continue }
             // The stop is asked while the next poll is held, and a sheet is loaded before the scan ends.
             await device.holdNextStatus()
-            for _ in 0..<400 where await !device.isHoldingStatus {
-                try await Task.sleep(for: .milliseconds(5))
-            }
-            #expect(await device.isHoldingStatus)
+            #expect(try await eventually { await device.isHoldingStatus })
             await scanner.stopAfterCurrentSheet()
             await device.loadSheet(lines: 8)
             await device.releaseStatus()
@@ -214,7 +216,7 @@ import ScanSnipScanner
     @Test func noSheetEndsWithAnError() async throws {
         let device = SimulatedUSBScanner(sheets: [])
         await #expect(throws: ScannerError.noSheet) {
-            _ = try await pages(USBScanner(channel: device, configuration: configuration()))
+            _ = try await pages(USBScanner(channel: device, configuration: configuration(firstSheetTimeout: emptyFeederWait)))
         }
         // Nothing was set up, so nothing is halted: TEST UNIT READY, INQUIRY (for the model), hardware status.
         #expect(await device.opcodes.allSatisfy { $0 == 0x00 || $0 == 0x12 || $0 == 0xC2 })

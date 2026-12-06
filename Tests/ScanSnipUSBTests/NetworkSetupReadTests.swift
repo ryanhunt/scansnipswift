@@ -286,9 +286,7 @@ actor SimulatedSetupScanner: SCSIChannel {
         await device.setBusyReplies(2)
         let scanner = USBScanner(channel: device, configuration: quickConfiguration())
         let reading = Task { try await scanner.readNetworkSetup() }
-        for _ in 0..<400 where !(await device.sent.contains("SETUP NET START ")) {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        #expect(try await eventually { await device.sent.contains("SETUP NET START ") })
         // The session waits on busy replies (half a second each): nothing else may be sent meanwhile.
         await #expect(throws: ScannerError.alreadyScanning) { try await scanner.readInfo() }
         await #expect(throws: ScannerError.alreadyScanning) { try await scanner.recover() }
