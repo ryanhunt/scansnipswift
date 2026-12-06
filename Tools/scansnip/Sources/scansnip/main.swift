@@ -32,7 +32,7 @@ let usage = """
            scansnip ix1500 remove-user <scanner address> --identity <file> [--trace]
            scansnip ix1500 listen <scanner address> --identity <file> [--color <id>] [tile options] [--out <dir>] [--front-only] [--trace]
              tile options: [--tile-name <name>] [--icon <id>] [--tile-color <id>] | --no-tile
-           scansnip ix1500 listen <scanner address> --scan-button --identity <file> [--name <name>] [--dpi 150|200|300|600] [--out <dir>] [--front-only] [--trace]
+           scansnip ix1500 listen <scanner address> --scan-button --identity <file> [--name <name>] [--dpi 150|200|300|600] [--automatic-size] [--out <dir>] [--front-only] [--trace]
                 (as the ScanSnap iOS app: no panel user or tiles; the panel shows one Scan button while it runs)
                                                     experimental, iX1500 over Wi-Fi: connect as the touch-panel user
                                                     in <file> (JSON: mac, user_id, host_port; its user and profiles
@@ -147,7 +147,8 @@ func printInfo(_ info: WiFiScanner.Info) {
     }
     if let status = info.status {
         let battery = status.batteryPercent.map { "\($0)%\(status.batteryLow ? " (low)" : "")" } ?? "no battery reported"
-        print("battery: \(battery); status word \(status.word)")
+        let flags = status.batteryFlags.map { "; battery flags " + String(format: "%02x", $0) } ?? ""
+        print("battery: \(battery); status word \(status.word)\(flags)")
     }
     if let counters = info.counters {
         print("pages scanned: \(counters.pages)"
@@ -164,7 +165,8 @@ func refuseIX1500(_ scanner: DiscoveredScanner, _ what: String) {
 
 func describe(_ scanner: DiscoveredScanner) -> String {
     let a = scanner.announcement
-    let model = a.knownModel.map { "\($0)" } ?? "\(a.model) (not supported)"
+    let model = a.knownModel.map { $0.isCheckedOnHardware ? "\($0)" : "\($0) (not yet checked on hardware)" }
+        ?? "\(a.model) (not supported)"
     let ip = a.ipAddress.map(String.init).joined(separator: ".")
     let local = scanner.localIPv4.map(String.init).joined(separator: ".")
     let how = switch scanner.method {
@@ -179,6 +181,7 @@ func describe(_ scanner: DiscoveredScanner) -> String {
     return "\(model) (\(name)) at \(ip), found \(how), interface version \(a.interfaceVersion), "
         + "\(a.hasRegisteredHost ? "a host ID is on record" : "no host ID on record"), Wi-Fi holder \(lastHost), state "
         + String(format: "%08x", a.state) + ", MAC \(VENS.macAddressText(a.macAddress)); this Mac is \(local)"
+        + (scanner.untestedWarning.map { "\nwarning: " + $0 } ?? "")
 }
 
 /// Saves a USB page as a PNG (colour, grey, or 1-bit black and white), with `provenance` in it when given.
@@ -470,7 +473,7 @@ do {
             guard let model = ScanSnapModel.matching(name: name) else {
                 fail("unknown model \(name); use " + ScanSnapModel.usb.map { $0.name.lowercased() }.joined(separator: " or "))
             }
-            guard model.supportsUSB else { fail("\(model) is not supported over USB yet; use it over Wi-Fi (scansnip ix1500 ...)") }
+            guard model.supportsUSB else { fail("\(model) is not supported over USB: its USB commands are not known") }
             productIDs = model.usbProductIDs
         }
         let locationID = option("--location", in: arguments).map { text in
@@ -486,6 +489,7 @@ do {
             fail("\(candidates.count) ScanSnaps match; pick one with --model "
                  + ScanSnapModel.usb.map { $0.name.lowercased() }.joined(separator: "|") + " or --location <location>")
         }
+        if candidates.count == 1, let warning = candidates[0].model?.untestedWarning { print("warning: " + warning) }
         let usbChannel = try IOUSBHostChannel.open(productIDs: productIDs, locationID: locationID)
         let channel: any SCSIChannel = tracing ? TracingSCSIChannel(base: usbChannel) : usbChannel
         if givenHost == "hosts" {
@@ -739,6 +743,7 @@ do {
             case .finishing: print("ending the job")
             case .hardwareStatus(let bytes):
                 if showStatus { print("hardware status: " + bytes.map { String(format: "%02x", $0) }.joined(separator: " ")) }
+            case .untestedModel(let model): print("warning: " + (model.untestedWarning ?? "\(model) is not yet checked on hardware"))
             }
         }
         let out = URL(fileURLWithPath: option("--out", in: arguments) ?? ".")
@@ -1187,6 +1192,9 @@ do {
                 configuration.parameters.resolution = value
             }
         }
+        // IX1500Scanner asks for a long page (863 mm); this asks for the automatic size (373 mm), on which a longer
+        // sheet jams (test plan 2.6b).
+        if arguments.contains("--automatic-size") { configuration.parameters.pageSize = .automatic }
         let client = IX1500Scanner(transport: makeTransport(host), configuration: configuration)
         if action == "add-user" {
             switch try await client.addUser() {
@@ -1243,9 +1251,9 @@ do {
                     stamped("Scan pressed" + (scanButton ? "" : " with " + (profile.map { "\"\($0.name)\" on the panel" } ?? "no profile named")))
                 case .notOurProfile:
                     stamped("that profile is another user's: not scanning")
-                case .scanStarted:
+                case .scanStarted(_, let longPage):
                     stamp = Int(Date().timeIntervalSince1970)
-                    stamped("scan started")
+                    stamped(longPage ? "scan started (Scan held: long page)" : "scan started")
                 case .page(let page):
                     let name = pageName(page, stamp: stamp)
                     try page.data.write(to: directory.appendingPathComponent(name))

@@ -38,7 +38,8 @@ import ScanSnipProtocol
     /// Only where ScanSnap Home is installed, as on the maintainer's Mac.
     @Test(.enabled(if: ScanSnapHomeImages() != nil)) func installedHome() throws {
         let home = try #require(ScanSnapHomeImages())
-        for model in ScanSnapModel.all {
+        // The checked models; Home 4.2 lacks some pictures for the others (the iX500 EE has none at all).
+        for model in ScanSnapModel.checked {
             #expect(home.pictureFile(model: model) != nil, "\(model)")
             #expect(home.image(.listIcon, model: model)?.size == NSSize(width: 25, height: 25), "\(model)")
             #expect(home.image(.picture, model: model) != nil, "\(model)")

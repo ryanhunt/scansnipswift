@@ -62,7 +62,7 @@ import ScanSnipProtocol
         for try await event in await client.standby() {
             switch event {
             case .scanButton(let profile): seen.append(profile == nil ? "button" : "button with a profile")
-            case .scanStarted(let profile): seen.append(profile == nil ? "started" : "started with a profile")
+            case .scanStarted(let profile, _): seen.append(profile == nil ? "started" : "started with a profile")
             // The fake answers reads with no image, so the job ends with an error and standing by goes on.
             case .scanEnded: seen.append("ended")
             default: continue
@@ -76,7 +76,169 @@ import ScanSnipProtocol
         // One scan for the notice and its repeat; the job began with D5 and was ended with D6.
         #expect(seen == ["button", "started", "ended"])
         #expect(scanner.cdbOpcodes.contains(0xD5))
+        // StartJob with byte 3 set, as the iOS app sends it, so the panel counts this scan's sheets from 1.
+        #expect(scanner.cdbs.first { $0.first == 0xD5 }.map { Array($0.prefix(6)) } == [0xD5, 0, 0, 1, 8, 8])
         #expect(scanner.cdbOpcodes.contains(0xD6))
         #expect(!scanner.controlCommands.contains(SSNR.ControlCommand.json.rawValue))
+    }
+
+    /// Scans on one Scan notice and returns the events up to the scan's end, then stops standing by.
+    func scanOnce(_ scanner: FakeIX1500, _ client: IX1500Scanner) async throws -> (pages: [WiFiScanner.Page], ended: (any Error)?) {
+        let watch = Task { () -> ([WiFiScanner.Page], (any Error)?) in
+            var pages: [WiFiScanner.Page] = []
+            for try await event in await client.standby() {
+                switch event {
+                case .page(let page): pages.append(page)
+                case .scanEnded(let error): return (pages, error)
+                default: continue
+                }
+            }
+            return (pages, ScannerError.connectionClosed("standing by ended"))
+        }
+        let result = try await watch.value
+        await client.waitUntilIdle()
+        return result
+    }
+
+    @Test func aStackScansEverySheetUntilTheFeederIsEmpty() async throws {
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
+                                 notices: [Self.scanNotice(counter: 1)], sheets: 3)
+        let (pages, ended) = try await scanOnce(scanner, client(scanner))
+        #expect(ended == nil)
+        #expect(pages.map(\.sheet) == [0, 0, 1, 1, 2, 2])
+        #expect(pages.map(\.side) == [.front, .back, .front, .back, .front, .back])
+        #expect(pages.allSatisfy { $0.data == Data(FakeIX1500.jpeg) })
+        #expect(scanner.sheetsFed == 3)
+        #expect(scanner.cdbOpcodes.last == 0xD6)
+    }
+
+    /// A baseline JPEG's start: start of image, then a start-of-frame segment with this height and width.
+    static func jpeg(width: Int, height: Int) -> [UInt8] {
+        [0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, UInt8(height >> 8), UInt8(height & 0xFF), UInt8(width >> 8),
+         UInt8(width & 0xFF), 0x03, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xD9]
+    }
+
+    /// The image information: window width and lines, then the sheet's width and lines (big-endian u32s), padded to 0x20.
+    static func imageInfo(windowLines: Int, lines: Int) -> [UInt8] {
+        VENS.bigEndian(UInt32(2608)) + VENS.bigEndian(UInt32(windowLines)) + VENS.bigEndian(UInt32(2608))
+            + VENS.bigEndian(UInt32(lines)) + [UInt8](repeating: 0, count: 16)
+    }
+
+    /// A long page comes as a JPEG of the whole 863 mm window (10192 lines at 300 dpi) with grey below the sheet; the
+    /// image information gives the sheet's 8880 lines, and both sides are cut to them (receipt, 2026-12-06).
+    @Test func aLongPageIsCutToTheSheetsLength() async throws {
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
+                                 notices: [Self.scanNotice(counter: 1)], sheets: 1,
+                                 image: Self.jpeg(width: 2608, height: 10192),
+                                 imageInfo: Self.imageInfo(windowLines: 10192, lines: 8880))
+        let (pages, ended) = try await scanOnce(scanner, client(scanner))
+        #expect(ended == nil)
+        #expect(pages.count == 2)
+        #expect(pages.allSatisfy { FujitsuUSB.jpegSize([UInt8]($0.data))?.height == 8880 })
+        #expect(pages.allSatisfy { FujitsuUSB.jpegSize([UInt8]($0.data))?.width == 2608 })
+    }
+
+    /// The first status after the Scan notice, byte 4: `21` when Scan was held on a tile, `01` for a press (2026-12-06).
+    /// A hold scans a long page even when the settings ask for the automatic size, and says so.
+    @Test(arguments: [(UInt8(0x21), true), (0x20, true), (0x01, false)])
+    func aHeldScanAsksForALongPage(buttonByte: UInt8, held: Bool) async throws {
+        var status = IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8))
+        status[4] = buttonByte
+        let scanner = FakeIX1500(status: status, profileList: nil, notices: [Self.scanNotice(counter: 1)], sheets: 1)
+        var configuration = IX1500Scanner.Configuration(identity: Self.identity, profiles: [])
+        configuration.mode = .scanButton
+        configuration.statusInterval = .milliseconds(10)
+        configuration.parameters.pageSize = .automatic
+        let client = IX1500Scanner(transport: scanner, configuration: configuration)
+        // Up to the scan's end, so the whole job (and its D4) was sent.
+        let watch = Task { () -> Bool? in
+            var longPage: Bool?
+            for try await event in await client.standby() {
+                if case .scanStarted(_, let value) = event { longPage = value }
+                if case .scanEnded = event { return longPage }
+            }
+            return nil
+        }
+        #expect(try await watch.value == held)
+        await client.waitUntilIdle()
+        var expected = configuration.parameters
+        if held { expected.pageSize = .longPage }
+        #expect(scanner.dataOut[0xD4] == SSNR.parameterBlock(expected))
+    }
+
+    /// Every scan asks for a long page: the automatic size jams on a longer sheet, and a hold is not seen.
+    @Test func scansAskForALongPageByDefault() {
+        #expect(IX1500Scanner.Configuration(identity: Self.identity, profiles: []).parameters.pageSize == .longPage)
+    }
+
+    /// A short sheet's JPEG already has its own height: it is left as it came, and never made longer.
+    @Test func aJPEGIsNeverLengthened() {
+        let short = Self.jpeg(width: 2608, height: 1928)
+        #expect(IX1500Scanner.cutting(short, to: 1928) == short)
+        #expect(IX1500Scanner.cutting(short, to: 10192) == short)
+        #expect(IX1500Scanner.cutting(short, to: 0) == short)
+        #expect(IX1500Scanner.cutting(FakeIX1500.jpeg, to: 100) == FakeIX1500.jpeg)  // no frame header
+    }
+
+    /// Stopping while the first sheet is read: that sheet's two sides still come back, no other sheet is fed, and the
+    /// job ends normally.
+    @Test func stopAfterCurrentSheetFinishesTheSheetInHand() async throws {
+        let box = LockedBox<IX1500Scanner?>(nil)
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
+                                 notices: [Self.scanNotice(counter: 1)], sheets: 3,
+                                 onFrontRead: { index in if index == 0 { await box.value?.stopAfterCurrentSheet() } })
+        let client = client(scanner)
+        box.value = client
+        let (pages, ended) = try await scanOnce(scanner, client)
+        #expect(ended == nil)
+        #expect(pages.map(\.sheet) == [0, 0])
+        #expect(pages.map(\.side) == [.front, .back])
+        #expect(scanner.sheetsFed == 1)
+        #expect(scanner.cdbOpcodes.filter { $0 == 0xE0 }.count == 1)
+        #expect(scanner.cdbOpcodes.last == 0xD6)
+    }
+
+    @Test func stopWithNoScanRunningDoesNothing() async throws {
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
+                                 notices: [Self.scanNotice(counter: 1)], sheets: 2)
+        let client = client(scanner)
+        await client.stopAfterCurrentSheet()  // before any scan: must not stop the next one
+        let (pages, _) = try await scanOnce(scanner, client)
+        #expect(pages.count == 4)
+    }
+
+    /// One unanswered status read (seen once from an iPhone) costs a new connection, not standing by.
+    @Test func anUnansweredStatusReadIsRetriedOnANewConnection() async throws {
+        // A notice that is not Scan first, so the first status read is standing by's poll, then the press.
+        var other = Self.scanNotice(counter: 1)
+        other[11] = 0x30
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
+                                 notices: [other, Self.scanNotice(counter: 2)], sheets: 1, statusRepliesToDrop: 1)
+        let (pages, ended) = try await scanOnce(scanner, client(scanner))
+        #expect(ended == nil)
+        #expect(pages.count == 2)
+    }
+
+    /// Two in a row end standing by, with an error that names the command.
+    @Test func twoUnansweredStatusReadsEndStandingByNamingTheCommand() async throws {
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
+                                 statusRepliesToDrop: 2)
+        let client = client(scanner)
+        let watch = Task { () -> (any Error)? in
+            do {
+                for try await _ in await client.standby() {}
+                return nil
+            } catch {
+                return error
+            }
+        }
+        let error = await watch.value
+        await client.waitUntilIdle()
+        guard case ScannerError.timedOut(let what)? = error else {
+            Issue.record("expected a timeout, got \(String(describing: error))")
+            return
+        }
+        #expect(what.hasSuffix("to C2"))
+        #expect(scanner.controlCommands.last == SSNR.ControlCommand.cancel.rawValue)  // still released
     }
 }

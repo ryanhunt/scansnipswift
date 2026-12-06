@@ -213,3 +213,18 @@ import ScanSnipScanner
         await scanner.waitUntilIdle()
     }
 }
+
+/// The iX1500's panel offers Scan only to a host holding a panel user; polling over USB saw no press (2026-12-06).
+extension USBStandbyTests {
+    @Test func anIX1500IsRefusedBeforeStandingBy() async throws {
+        let device = SimulatedIX500(sheets: [10], product: "ScanSnap iX1500", revision: "AB00")
+        let scanner = USBScanner(channel: device, configuration: configuration())
+        await #expect(throws: ScannerError.self) {
+            for try await event in await scanner.standby() {
+                Issue.record("stood by: \(event)")
+                break
+            }
+        }
+        #expect(await !device.opcodes.contains(0xC2))
+    }
+}

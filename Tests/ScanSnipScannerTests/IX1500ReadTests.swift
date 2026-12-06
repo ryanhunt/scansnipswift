@@ -97,13 +97,47 @@ final class FakeIX1500: VENSTransport, @unchecked Sendable {
     private var notices: [[UInt8]]
 
     /// `notices` are handed to the notice listener once each, in order.
-    init(status: [UInt8], profileList: [UInt8]?, notices: [[UInt8]] = []) {
+    /// Sheets in the feeder: each `E0` takes one; with none left it answers CHECK CONDITION, sense 3/80/03.
+    private var sheets: Int
+    private var sense = [UInt8](repeating: 0, count: 18)  // no sense: key 0
+    private var sidesRead = Set<Int>()
+    /// Called (awaited) when the scanner is asked for the front of each sheet, before it answers: the image index.
+    private let onFrontRead: (@Sendable (Int) async -> Void)?
+
+    /// Hardware status reads (`C2`) to leave unanswered, from the first: the reply never comes.
+    private var statusRepliesToDrop: Int
+    /// Each side's image (after the 2-byte chunk header).
+    private let image: [UInt8]
+    /// The answer to the image information read after each sheet (0x20 bytes, or none).
+    private let imageInfo: [UInt8]
+
+    init(status: [UInt8], profileList: [UInt8]?, notices: [[UInt8]] = [], sheets: Int = 0,
+         statusRepliesToDrop: Int = 0, image: [UInt8] = FakeIX1500.jpeg, imageInfo: [UInt8] = [],
+         onFrontRead: (@Sendable (Int) async -> Void)? = nil) {
+        self.statusRepliesToDrop = statusRepliesToDrop
+        self.image = image
+        self.imageInfo = imageInfo
         self.status = status
         self.profileList = profileList
         self.notices = notices
+        self.sheets = sheets
+        self.onFrontRead = onFrontRead
     }
 
+    /// The image read for each side: its index and chunk number, then this.
+    static let jpeg: [UInt8] = [0xFF, 0xD8, 0xFF, 0xD9]
+
+    /// Sheets the scanner fed (`E0` answered good).
+    var sheetsFed: Int { lock.withLock { feeds } }
+    private var feeds = 0
+
     var cdbOpcodes: [UInt8] { lock.withLock { opcodes } }
+    /// Each scan-channel command's CDB (its first 10 bytes).
+    var cdbs: [[UInt8]] { lock.withLock { commandBlocks } }
+    private var commandBlocks: [[UInt8]] = []
+    /// The data each scan-channel command carried, keyed by opcode (the last one sent).
+    var dataOut: [UInt8: [UInt8]] { lock.withLock { outputs } }
+    private var outputs: [UInt8: [UInt8]] = [:]
     var controlCommands: [UInt32] { lock.withLock { commands } }
     /// Each control command's body (after the 32-byte client header).
     var controlBodies: [[UInt8]] { lock.withLock { bodies } }
@@ -125,7 +159,50 @@ final class FakeIX1500: VENSTransport, @unchecked Sendable {
         let command = u32(request, 8)
         if port == VENS.scanPort {
             let opcode = request[48]
-            lock.withLock { opcodes.append(opcode) }
+            lock.withLock {
+                opcodes.append(opcode)
+                commandBlocks.append(Array(request[48..<min(58, request.count)]))
+                if request.count > 64 { outputs[opcode] = Array(request.dropFirst(64)) }
+            }
+            func sense(_ bytes: [UInt8]) -> [UInt8] {
+                lock.withLock { self.sense = bytes }
+                return Self.frame([UInt8](repeating: 0, count: 24), status: VENS.SCSIReply.checkCondition)
+            }
+            // 18 bytes of fixed sense: key (and end of medium, 0x40) at 2, code and qualifier at 12 and 13.
+            func senseData(_ byte2: UInt8, _ code: UInt8 = 0, _ qualifier: UInt8 = 0) -> [UInt8] {
+                var data = [UInt8](repeating: 0, count: 18)
+                (data[0], data[2], data[12], data[13]) = (0xF0, byte2, code, qualifier)
+                return data
+            }
+            switch opcode {
+            case 0xE0:
+                let fed: Bool = lock.withLock {
+                    guard sheets > 0 else { return false }
+                    sheets -= 1
+                    feeds += 1
+                    return true
+                }
+                if !fed { return sense(senseData(0x03, 0x80, 0x03)) }
+            case 0x28 where request[48 + 2] == 0:
+                // A side: its image in one good read, then CHECK CONDITION with end of medium.
+                let index = Int(request[48 + 10])
+                let first = lock.withLock { sidesRead.insert(index).inserted }
+                if !first { return sense(senseData(0x40)) }
+                return Self.frame([UInt8](repeating: 0, count: 24) + [UInt8(index), 0] + image)
+            case 0x28 where request[48 + 2] == 0x80:
+                return Self.frame([UInt8](repeating: 0, count: 24) + imageInfo)
+            case 0x03:
+                return Self.frame([UInt8](repeating: 0, count: 24) + lock.withLock { self.sense })
+            case 0xC2:
+                let drop: Bool = lock.withLock {
+                    guard statusRepliesToDrop > 0 else { return false }
+                    statusRepliesToDrop -= 1
+                    return true
+                }
+                if drop { return [] }
+            default:
+                break
+            }
             let data: [UInt8] = switch opcode {
             case 0x12: IX1500ReadTests.inquiry
             case 0xD9: IX1500ReadTests.counters
@@ -161,6 +238,11 @@ final class FakeIX1500: VENSTransport, @unchecked Sendable {
                 guard sent.count >= length else { return }
                 let request = Array(sent[0..<length])
                 sent.removeFirst(length)
+                // A front read (`28`, side byte 5 clear, not the image information's byte 2 `80`).
+                if port == VENS.scanPort, request.count > 58, request[48] == 0x28, request[50] == 0, request[53] == 0,
+                   let hook = scanner.onFrontRead {
+                    await hook(Int(request[58]))
+                }
                 pending += scanner.answer(request, port: port)
             }
         }
@@ -189,7 +271,11 @@ final class FakeIX1500: VENSTransport, @unchecked Sendable {
         let localIPv4: [UInt8] = [192, 0, 2, 10]
         let localPort: UInt16 = 50000
         func send(_ bytes: [UInt8]) async throws {}
-        func receive(timeout: Duration) async throws -> [UInt8]? { nil }
+        /// No answer, after the timeout, as a real socket: one that returned at once let the heartbeat spin.
+        func receive(timeout: Duration) async throws -> [UInt8]? {
+            try await Task.sleep(for: timeout)
+            return nil
+        }
         func close() async {}
     }
 }

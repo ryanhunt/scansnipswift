@@ -52,7 +52,9 @@ extension VENS {
     }
 
     /// Image information after both sides of a sheet, 0x20 bytes back. Send the back's index.
-    /// Holds width, maximum height, width, height and x/y resolution (field sizes not yet confirmed).
+    /// On the iX1500 (2026-12-06, 300 dpi): the window's width and lines, then the sheet's width and lines (u32s, as
+    /// `FujitsuUSB.PageSize` reads them, bytes 0-15); x and y resolution as u16s at 18 and 20; u16s at 24 and 28 a
+    /// few pixels over the sheet's size (2612 and 8898 for 2608 × 8896, not explained).
     public static func imageInfoCommand(imageIndex: Int) -> [UInt8] {
         [0x28, 0, 0x80, 0, 0, 0x80, 0, 0, 0x20, 0, UInt8(imageIndex & 0xFF), 0]
     }

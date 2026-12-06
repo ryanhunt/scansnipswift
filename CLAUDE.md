@@ -13,10 +13,13 @@ docs/ROADMAP.md for what is next.
   scanner, host names, emails, or text from scanned documents.
 - **Never commit scans or packet captures.** `.gitignore` blocks images, PDFs, pcaps, `scans/` and
   `captures/`. Test data is synthetic, built in code.
-- **Hardware the maintainer owns: iX500, iX100 and iX1500** (the iX1500 since 2026-12-05, over Wi-Fi only:
-  discovery, `IX1500Scanner`'s reads, its own panel user and a scan from its tile are checked; USB is refused, and
-  iPhone/iPad not yet checked). Do not claim support for other models. Anything not run on one of those is "not yet
-  checked on hardware", and docs must say so.
+- **Hardware the maintainer owns: iX500, iX100 and iX1500** (the iX1500 since 2026-12-05: over Wi-Fi
+  discovery, `IX1500Scanner`'s reads, its own panel user and a scan from its tile, also from an iPhone in one-button mode;
+  over USB on a Mac, scans with the iX500's sequence and the setup reads; and on an iPad through the driver). Do not claim support for other models. Anything not run on one of those is "not yet
+  checked on hardware", and docs must say so. The maintainer has no plans to buy more (2026-12-06), so other models are
+  driven from public information only: `ScanSnapModel.hardwareCheck` `.untested(basis:)`, the nearest checked sequence
+  (`usbSequence`, `wiFi`), a warning (`untestedWarning`, `USBScanner.Progress.untestedModel`, the log), and no setup
+  writes. Never mark one `.checked` without a run on hardware, and never drive an undocumented dialect.
 - **Licences.** Upstreams are MIT: [holgerkrupp/Scan](https://github.com/holgerkrupp/Scan) (Swift),
   [elte0/scansnack](https://github.com/elte0/scansnack) (Python) and
   [thomergil/open-scansnap](https://github.com/thomergil/open-scansnap) (Python; its `AGENTS.md` holds
@@ -67,7 +70,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 |---|---|
 | `Sources/ScanSnipProtocol/VENS*.swift` | iX500 Wi-Fi wire format, no I/O: framing, discovery and notices, registration, SCSI-tunnel commands and scan parameters |
 | `Sources/ScanSnipProtocol/SCSISense.swift` | Sense data and paper problems, shared by USB and Wi-Fi |
-| `Sources/ScanSnipProtocol/ScanSnapModel.swift` | The models this package knows: USB IDs, duplex, Wi-Fi protocol (`.vens` or `.ssnr`), `supportsUSB` (`ScanSnapModel.usb` lists the USB ones) |
+| `Sources/ScanSnipProtocol/ScanSnapModel.swift` | The models this package knows: USB IDs, duplex, touch panel, Wi-Fi protocol (`.vens`, `.ssnr` or `.undocumented`), `usbSequence` (`ScanSnapModel.usb` lists the USB ones), `hardwareCheck` (`checked` lists the three run on hardware; the rest are untested, with `untestedWarning`) |
 | `Sources/ScanSnipProtocol/VENSiX100.swift` | iX100 scan settings, the sheet-loaded bit, joining multi-read pages |
 | `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs, window data (colour or grey) and the limits page (`VitalProductData`) |
 | `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
@@ -266,8 +269,20 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   discovery round sends both (`VENS.discoveryProbes`); its 144-byte reply has the iX500's fields at the same offsets
   (`Announcement.wiFiProtocol` is `.ssnr`). INQUIRY, `C2` and `D9` (the page count three times) answer on the scan
   channel with no registration; the iX500's `E6` power-off read made it close the connection. `WiFiScanner` and
-  `locate`'s default (`wiFiProtocols: [.vens]`) leave it out, and `USBScanner` refuses it (`supportsUSB` false), so
-  no model gets another's sequence.
+  `locate`'s default (`wiFiProtocols: [.vens]`) leave it out, so no model gets another's Wi-Fi sequence.
+- **iX1500 over USB** (`04C5:159F`, firmware AB00, 2026-12-06): one vendor-class interface, no driver, USB 3, as the
+  iX500. INQUIRY, limits, hardware status (feeder bit at byte 3, as the iX500), the `SETUP NET CMD` reads (version
+  `03.03`, more `[system]` keys), the host table, the MAC and `GET POWOFF TIME ` all answer as on the iX500, and the
+  iX500's scan sequence works unchanged (both sides, in order, cut to the sheet), so `USBScanner` gives it that. Its
+  Scan button does not: polling saw no press, because the panel offers Scan only to a host holding a panel user (it
+  showed Home's user, Scan greyed, "The device is not responding"). Home does that over USB too (`SshResident`'s
+  "Iris" code: `saveScannerProfilesViaUSB`, `SETUP PROF INFO`, `CONF DATA READ/SEND/SAVE`), not yet captured, so
+  `standby()`, the setup writes and `setPowerOff` refuse it.
+- **iX1500 over USB: it picks the next sheet while reading one** (iPad, 2026-12-06): after the second of three sheets
+  the feeder bit read empty with byte 2 bit 7 set (`00 00 80 80`, a sheet already picked), and the feed that ends the
+  job pushed the third out unscanned; the panel then stayed on its scanning screen until a later scan ended cleanly.
+  `USBScanner` takes byte 2 bit 7 as paper on the iX1500 and feeds once more before ending (3/80/03 means none). On a
+  Mac the same stack had come through, by timing: test stacks of three or more on each host.
 - **iX1500: the scanner keeps only the chosen panel user's profiles** (2026-12-06). Choosing another user on the
   panel empties the list until that user's host writes its profiles, which needs the pairing registration (`0x11`
   flag 5, `0x0110`, flag 0; a plain write is refused). A tile written once is gone after the next switch; it looked
@@ -281,6 +296,16 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   Scan button whichever user is chosen, even with ScanSnap Home connected; `0x12` gives the panel back. `C2` byte 16 is
   `c0` meanwhile. Same from a Mac (`IX1500Scanner` `.scanButton`); it scanned with our usual sequence. The tiles and
   pairing are only for a computer that wants several destinations.
+- **iX1500: start each job with `SSNR.startJob`** (`D5` byte 3 = 1, as the iOS app; 2026-12-06): with the iX500's `D5` the
+  panel's sheet count runs on from scan to scan (since power-on), which looked like a bug in our sheet handling.
+- **iX1500: a hold shows only from a tile** (2026-12-06): holding a tile's Scan 3 s (button turns yellow) gives `C2`
+  byte 4 `21` then `20` after the notice, as on the iX500; a press `01`. The `20` stays until the next press (the
+  light goes back to blue after the scan), so only the first read after the notice counts. In one-button mode a hold
+  (twice, up to 5 s) read `01` or `00` and never turned the button yellow: that screen has no long-page hold. The tile reply (`0x0200`) is the same for both.
+- **iX1500: long pages jam at the automatic size** (2026-12-06): a receipt over 373 mm stopped with sense 3/80/01, not
+  cut as on the iX500, so `IX1500Scanner` always asks for `.longPage`. Its JPEGs then have the whole window's height
+  (grey below) only for a long sheet; the image information after each sheet (the iX500's USB page size layout) gives
+  the real lines, and each side is cut to them.
 
 ## Conventions
 

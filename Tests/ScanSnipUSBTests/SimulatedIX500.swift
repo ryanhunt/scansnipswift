@@ -75,8 +75,25 @@ actor SimulatedIX500: SCSIChannel {
         self.emptyReads = emptyReads
     }
     private var lines = 0
+    /// Picks the last sheet while reading the one before, as the iX1500 did on an iPad (2026-12-06): from then on the
+    /// feeder reads empty, with byte 2 bit 7 set for the picked sheet when `showsPickedSheet`.
+    var picksLastSheetEarly = false
+    var showsPickedSheet = true
+    private var fed = 0
 
-    init(sheets: [Int], frontGray: UInt8 = 200, backGray: UInt8 = 60, noisy: Bool = false, readsBeforeData: Int = 2) {
+    func setPicking(lastSheetEarly: Bool, showsPickedSheet: Bool) {
+        picksLastSheetEarly = lastSheetEarly
+        self.showsPickedSheet = showsPickedSheet
+    }
+
+    /// INQUIRY's product name and revision: an iX1500 (firmware AB00) answers the iX500's sequence the same way.
+    private let product: String
+    private let revision: String
+
+    init(sheets: [Int], frontGray: UInt8 = 200, backGray: UInt8 = 60, noisy: Bool = false, readsBeforeData: Int = 2,
+         product: String = "ScanSnap iX500", revision: String = "0U00") {
+        self.product = product
+        self.revision = revision
         self.sheets = sheets
         self.noisy = noisy
         self.frontGray = frontGray
@@ -95,7 +112,9 @@ actor SimulatedIX500: SCSIChannel {
             return good(Array(sense.prefix(inputLength)))
         case 0x12 where cdb[1] & 1 == 0:
             var data = [UInt8](repeating: 0x20, count: 0x60)
-            data.replaceSubrange(8..<36, with: Array("FUJITSU ScanSnap iX500  0U00".utf8))
+            // Vendor at 8 (8 bytes), product at 16 (16), revision at 32 (4), each padded with spaces.
+            let padded = { (text: String, width: Int) in Array(text.utf8) + [UInt8](repeating: 0x20, count: width - text.utf8.count) }
+            data.replaceSubrange(8..<36, with: padded("FUJITSU", 8) + padded(product, 16) + padded(revision, 4))
             return good(Array(data.prefix(inputLength)))
         case 0xC2:
             if let before = statusReadsBeforeFailing {
@@ -107,6 +126,10 @@ actor SimulatedIX500: SCSIChannel {
             }
             var status = [UInt8](repeating: 0, count: 0x20)
             status[3] = sheets.isEmpty ? 0x80 : 0
+            if picksLastSheetEarly, fed > 0, sheets.count == 1 {
+                status[3] = 0x80
+                if showsPickedSheet { status[2] = 0x80 }
+            }
             if sheets.isEmpty { sheets += sheetsAfterEmptyRead; sheetsAfterEmptyRead = [] }
             status[4] = buttonReads.isEmpty ? 0 : buttonReads.removeFirst()
             status[5] = 1
@@ -124,6 +147,7 @@ actor SimulatedIX500: SCSIChannel {
             return good([])
         case 0x31 where cdb[1] == 0x01:
             guard !sheets.isEmpty else { return check(SimulatedUSBScanner.sense(key: 3, code: 0x80, qualifier: 0x03)) }
+            fed += 1
             lines = sheets.removeFirst()
             var expected: [FujitsuUSB.Side: [UInt8]] = [:]
             for side in FujitsuUSB.Side.allCases {

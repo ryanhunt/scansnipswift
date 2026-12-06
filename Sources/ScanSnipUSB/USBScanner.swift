@@ -1,4 +1,5 @@
 import Foundation
+import os
 import ScanSnipProtocol
 import ScanSnipScanner
 
@@ -13,6 +14,9 @@ import ScanSnipScanner
 /// (`FujitsuUSB.DuplexJPEGWindow`): each side becomes a page, colour pages are JPEG files (`PixelFormat.jpeg`), and
 /// grey and black-and-white pages are made on this device from them. The model comes from INQUIRY unless
 /// `Configuration.model` names it. The caller opens and closes the channel (`IOUSBHostChannel` on macOS).
+///
+/// Models not yet checked on hardware (the iX1600, iX1400, iX1300 and iX500 EE) are scanned with the iX500's sequence
+/// from public information only, with a warning (`Progress.untestedModel`); setup writes are refused on them.
 ///
 /// ```swift
 /// let channel = try IOUSBHostChannel.open()
@@ -31,10 +35,12 @@ public actor USBScanner {
         /// For grey and black-and-white pages, ask the scanner for grey: a third of colour's data over USB.
         /// When false the scanner reads colour and this device makes grey from it. The iX500 always sends colour.
         public var grayFromScanner = true
-        /// The scanner's model, which decides the command sequence; nil reads it from INQUIRY. Models other than
-        /// the iX500 get the iX100's sequence; a model without `supportsUSB` (the iX1500) is refused.
+        /// The scanner's model, which decides the command sequence (`ScanSnapModel.usbSequence`); nil reads it from
+        /// INQUIRY. The iX500 and the iX1500 get the iX500's duplex JPEG sequence, the iX100 its own; a model without
+        /// `supportsUSB` is refused. A model not yet checked on hardware (`ScanSnapModel.untestedWarning`) gets the
+        /// sequence of the checked model it most resembles, with a warning (`Progress.untestedModel`, and the log).
         public var model: ScanSnapModel?
-        /// On a duplex scanner (the iX500), return the back of each sheet too, as a page after the front. It
+        /// On a duplex scanner (the iX500 and iX1500), return the back of each sheet too, as a page after the front. It
         /// scans both sides either way; false drops the backs.
         public var includeBacks = true
         /// End the scan after this many sheets; nil scans until none is left. On the iX500 a sheet left in the
@@ -123,6 +129,10 @@ public actor USBScanner {
         case finishing
         /// The first 8 bytes of the hardware status whenever they change, for diagnosis.
         case hardwareStatus([UInt8])
+        /// The scanner is a model not yet checked on hardware, driven from public information only
+        /// (`ScanSnapModel.untestedWarning`). Reported once per `USBScanner`, before anything is sent to it that
+        /// depends on the model; also written to the log as a warning.
+        case untestedModel(ScanSnapModel)
     }
 
     /// One side of a sheet, lines in the order the sheet was fed (the edge that went in first at the top).
@@ -165,6 +175,14 @@ public actor USBScanner {
     private var endedCloudWait = false
     /// Whether this scan uses the iX500's duplex JPEG sequence.
     private var duplexJPEG = false
+    /// Whether the scanner picks the next sheet while reading one, so its feeder can read empty with a sheet still to
+    /// scan (the iX1500 over USB, 2026-12-06).
+    private var picksAhead = false
+    /// The job already ended with a feed answered 3/80/03, so `finish` sends no other.
+    private var jobEndedByFeed = false
+    /// Whether `Progress.untestedModel` has been reported.
+    private var warnedUntested = false
+    private static let log = Logger(subsystem: "ScanSnip", category: "USBScanner")
     private var lastStatus: [UInt8] = []
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     /// Sheets that came back with no image during the last scan.
@@ -274,7 +292,7 @@ public actor USBScanner {
     public func setPowerOff(_ choice: VENS.PowerOff.Choice) async throws -> PowerOffChange {
         try await exclusively {
             try await self.wake()
-            guard try await self.scansDuplexJPEG() else { throw ScannerError.unsupportedModel("not an iX500") }
+            guard try await self.usbModel() == .iX500 else { throw ScannerError.unsupportedModel("not an iX500") }
             let before = try await self.powerOff()
             let data = FujitsuUSB.PowerOff.set(before.writingOverUSB(choice))
             try await self.command("SET POWOFF TIME", FujitsuUSB.Command.sendDiagnostic(length: data.count),
@@ -369,7 +387,7 @@ public actor USBScanner {
     /// re-applied; otherwise it throws `ScannerError.setupRefused` before writing. Does not touch the host table.
     /// Checked on an iX500 and an iX100 (`MIX`/`AUTO`, `WifiMode` 2; 2026-11-30).
     public func reapplyNetwork() async throws -> NetworkReapplying {
-        try await inSetupSession {
+        try await inSetupSession(writing: "re-applying its network") {
             typealias Setup = FujitsuUSB.NetworkSetup
             let before = try await self.readSetup(listNetworks: true)
             let settings = before.settings
@@ -425,7 +443,7 @@ public actor USBScanner {
         guard let encodedKey = Setup.encodeSecret(passphrase) else {
             throw ScannerError.setupRefused("the passphrase cannot be encoded")
         }
-        return try await inSetupSession {
+        return try await inSetupSession(writing: "joining a network") {
             let before = try await self.readSetup(listNetworks: true)
             guard before.settings.joinsNetworks else {
                 throw ScannerError.setupRefused("the scanner is not set to join a network (WifiMode is not 0 or 2)")
@@ -503,7 +521,7 @@ public actor USBScanner {
         async throws -> AddressChange {
         typealias Setup = FujitsuUSB.NetworkSetup
         if let problem = addressing.problem { throw ScannerError.setupRefused(problem) }
-        return try await inSetupSession {
+        return try await inSetupSession(writing: "setting its address") {
             let before = try await self.readSetup(listNetworks: false)
             guard before.settings.joinsNetworks else {
                 throw ScannerError.setupRefused("the scanner is not set to join a network (WifiMode is not 0 or 2)")
@@ -583,7 +601,7 @@ public actor USBScanner {
     private func writeName(_ choose: @Sendable (FujitsuUSB.NetworkSetup.Settings) throws -> String) async throws
         -> Renaming {
         typealias Setup = FujitsuUSB.NetworkSetup
-        return try await inSetupSession {
+        return try await inSetupSession(writing: "renaming it") {
             let before = try await self.readSetup(listNetworks: false)
             let name = try choose(before.settings)
             guard let payload = before.settings.renamePayload(to: name) else {
@@ -633,7 +651,7 @@ public actor USBScanner {
     /// docs/PROTOCOL-iX500-WiFi.md.
     public func addHost(_ hostID: [UInt8]) async throws -> HostTableChange {
         precondition(hostID.count == 8, "A host ID is 8 bytes")
-        return try await inSetupSession {
+        return try await inSetupSession(writing: "writing the host table") {
             let before = try await self.hostTable()
             try await self.hostCommand("REG HOSTID DATA", FujitsuUSB.NetworkSetup.registerHostID(hostID))
             return HostTableChange(before: before, after: try await self.hostTable())
@@ -646,7 +664,7 @@ public actor USBScanner {
     /// than one host ID this throws `ScannerError.unexpectedReply` after writing the first.
     public func replaceHosts(with hostIDs: [[UInt8]]) async throws -> HostTableChange {
         precondition(hostIDs.allSatisfy { $0.count == 8 }, "A host ID is 8 bytes")
-        return try await inSetupSession {
+        return try await inSetupSession(writing: "writing the host table") {
             let before = try await self.hostTable()
             try await self.hostCommand("CLR HOSTID ADATA", FujitsuUSB.NetworkSetup.clearHostIDs)
             for hostID in hostIDs {
@@ -693,10 +711,13 @@ public actor USBScanner {
     }
 
     /// `SETUP NET START`, then `body`, then `SETUP NET END`, which is sent even when `body` throws.
-    /// Held as a scan holds the scanner, so nothing else is sent during the session.
-    private func inSetupSession<T: Sendable>(_ body: () async throws -> T) async throws -> T {
+    /// Held as a scan holds the scanner, so nothing else is sent during the session. A session that writes names
+    /// it in `writing`, and is refused on an iX1500 or a model not yet checked on hardware before it starts: the
+    /// iX1500's reads were checked (2026-12-06), no write was.
+    private func inSetupSession<T: Sendable>(writing: String? = nil, _ body: () async throws -> T) async throws -> T {
         try await exclusively {
             try await self.wake()
+            if let writing { try await self.refuseSetupWrite(writing) }
             let started = try await self.diagnostic("SETUP NET START", FujitsuUSB.NetworkSetup.start, replyLength: 1)
             guard started == [0] else { throw ScannerError.unexpectedReply("SETUP NET START") }
             do {
@@ -784,7 +805,9 @@ public actor USBScanner {
     private func run(_ continuation: AsyncThrowingStream<Page, Error>.Continuation) async {
         do {
             try await wake()
-            duplexJPEG = try await scansDuplexJPEG()
+            let model = try await usbModel()
+            duplexJPEG = Self.takesDuplexJPEG(model)
+            picksAhead = model?.picksNextSheetEarly == true
             try await endCloudWaiting()
             try await scanSheets(firstSheetTimeout: configuration.firstSheetTimeout,
                                  nextSheetTimeout: configuration.nextSheetTimeout, longPage: false) {
@@ -871,7 +894,14 @@ public actor USBScanner {
                             _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async {
         do {
             try await wake()
+            // The iX1500's panel offers Scan only to a host holding a panel user, which over USB is not yet worked
+            // out: polling saw a sheet go in but no press (2026-12-06). Assumed the same on every touch-panel model.
+            if let model = try await usbModel(), model.touchPanel {
+                throw ScannerError.unsupportedModel("\(model.name): its Scan button needs a panel user, not yet "
+                                                    + "possible over USB; use scan(), or IX1500Scanner over Wi-Fi")
+            }
             duplexJPEG = try await scansDuplexJPEG()
+            picksAhead = false
             try await endCloudWaiting()
             continuation.yield(.standingBy)
             lastStatus = []
@@ -1027,21 +1057,54 @@ public actor USBScanner {
         if result?.status.isGood == true { report(.resumedCloudWaiting) }
     }
 
-    /// Whether the scanner is an iX500: from the configuration, else from INQUIRY's product name. Throws
-    /// `ScannerError.unsupportedModel` for a known model this package does not drive over USB (the iX1500), rather
-    /// than send it the iX100's sequence.
+    /// The scanner's model: from the configuration, else from INQUIRY's product name; nil for a name this package
+    /// does not know. Throws `ScannerError.unsupportedModel` for a known model it does not drive over USB, rather than
+    /// send it another model's sequence.
+    private func usbModel() async throws -> ScanSnapModel? {
+        let model: ScanSnapModel?
+        if let given = configuration.model {
+            model = given
+        } else {
+            let inquiry = try await command("INQUIRY", FujitsuUSB.Command.inquiry, inputLength: 0x60)
+            let product = VENS.Inquiry(data: inquiry)?.product ?? ""
+            // "ScanSnap iX500"; the iX500 EE's product name is not known, so another name with iX500 in it is taken
+            // for one.
+            model = ScanSnapModel.matching(name: product) ?? (product.contains("iX500") ? .iX500EE : nil)
+        }
+        guard let model else { return nil }
+        guard model.supportsUSB else {
+            throw ScannerError.unsupportedModel("\(model) is not supported over USB: its USB commands are not known")
+        }
+        warnIfUntested(model)
+        return model
+    }
+
+    /// Reports `Progress.untestedModel` and logs a warning, once, for a model not yet checked on hardware.
+    private func warnIfUntested(_ model: ScanSnapModel) {
+        guard let warning = model.untestedWarning, !warnedUntested else { return }
+        warnedUntested = true
+        Self.log.warning("\(warning, privacy: .public)")
+        report(.untestedModel(model))
+    }
+
+    /// Whether the scanner takes the iX500's duplex JPEG sequence: the iX500, and the iX1500, which scanned with it
+    /// unchanged (firmware AB00, 2026-12-06: both sides at 150 and 300 dpi, three sheets in order, each cut to its
+    /// sheet by the 16-byte page size).
     private func scansDuplexJPEG() async throws -> Bool {
-        if let model = configuration.model {
-            guard model.supportsUSB else { throw ScannerError.unsupportedModel("\(model) is not supported over USB yet") }
-            return model == .iX500
-        }
-        let inquiry = try await command("INQUIRY", FujitsuUSB.Command.inquiry, inputLength: 0x60)
-        let product = VENS.Inquiry(data: inquiry)?.product ?? ""
-        if let model = ScanSnapModel.matching(name: product), !model.supportsUSB {
-            throw ScannerError.unsupportedModel("\(model) is not supported over USB yet")
-        }
-        // "ScanSnap iX500"; the iX500 EE's product name is not known, so any name with iX500 in it.
-        return product.contains("iX500")
+        Self.takesDuplexJPEG(try await usbModel())
+    }
+
+    /// Whether `model` takes the iX500's duplex JPEG sequence (`ScanSnapModel.USBSequence.duplexJPEG`); an unknown
+    /// model gets the iX100's.
+    private static func takesDuplexJPEG(_ model: ScanSnapModel?) -> Bool {
+        model?.usbSequence == .duplexJPEG
+    }
+
+    /// Throws `ScannerError.unsupportedModel` for `what`, a setup write over USB, on a model it was not checked on: the
+    /// iX1500 (its reads were checked, no write) and every model not yet checked on hardware.
+    private func refuseSetupWrite(_ what: String) async throws {
+        guard let model = try await usbModel(), model == .iX1500 || !model.isCheckedOnHardware else { return }
+        throw ScannerError.unsupportedModel("\(model.name): \(what) is not yet checked over USB")
     }
 
     /// Polls the paper sensor until a sheet is loaded (true) or the time passes (false). On the iX500, until the
@@ -1059,7 +1122,11 @@ public actor USBScanner {
             }
             // A stop asked for while waiting wins over a sheet that is loaded at the same moment.
             if stopRequested { return false }
-            let ready = duplexJPEG ? VENS.hopperHasPaper(status) == true : status.count > 2 && status[2] & 0x80 != 0
+            // The iX1500 sets byte 2 bit 7 for a sheet it has already picked from the feeder, which then reads empty
+            // (2026-12-06, on an iPad: `00 00 80 80` while reading the second of three sheets). The iX500 leaves it clear.
+            let picked = picksAhead && status.count > 2 && status[2] & 0x80 != 0
+            let ready = duplexJPEG ? VENS.hopperHasPaper(status) == true || picked
+                : status.count > 2 && status[2] & 0x80 != 0
             if ready {
                 report(.sheetLoaded)
                 return true
@@ -1182,9 +1249,13 @@ public actor USBScanner {
             paperLeft = duplexJPEG ? VENS.hopperHasPaper(status.data) == true : VENS.iX100SheetReady(status.data) == true
         }
         // A sheet put in between this read and the ending feed would still be half fed: one round trip's window.
+        let endedByFeed = jobEndedByFeed
+        jobEndedByFeed = false
         if cleanly && !paperLeft {
-            _ = try? await channel.run(FujitsuUSB.Command.feed, output: [], inputLength: 0, timeout: short)
-            _ = try? await requestSense()
+            if !endedByFeed {
+                _ = try? await channel.run(FujitsuUSB.Command.feed, output: [], inputLength: 0, timeout: short)
+                _ = try? await requestSense()
+            }
         } else {
             // After an error, or when a scan stops with paper left: the feed that normally ends the job would pull
             // the next sheet in. On the iX500 leaving the job open let the next scan jam a sheet the scanner had
@@ -1211,9 +1282,14 @@ public actor USBScanner {
         var sheet = 0, index = 0
         while !stopRequested, sheet < configuration.maximumSheets ?? .max {
             let timeout = sheet == 0 ? firstSheetTimeout : nextSheetTimeout
-            guard try await waitForSheet(timeout: timeout) else {
+            // On a scanner that picks ahead, a feeder that stays empty is not yet the end: feed once more, and
+            // 3/80/03 means nothing was picked (the iX500's Wi-Fi rule; the iX1500 over USB pushed a picked third
+            // sheet out unscanned with the feed that ended the job, 2026-12-06).
+            var lastFeed = false
+            if try await !waitForSheet(timeout: timeout) {
                 if sheet == 0 && !stopRequested { throw ScannerError.noSheet }
-                break
+                guard picksAhead, !stopRequested else { break }
+                lastFeed = true
             }
             jobStarted = true
             if sheet == 0 {
@@ -1236,8 +1312,9 @@ public actor USBScanner {
             do {
                 try await command("feed", FujitsuUSB.Command.feed, timeout: configuration.readTimeout)
             } catch ScannerError.paper(let sense) where sense.paperProblem == .feederEmpty {
-                // The sheet was taken away after the sensor saw it.
+                // The sheet was taken away after the sensor saw it, or (`lastFeed`) none was picked: the job's end.
                 if sheet == 0 { throw ScannerError.paper(sense) }
+                jobEndedByFeed = lastFeed
                 break
             }
             try await command("SCAN", FujitsuUSB.Command.scanBothSides, output: FujitsuUSB.Side.allCases.map(\.rawValue))

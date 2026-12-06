@@ -275,7 +275,8 @@ panel, then the app sent to the background and quit.
 - **Scan.** Pressing Scan sent the 48-byte notice kind 1 to the registration's port, three times 0.5 s apart.
   The app then scanned on one scan connection with the iX500's Wi-Fi sequence and no `E9`: `D8`; `D4` with 128 bytes
   (32 bytes of parameters, then a front window descriptor `00 10 ...` and a back one `01 10 ...`, 48 bytes each; at
-  200 dpi); `D5` with 8 zero bytes; `C2`; `E0`; `28` for side 0 and side 1, each followed by REQUEST SENSE (end of
+  200 dpi); `D5 00 00 01 08 08` (byte 3 set, where the iX500's is `00`: it restarts the panel's sheet count) with 8
+  zero bytes; `C2`; `E0`; `28` for side 0 and side 1, each followed by REQUEST SENSE (end of
   medium); `C2`; `E0`, answered with status 2 and sense 3/80/03 (no paper: the end of the job); `C2`; `D6`. A blank
   sheet, so both sides were small JPEGs.
 - **Background and quit.** Sent to the background, the app released (`0x12`) at once; brought back, it registered
@@ -292,6 +293,60 @@ host ID. Scan sent kind 1 to our port, and our usual scan (`D5`, `D8`, `E9`, `D4
 a marked slip, upright, 2608 × 1416. On `0x12` the panel went back to the user chosen before (`80` idle, ScanSnap
 Home's user chosen), and the user list was unchanged: nothing was written. Not checked: what ScanSnap Home makes of it
 (it showed nothing), and a scan from an iPhone with our code.
+
+## One-button mode from an iPhone with our code (2026-12-06)
+
+The demo app (`IX1500Scanner`, `.scanButton`) on an iPhone (iOS 27):
+
+- **Stacks.** Three sheets, then twenty, came back in the order fed, both sides, at 300 dpi; twenty sheets took about
+  20 s from the press. The Mac did the same with sixteen. Quitting the app gave the panel back to the computer chosen
+  before.
+- **A phone client hides the scanner.** While another one-button client held the iX1500 (ScanSnap's iOS app, also
+  named "iPhone" on the panel), the scanner answered ping and accepted TCP connections on 53218 and 53219, but sent
+  no discovery reply to anyone: `scansnip discover` and the demo found nothing ("noAnswer"). Once that client was
+  closed, discovery answered at once. An app that cannot find an iX1500 that is on the network should say another
+  device may hold it. (`scansnip owner` printed nothing either while our Mac listener held it.)
+- **One unanswered status read.** Once, standing by from the iPhone, a `C2` poll got no reply for 10 s and standing by
+  ended before a press could scan; the next try, captured, was clean (heartbeats every 0.5 s, the notice three times,
+  twenty sheets). Cause unknown. `standby()` now retries a status read once on a new connection, and timeouts name
+  the command (`timedOut("reply to C2")`).
+- **The panel's sheet count: `D5` byte 3** (2026-12-06). During a scan the panel shows a sheet count. With the
+  iX500's StartJob (`D5 00 00 00 08 08`) it ran on from scan to scan, apparently since power-on: "29" at the first
+  sheet of a twenty-sheet stack, then about 50 and 60 at the next scans, and the 70s on a later day's three scans, each
+  showing "0" for a moment first. The iOS app sends `D5 00 00 01 08 08`; with that byte, after a power-cycle, two scans
+  counted 1-2 and then 1-3. `IX1500Scanner` sends it (`SSNR.startJob`). The second scan starting again is the byte's
+  doing; the first after power-on would have started at 1 either way.
+- **A hold shows only from a tile** (2026-12-06). In `.scanButton` mode a hold sent the same notice (kind 1, three
+  times) and the first `C2` after it read byte 4 `01` once and `00` another time (a 5-second hold), never `20` or
+  `21`; the button did not turn yellow, and the sheet scanned as for a press. The one-button screen has no long-page
+  hold. From our own tile
+  (the panel-user mode, as ScanSnap Home), a hold turned the Scan button yellow, and the first `C2` after the notice
+  read byte 4 `21`, then `20`: the iX500's hold values. A press read `01`, then `00`. The `20` stayed for the 7.7
+  minutes to the next press, though the light went back to blue after the scan; that press read `01`. So only the
+  first read after the notice counts (`VENS.scanButton`). The tile reply (`0x0200`) was identical for both, and Home's
+  helper has `long_page_select`, `long_page_enable` and `getLongScanHardWareType` (not seen on the wire).
+  ScanSnap's FAQ gives the hold for the iX1500 too. `IX1500Scanner` reports it (`scanStarted(_, longPage:)`) and
+  scans a long page: checked from our tile, a hold then a press, the first reported and the second not, both sheets
+  at their own length. A status read while the scanner slept showed byte 4 `80`, neither press nor hold.
+- **Long pages: ask for 863 mm** (2026-12-06, 300 dpi, a 752 mm receipt). With the automatic size (`D4` height
+  `0x44DC`, 373 mm) the scanner read about the first 37 cm of the front, the back's read came back empty, and the
+  sense was 3/80/01 (jam), twice: it does not cut a long sheet as the iX500 does. With `PageSize.longPage` (863 mm)
+  the receipt came whole, both sides, but as JPEGs of the whole window (10192 lines), grey below the receipt. The image
+  information after the sheet (`28 00 80 ...`, 0x20 bytes) is the iX500's USB page size: window width and lines,
+  then the sheet's width and lines (`0a30 27d0 0a30 22b0`: 2608 × 10192, then 2608 × 8880). Setting the JPEG's
+  height to 8880 gave the receipt alone. A 163 mm sheet in the same window came as a 1928-line JPEG (the information
+  said 1928 too), so short sheets are not padded. `IX1500Scanner` asks for a long page by default and cuts each side
+  to the information's lines (`IX1500Scanner.cutting`); live, the same receipt came as two 2608 × 8896 JPEGs with no
+  grey. The whole 32-byte reply that time: u32s `0a30 27d0 0a30 22c0` (bytes 0-15, 2608 × 8896 for the sheet), then
+  u16s `012c` at 18 and 20 (300 × 300 dpi), `0a34` at 24 and `22c2` at 28 (2612 and 8898: a few pixels over the
+  sheet's size, not explained), zeros elsewhere. Not yet tried:
+  a sheet over 863 mm, other resolutions.
+- **Notice 16 before going quiet** (2026-12-06): a Mac standing by in `.scanButton` mode for 3.7 hours with no scan
+  got a notice it does not name (`0x10`), and then the scanner stopped answering (no ping) until turned on again. It
+  looks like the scanner's automatic power-off; not checked.
+- **In the background** (the demo app, iOS 27): with 29 s of background time the scan went on at about 2 s a sheet
+  (1 s in front); `stopAfterCurrentSheet()` with 15 s left finished the sheet in hand, both sides whole, fed no more,
+  ended the job (`D6`) 2 s later, and the app released the scanner; the panel went back to the chosen computer.
 
 ## Open questions
 

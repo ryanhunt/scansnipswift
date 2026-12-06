@@ -10,10 +10,10 @@ import Testing
     @Test func statusWithBatteryAsTheIX100SendsIt() throws {
         // Seen on 28 Nov 2026: word 3, then 02 00 80 64 (100%).
         let full = try #require(VENS.ControlStatus(reply: statusReply([0, 0, 0, 3, 0x02, 0, 0x80, 0x64] + Array(repeating: 0, count: 8))))
-        #expect(full == VENS.ControlStatus(word: 3, batteryPercent: 100, batteryLow: false))
+        #expect(full == VENS.ControlStatus(word: 3, batteryPercent: 100, batteryLow: false, batteryFlags: 0x80))
         // Seen at the end of an evening on battery: 02 00 c0 06 (6%, low).
         let low = try #require(VENS.ControlStatus(reply: statusReply([0, 0, 0, 3, 0x02, 0, 0xC0, 0x06] + Array(repeating: 0, count: 8))))
-        #expect(low.batteryPercent == 6 && low.batteryLow)
+        #expect(low.batteryPercent == 6 && low.batteryLow && low.batteryFlags == 0xC0)
         // Right after power-on the word was 2.
         #expect(VENS.ControlStatus(reply: statusReply([0, 0, 0, 2, 0x02, 0, 0x80, 0x3B]))?.word == 2)
     }

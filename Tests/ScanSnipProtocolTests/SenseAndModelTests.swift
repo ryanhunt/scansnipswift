@@ -47,7 +47,13 @@ import Testing
 @Suite struct ModelTests {
     @Test func usbLookup() {
         #expect(ScanSnapModel.matching(usbVendorID: 0x04C5, productID: 0x132B) == .iX500)
-        #expect(ScanSnapModel.matching(usbVendorID: 0x04C5, productID: 0x13F3) == .iX500)
+        #expect(ScanSnapModel.matching(usbVendorID: 0x04C5, productID: 0x13F3) == .iX500EE)
+        #expect(ScanSnapModel.matching(usbVendorID: 0x04C5, productID: 0x162C) == .iX1300)
+        #expect(ScanSnapModel.matching(usbVendorID: 0x04C5, productID: 0x1630) == .iX1400)
+        #expect(ScanSnapModel.matching(usbVendorID: 0x04C5, productID: 0x1632) == .iX1600)
+        // The iX2400 is under Ricoh's vendor ID, not PFU's.
+        #expect(ScanSnapModel.matching(usbVendorID: 0x05CA, productID: 0x03E3) == .iX2400)
+        #expect(ScanSnapModel.matching(usbVendorID: 0x04C5, productID: 0x03E3) == nil)
         #expect(ScanSnapModel.matching(usbVendorID: 0x04C5, productID: 0x13F4) == .iX100)
         #expect(ScanSnapModel.matching(usbVendorID: 0x04C5, productID: 0x159F) == .iX1500)
         #expect(ScanSnapModel.matching(usbVendorID: 0x04C5, productID: 0x1234) == nil)
@@ -58,7 +64,8 @@ import Testing
         #expect(ScanSnapModel.matching(announcedModel: "ScanSnap iX500  ") == .iX500)
         #expect(ScanSnapModel.matching(announcedModel: "ScanSnap iX100") == .iX100)
         #expect(ScanSnapModel.matching(announcedModel: "ScanSnap iX1500 ") == .iX1500)
-        #expect(ScanSnapModel.matching(announcedModel: "ScanSnap iX1600") == nil)
+        #expect(ScanSnapModel.matching(announcedModel: "ScanSnap iX1600") == .iX1600)
+        #expect(ScanSnapModel.matching(announcedModel: "ScanSnap iX9000") == nil)
         #expect(ScanSnapModel.matching(announcedModel: "iX500") == nil)
     }
 
@@ -67,7 +74,11 @@ import Testing
         #expect(ScanSnapModel.matching(name: "iX100") == .iX100)
         #expect(ScanSnapModel.matching(name: "ScanSnap IX100 ") == .iX100)
         #expect(ScanSnapModel.matching(name: "ix1500") == .iX1500)
-        #expect(ScanSnapModel.matching(name: "ix1600") == nil)
+        #expect(ScanSnapModel.matching(name: "ix1600") == .iX1600)
+        #expect(ScanSnapModel.matching(name: "ix500 ee") == .iX500EE)
+        #expect(ScanSnapModel.matching(name: "ScanSnap iX500  EE") == .iX500EE)
+        #expect(ScanSnapModel.matching(name: "ix9000") == nil)
+        #expect(ScanSnapModel.matching(name: "ScanSnap") == nil)
         #expect(ScanSnapModel.matching(name: "") == nil)
     }
 
@@ -78,12 +89,42 @@ import Testing
         #expect(ScanSnapModel.iX100.wiFi == .vens)
         #expect(ScanSnapModel.iX1500.duplex && ScanSnapModel.iX1500.sheetFeeder)
         #expect(ScanSnapModel.iX1500.wiFi == .ssnr)
-        // The iX1500 is driven over Wi-Fi only, so the USB lists leave it out.
-        #expect(ScanSnapModel.iX500.supportsUSB && ScanSnapModel.iX100.supportsUSB && !ScanSnapModel.iX1500.supportsUSB)
-        #expect(ScanSnapModel.usb == [.iX500, .iX100])
-        #expect(!ScanSnapModel.usb.flatMap(\.usbProductIDs).contains(0x159F))
+        // All three scan over USB (the iX1500 since 2026-12-06, with the iX500's sequence).
+        #expect(ScanSnapModel.iX500.supportsUSB && ScanSnapModel.iX100.supportsUSB && ScanSnapModel.iX1500.supportsUSB)
+        #expect(ScanSnapModel.usb == [.iX500, .iX100, .iX1500, .iX500EE, .iX1600, .iX1400, .iX1300])
+        #expect(ScanSnapModel.usb.flatMap(\.usbProductIDs).contains(0x159F))
         // ScanSnap Manager's help: the iX500's roller set every 200,000 sheets; the iX100 has no consumables.
         #expect(ScanSnapModel.iX500.rollerSetReplacementSheets == 200_000)
         #expect(ScanSnapModel.iX100.rollerSetReplacementSheets == nil)
+    }
+
+    /// Only the three models run on hardware are checked; the rest carry a warning naming their public basis.
+    @Test func hardwareChecks() {
+        #expect(ScanSnapModel.checked == [.iX500, .iX100, .iX1500])
+        #expect(ScanSnapModel.all.filter(\.isCheckedOnHardware) == ScanSnapModel.checked)
+        for model in ScanSnapModel.checked { #expect(model.untestedWarning == nil, "\(model.name)") }
+        for model in [ScanSnapModel.iX500EE, .iX1600, .iX1400, .iX1300, .iX2400, .iX2500] {
+            #expect(!model.isCheckedOnHardware)
+            let warning = model.untestedWarning ?? ""
+            #expect(warning.hasPrefix("ScanSnap \(model.name) has not been checked on hardware"), "\(model.name)")
+            guard case .untested(let basis) = model.hardwareCheck else { Issue.record(); continue }
+            #expect(!basis.isEmpty && warning.contains(basis))
+        }
+    }
+
+    /// Each untested model takes the sequence of the checked model it resembles; those with unknown commands none.
+    @Test func untestedModelsBorrowACheckedSequence() {
+        #expect(ScanSnapModel.iX500.usbSequence == .duplexJPEG && ScanSnapModel.iX1500.usbSequence == .duplexJPEG)
+        #expect(ScanSnapModel.iX100.usbSequence == .iX100)
+        for model in [ScanSnapModel.iX500EE, .iX1600, .iX1400, .iX1300] { #expect(model.usbSequence == .duplexJPEG) }
+        #expect(!ScanSnapModel.iX2400.supportsUSB && !ScanSnapModel.iX2500.supportsUSB)
+        // Over Wi-Fi the iX1600 speaks the iX1500's dialect; the iX1300's and iX2500's are undocumented.
+        #expect(ScanSnapModel.iX1600.wiFi == .ssnr)
+        #expect(ScanSnapModel.iX1300.wiFi == .undocumented && ScanSnapModel.iX2500.wiFi == .undocumented)
+        #expect(ScanSnapModel.iX1400.wiFi == nil && ScanSnapModel.iX2400.wiFi == nil)
+        // Touch panels, whose Scan button over USB is refused.
+        #expect(ScanSnapModel.all.filter(\.touchPanel) == [.iX1500, .iX1600, .iX2500])
+        // The iX1500 picks the next sheet early (2026-12-06); its siblings are assumed to.
+        #expect(ScanSnapModel.all.filter(\.picksNextSheetEarly) == [.iX1500, .iX1600, .iX1400])
     }
 }

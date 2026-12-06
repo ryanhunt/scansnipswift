@@ -1,3 +1,4 @@
+import os
 import ScanSnipProtocol
 
 /// A scanner that answered discovery, and how this host reaches it.
@@ -26,7 +27,12 @@ public struct DiscoveredScanner: Sendable, Equatable {
 
     public var model: ScanSnapModel? { announcement.knownModel }
 
-    /// The dialect it answered in: `WiFiScanner` speaks `.vens` (iX500, iX100), `IX1500Scanner` `.ssnr` (iX1500).
+    /// A warning when the scanner is a model not yet checked on hardware (`ScanSnapModel.untestedWarning`), for the
+    /// app to show its user; nil for a checked or unknown model. `ScannerDiscovery.locate` also logs it.
+    public var untestedWarning: String? { model?.untestedWarning }
+
+    /// The dialect it answered in: `WiFiScanner` speaks `.vens` (iX500, iX100), `IX1500Scanner` `.ssnr` (iX1500,
+    /// and the iX1600, not yet checked on hardware).
     public var wiFiProtocol: ScanSnapModel.WiFiProtocol { announcement.wiFiProtocol }
 
     /// The scanner's IPv4 address as text, for `NetworkTransport(host:)`.
@@ -57,7 +63,9 @@ public enum ScannerDiscovery {
     /// Save the result's `remembered` for next time.
     ///
     /// With nothing remembered, only a known model speaking one of `wiFiProtocols` is taken: `.vens` by default,
-    /// for `WiFiScanner`; add `.ssnr` to find an iX1500 too (for `IX1500Scanner`).
+    /// for `WiFiScanner`; add `.ssnr` to find an iX1500 too (for `IX1500Scanner`). A model with an undocumented
+    /// dialect (the iX1300, iX2500) is never taken. When the scanner found is a model not yet checked on hardware (the
+    /// iX1600), a warning is logged; show the result's `untestedWarning` to the user.
     public static func locate(
         remembered: RememberedScanner?, addressTimeout: Duration = .seconds(4), browseTimeout: Duration = .seconds(6),
         wiFiProtocols: Set<ScanSnapModel.WiFiProtocol> = [.vens],
@@ -75,7 +83,7 @@ public enum ScannerDiscovery {
                 try await find(using: rememberedTransport, timeout: addressTimeout)
             }
             if let found = attempt, remembered.name == nil || found.announcement.name == remembered.name {
-                return found
+                return warnIfUntested(found)
             }
             try Task.checkCancellation()
         }
@@ -84,9 +92,16 @@ public enum ScannerDiscovery {
             wanted == nil ? usable(scanner) : scanner.announcement.name == wanted
         }
         if let match = found.first(where: { $0.announcement.name == wanted }) ?? found.first(where: usable) {
-            return match
+            return warnIfUntested(match)
         }
         throw ScannerError.noAnswer
+    }
+
+    private static let log = Logger(subsystem: "ScanSnip", category: "ScannerDiscovery")
+
+    private static func warnIfUntested(_ scanner: DiscoveredScanner) -> DiscoveredScanner {
+        if let warning = scanner.untestedWarning { log.warning("\(warning, privacy: .public)") }
+        return scanner
     }
 
     /// Probes the scanner every `interval` until it answers. A sleeping scanner can take several seconds.

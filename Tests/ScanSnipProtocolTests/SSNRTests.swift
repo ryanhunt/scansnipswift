@@ -60,6 +60,12 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         #expect(reply.data == [0xAA, 0xBB])
     }
 
+    @Test func startJobSetsByteThree() {
+        // The iOS app's D5 (iX1500 capture, 2026-12-06): the iX500's with byte 3 = 1.
+        #expect(SSNR.startJob == [0xD5, 0x00, 0x00, 0x01, 0x08, 0x08])
+        #expect(VENS.Command.startJob == [0xD5, 0x00, 0x00, 0x00, 0x08, 0x08])
+    }
+
     @Test func panelState() {
         func state(_ byte: UInt8) -> SSNR.PanelState {
             var status = [UInt8](repeating: 0, count: 0x30)
