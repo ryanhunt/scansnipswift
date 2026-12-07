@@ -89,7 +89,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Examples/ScanSnipDemo/` | A SwiftUI demo app (XcodeGen `project.yml`): `ScanSnipDemo` (Wi-Fi) and `ScanSnipDemoUSB` (iPad, driver embedded); team and bundle IDs only in the git-ignored `Config/Local.xcconfig` |
 | `docs/PROTOCOL-iX500-WiFi.md` | Copy of ScanSnack's iX500 protocol notes, then open-scansnap's findings; our hardware findings go in its last section |
 | `docs/PROTOCOL-iX100-WiFi.md` | Our own iX100 notes from hardware and an iOS-app capture |
-| `docs/PROTOCOL-iX1500-WiFi.md` | Our iX1500 notes on top of ScanSnack's: the touch panel's profile list (version 3), ScanSnap Home adding the scanner, our own user and tile |
+| `docs/PROTOCOL-iX1500-WiFi.md` | Our iX1500 notes on top of ScanSnack's: the touch panel's profile list (version 3), ScanSnap Home adding the scanner, our own user and tile; and ScanSnap Home for Windows driving the panel over USB |
 | `Sources/ScanSnipProtocol/SSNR.swift`, `Sources/ScanSnipScanner/IX1500Scanner.swift` | The iX1500's `ssNR` wire format, and the client that adds its own panel user (`addUser`), stands by as it, rewrites its tiles whenever that user is chosen, and scans from them; `readInfo` and `readStatus` (the chosen user) without registering |
 
 ## Scanner facts that cost time to learn (from the upstreams)
@@ -275,9 +275,15 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   `03.03`, more `[system]` keys), the host table, the MAC and `GET POWOFF TIME ` all answer as on the iX500, and the
   iX500's scan sequence works unchanged (both sides, in order, cut to the sheet), so `USBScanner` gives it that. Its
   Scan button does not: polling saw no press, because the panel offers Scan only to a host holding a panel user (it
-  showed Home's user, Scan greyed, "The device is not responding"). Home does that over USB too (`SshResident`'s
-  "Iris" code: `saveScannerProfilesViaUSB`, `SETUP PROF INFO`, `CONF DATA READ/SEND/SAVE`), not yet captured, so
-  `standby()`, the setup writes and `setPowerOff` refuse it.
+  showed Home's user, Scan greyed, "The device is not responding"). `standby()`, the setup writes and `setPowerOff`
+  refuse it until the commands below are tried with our own code.
+- **iX1500 over USB: Home drives the panel with the Wi-Fi JSON calls** (USB captures of Home for Windows,
+  2026-12-07): each `0x41` sub (`0x0210` take the panel, `0x0100` read, `0x0110` write, `0x0200` which tile,
+  `0x0410` let go) goes through `SETUP PROF INFO ` in five SEND/RECEIVE DIAGNOSTIC steps; the write needed no
+  pairing step. A tile's tap or hold shows only in `C2` byte 4 (no notice), and MODE SELECT page `2C` brackets each
+  step (`04` before a scan, `05` after the job, `16`/`17` around a write). `CONF DATA` was never sent. Layouts in
+  docs/PROTOCOL-iX1500-WiFi.md, "Over USB". The sub code is big-endian there (`02 10`), the `SETUP NET CMD` opcode
+  little-endian: reading one as the other gave wrong names once.
 - **iX1500 over USB: it picks the next sheet while reading one** (iPad, 2026-12-06): after the second of three sheets
   the feeder bit read empty with byte 2 bit 7 set (`00 00 80 80`, a sheet already picked), and the feed that ends the
   job pushed the third out unscanned; the panel then stayed on its scanning screen until a later scan ended cleanly.

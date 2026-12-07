@@ -9,7 +9,9 @@ that code rests on. Sources:
 - a capture of ScanSnap Home for macOS adding the scanner over Wi-Fi, recorded with `tcpdump` on the Mac. The first
   attempt failed because the scanner's own settings screen was open; the second, after closing it, worked.
 
-The captures stay private; only the facts below were taken from them.
+The captures stay private; only the facts below were taken from them. ScanSnap Home for Windows driving the same
+scanner over USB (2026-12-07) is in [Over USB](#over-usb-scansnap-home-for-windows-2026-12-07): the same JSON calls,
+carried by SEND and RECEIVE DIAGNOSTIC.
 
 Read [ScanSnack's iX1500 notes](https://github.com/elte0/scansnack/blob/main/docs/protocol-ix1500.md) (MIT) first.
 They give the framing (`u32 length | "ssNR"`, a 32-byte client header, a 16-byte server header and greeting),
@@ -348,6 +350,114 @@ The demo app (`IX1500Scanner`, `.scanButton`) on an iPhone (iOS 27):
   (1 s in front); `stopAfterCurrentSheet()` with 15 s left finished the sheet in hand, both sides whole, fed no more,
   ended the job (`D6`) 2 s later, and the app released the scanner; the panel went back to the chosen computer.
 
+## Over USB: ScanSnap Home for Windows (2026-12-07)
+
+USBPcap captures of ScanSnap Home 4.2 for Windows with the iX1500 (firmware `AB00`) plugged straight into the PC,
+following `docs/CAPTURING-iX1500-USB.md`: Home connecting, a tile scan, a hold, quitting, a user switch, a profile
+added and deleted, scans from Home's window at 600 dpi and in grey, and its Wi-Fi tool opened and cancelled. Not yet
+done with our own code: everything below is what Home sent. The captures stay private.
+
+### The JSON calls, through `SETUP PROF INFO`
+
+Home talks to the panel over USB with the Wi-Fi JSON calls (`0x41` subs), each carried in five SEND DIAGNOSTIC /
+RECEIVE DIAGNOSTIC pairs. The SEND data is `"SETUP PROF INFO "` (16 characters), a 16-byte header, and in step 1 the
+body:
+
+| Step | Header byte 0 | Header bytes 10-11 (BE) | Body | RECEIVE DIAGNOSTIC |
+|---|---|---|---|---|
+| begin | `00` | length of step 1's body | none | 8 bytes of zeros |
+| request | `01` | the same | sub code (u16 BE) at 0, zeros, JSON length (u32 LE) at 12, then the JSON; 16 bytes when there is none | 8 bytes of zeros |
+| reply length | `02` | 0 | none | 8 bytes, the reply's length L in bytes 6-7 (BE) |
+| reply | `03` | L + 8 | none | L + 16 bytes: 8 zeros, the reply (sub code at 0, status u32 at 4, JSON length u32 LE at 12, then the JSON), then 8 bytes that repeat the start of the request's JSON (left in the scanner's buffer, apparently) |
+| end | `04` | 0 | none | 8 bytes of zeros |
+
+The other header bytes were zero. A refused call answers status `ff ff ff ff`, as over Wi-Fi. Each step took a few
+to a hundred milliseconds, except a profile write (step 1 of `0x0110`), which took 1.7 to 1.9 s.
+
+| Sub | When Home sent it | Body and reply |
+|---|---|---|
+| `0x0700` | first, on connecting | no JSON; the reply carries 4 bytes, `01 00 00 00` each time seen |
+| `0x0a00` | on connecting after the panel switched to its user | no JSON; the reply carries `00 00 00 00` |
+| `0x0210` | taking the panel | the Wi-Fi JSON: `version` 1, `function_level` 2, `current_user_id`, `host_address` (empty over USB), `host_port` |
+| `0x0100` | after `0x0210`, and around every write | reply `conn_user` (`select` and `users`), `profiles`, `version` 3, as over Wi-Fi; no `profiles` entries while the scanner holds none for the chosen user |
+| `0x0110` | writing the profile list: after adding or deleting a profile, and whenever its user came back with no tiles | `conn_user` and every profile, as over Wi-Fi. **Over USB it needed nothing before it**, where Wi-Fi needs the pairing registration |
+| `0x0200` | after a tap or hold on a tile | no JSON; reply `{"profiles": [<the tile's profile>]}`, as over Wi-Fi |
+| `0x0610` | a scan from Home's own window | `{"version": 1, "prof_id": <id>}` (over Wi-Fi Home sent `0x0810` first; here it did not) |
+| `0x0810` | after adding a profile | `version` 1, `req_mode` 2, `prof_id`, `feed`, `feed_select`, one `scan_info`: accepted. Once with `req_mode` 1, five `scan_info` and a `prof_id` the scanner does not hold (an unrelated Cloud setting clicked in Home): refused |
+| `0x0410` | quitting, and before Home's setup reads | the same JSON as its `0x0210`. The panel stayed on Home's user with Scan greyed and a yellow (!): the user and profiles stay |
+
+### MODE SELECT page `2C`
+
+Home brackets each step with MODE SELECT page `2C` (6 bytes; the first is the value). On the iX100 the same page
+ends and restarts the ScanSnap Cloud wait.
+
+| Value | When |
+|---|---|
+| `06` | after connecting and after each write: ready. Answered CHECK CONDITION, sense 3/80/31, once: sent just after the panel switched to Home's user, before Home had taken it |
+| `04` | before a scan, after `0x0200` or `0x0610` |
+| `05` | when the job is over: after the feeder reads empty, or, after a hold, once the user chose Finish in Home's "another page?" question (4 s later) |
+| `07` | before a profile write, on quitting, and before Home's setup reads (then page `3A` `c0 11` too) |
+| `16`, `17` | just before and just after the profile write; while `16` is set, `C2` byte 16 reads `81` |
+
+### Hardware status (`C2`)
+
+- **Byte 4: the tile's Scan.** `01` for a tap, `21` then `20` for a hold (the button turns yellow), as over Wi-Fi.
+  There is no notice over USB: Home polls `C2` about every 200 ms and sends `0x0200` within milliseconds of the
+  `01`. So over USB, as over Wi-Fi, a host learns of a tap only while it holds the panel.
+- **Bytes 32-39: the chosen user's host ID**, the 8 bytes `GET HOSTID DATA ` returns at its offset 8. They change
+  the moment another user is chosen on the panel.
+- **Byte 16:** `80` with Home holding the panel; `d0` (with byte 20 `80`) while a user just chosen on the panel waits
+  for its host, and while the panel's settings were open; `81` during Home's profile write; `e1` then `e0` while a
+  Mac's ScanSnap Home took the panel over Wi-Fi (the values seen over Wi-Fi for pairing and connected).
+
+### The panel's users over USB
+
+- **Connecting** (0.4 s in all): TEST UNIT READY, INQUIRY, `FIRST READ DATE ` with the PC's clock (the iX500's), the
+  INQUIRY page `F0` again, `DEBUG,E2T,RED  W` and its 511-byte reply, REQUEST SENSE, `0x0700`, page `2C` `06`,
+  `0x0210`, `0x0100`. When the scanner held no profiles for Home's user: page `2C` `07`, `16`, `0x0110`, `17`, `06`.
+- **The panel switched to Home's user by itself** when Home connected. Choosing another user and then Home's again
+  on the panel sent nothing over USB while Home was not running, and the tiles were gone; with Home running, Home
+  noticed the switch back within 2 s (`C2`) and wrote its profiles again (`0x0a00`, `0x0210`, `0x0100`, then the
+  write). A Mac's ScanSnap Home over Wi-Fi took the panel in between, and the two handed it back and forth without
+  trouble.
+- **Adding or deleting a profile** in Home: page `2C` `07` and `16` as its editor opened, then on saving `0x0100`,
+  `0x0110` with the whole list, `0x0100` again, `2C` `17` and `06`. The delete left exactly the profiles of before.
+
+### Scanning
+
+Home's scan is the iX500's USB sequence (`FujitsuUSBiX500`) with five extra MODE SELECT pages first: page `2C`
+`04`, page `3A` `80 11`, page `2F` `01`, then page `2B` (16 bytes `10 80 80 90`, or `10 80 80 80` at 600 dpi). The
+rest matched `USBScanner`'s bytes: `SET PRE READMODE`, TEST UNIT READY, pages `3C 3A 38 39 34 35`, SET WINDOW (both
+sides, colour, JPEG), the two SENDs, OBJECT POSITION, SCAN, reads by side. Page `2C` `05` follows the job.
+
+- **Grey and one side are made on the PC:** a scan set to grey, front only, sent the colour, both-sides bytes and
+  read both sides, as Home does with the iX500. Home for Windows offers no black and white for the iX1500.
+- **600 dpi** changed only the resolution, page `2B`, the window's length field (`45 a2` instead of `45 a4`) and
+  window byte 41 (`0a` instead of `0d`).
+- **A long page (a hold) differs from `USBScanner`'s:** `SET PRE READMODE` length `0xA577` (42359/1200 in, 897 mm)
+  instead of `0x4332`, page `3A` `c0 00 00 00 00 00` (the `80` at byte 4 cleared), and the window's length
+  `0x23740` (145216/1200 in, about 3 m) instead of `0x45A4`. A 60-70 cm receipt came whole. `USBScanner` uses the
+  Wi-Fi long-page length (`0x9F44`, 863 mm) and keeps page `3A`'s `80`; not yet tried with Home's values.
+- **While no data is ready** Home sends vendor CDB `f1 10 <side> 00 00 00 <u24 length>` (front `00`, back `80`),
+  answered 3/80/13, and once at the end `f1 09`. Not yet looked at closely.
+
+### Setup reads
+
+Home's Wi-Fi tool, and Home's own settings screens, let go of the panel (`0x0410`, page `2C` `07`, page `3A`
+`c0 11`), then read: `READ COUNT      ` (16 bytes, the counters), `GET FIRMVERSION ` (80 bytes: `AB00`, then the
+versions of its parts), `SETUP NET START `, `SETUP NET CMD` reads (the iX500's framing: big-endian length at 0,
+little-endian opcode at 4) for `0x0a` (version `03.03`), **`0x05` with a 32-byte payload naming a file,
+`/tmp/scanner/app/eeprom_info`** (the reply is that file, an INI `[EEPROM]` section), `0x0104`, `0x01`, `0x02` (the
+settings file), `0x07` (network state), `0x0d` (1320 bytes), `0x010f` (an address as text), `0x09` with a 16-byte
+payload (3476 bytes; the iX500's network list is `0x06`), then `GET HOSTID LEN  ` and `GET HOSTID DATA ` (one host).
+Each read answered "busy" (`01` at byte 0) first and the data about 0.5 s later. Cancel sent `SETUP NET END   ` and
+nothing was written; Home then took the panel back.
+
+After a long-page job Home also sent **`SETUP NET CMD2  `** (the same header) for opcode `0x0c` (672 bytes, starting
+with the factory name `iX1500-<serial>`) and `0x010c` (38 bytes, the Wi-Fi MAC as text), each answered "busy" first
+and the data about 1 s later. Home for Windows has no automatic power-off setting for the iX1500; the panel has its
+own (4 hours).
+
 ## Open questions
 
 1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.
@@ -364,3 +474,5 @@ The demo app (`IX1500Scanner`, `.scanButton`) on an iPhone (iOS 27):
    answered above).
 7. The iX1500's power-off and Wi-Fi setup over Wi-Fi (`E6` closed the connection; control command `0x40` not tried),
    and the discovery reply's bytes 124-143.
+8. Over USB: what `0x0700` and `0x0a00` return, pages `2B` and `2F`, the `f1` CDB, and whether our own
+   `SETUP PROF INFO` calls take the panel and get the tile's Scan (not yet tried).

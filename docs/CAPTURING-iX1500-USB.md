@@ -10,6 +10,11 @@ refuses standby (the Scan button), the setup writes and power-off on the iX1500.
 settings for 600 dpi, grey and black and white, and what it sends on quitting (over Wi-Fi, the quit call wiped the
 panel's users when this library sent it).
 
+**Done 2026-12-07** (ScanSnap Home 4.2 for Windows): 2 to 7, 8a, 8b, 9 and 10; 1 was not needed (Home already knew
+the scanner), and 8c and 9's change cannot be done (Home offers no black and white and no power-off setting for the
+iX1500). What they showed is in [PROTOCOL-iX1500-WiFi.md](PROTOCOL-iX1500-WiFi.md), "Over USB". Repeat a capture
+only to check something new.
+
 ## Before you start
 
 - **Paper:** blank sheets with a pen mark (a letter or a line), never a real document. Captures keep image data.
@@ -29,7 +34,10 @@ panel's users when this library sent it).
 - **Wireshark with USBPcap**, started as administrator, capturing on the USBPcap interface for the iX1500's root
   hub (with "capture from all devices" on, or only the iX1500). To find that interface, open each USBPcap
   interface's options (the gear icon): its device list names "ScanSnap iX1500". A root hub with nothing else on it
-  keeps keyboards and mice out of the capture. The default snapshot length is fine.
+  keeps keyboards and mice out of the capture. The default snapshot length is fine. `tshark -i <interface> -a
+  duration:<seconds> -w <file>` also captures without administrator rights; on 2026-12-07 that stopped working
+  after nine captures (no data on any USBPcap interface, the service still running) while Wireshark run as
+  administrator still captured. Restart Windows before the next session if it happens.
 - **A notes file** (template at the end): for each capture, the time you did each thing and what the panel showed.
   The panel's screen matters as much as the bytes.
 
