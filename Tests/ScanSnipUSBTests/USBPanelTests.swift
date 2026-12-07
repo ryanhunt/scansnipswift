@@ -1,0 +1,189 @@
+import Foundation
+import Testing
+import ScanSnipProtocol
+import ScanSnipScanner
+@testable import ScanSnipUSB
+
+// The iX1500's touch panel over USB, against `SimulatedPanel`: the calls and MODE SELECT page `2C` values ScanSnap
+// Home for Windows sent (captures of 2026-12-07). Made-up identities: a locally administered MAC, invented IDs.
+
+private let identity = IX1500Scanner.Identity(mac: [0x02, 0x10, 0x20, 0x30, 0x40, 0x50],
+                                              userID: "0123456789ABCDEF0123456789ABCDEF", hostPort: 55266,
+                                              name: "Desk", colorID: 4)
+private let ourHostID = SSNR.hostIDText(mac: identity.mac)
+private let homeHostID = "0000a1b2c3d4e5f6"
+private let ourTile = SSNR.PanelProfile(id: "0123456789ABCDEF0123456789ABCD01", name: "Desk", iconID: 69)
+private let homeTile = SimulatedIX500.Tile(id: "FEDCBA9876543210FEDCBA9876543201", name: "Home",
+                                           userID: "FEDCBA9876543210FEDCBA9876543210")
+private let ourPanelTile = SimulatedIX500.Tile(id: ourTile.id, name: ourTile.name, userID: identity.userID)
+
+@Suite struct USBPanelTests {
+    private func device(listed: Bool = true, chosen: String = ourHostID, sheets: [Int] = [40]) async -> SimulatedIX500 {
+        let device = SimulatedIX500(sheets: sheets, product: "ScanSnap iX1500", revision: "AB00")
+        var users = [SimulatedPanel.User(name: "Home", hostID: homeHostID)]
+        if listed { users.append(SimulatedPanel.User(name: "Desk", hostID: ourHostID, colorID: 4)) }
+        var panel = SimulatedPanel(users: users, chosen: chosen)
+        if chosen == homeHostID {
+            panel.profiles = [SimulatedPanel.tile(id: homeTile.id, name: homeTile.name, userID: homeTile.userID)]
+        }
+        await device.setPanel(panel)
+        return device
+    }
+
+    private func scanner(_ device: SimulatedIX500, panelUser: Bool = true) -> USBScanner {
+        var configuration = USBScanner.Configuration(resolution: 150)
+        configuration.pollInterval = .milliseconds(1)
+        configuration.buttonPollInterval = .milliseconds(1)
+        configuration.buttonSheetTimeout = patience
+        if panelUser { configuration.panelUser = .init(identity: identity, profiles: [ourTile]) }
+        return USBScanner(channel: device, configuration: configuration)
+    }
+
+    private func name(_ event: USBScanner.StandbyEvent) -> String? {
+        switch event {
+        case .standingBy: "standing by"
+        case .hardwareStatus, .recovered: nil
+        case .button(let button): "\(button)"
+        case .scanStarted(let longPage): longPage ? "long scan" : "scan"
+        case .page(let page): "page \(page.sheet) \(page.side)"
+        case .scanEnded(let error): error.map { "ended: \($0)" } ?? "ended"
+        case .panelUserChosen(let ours): ours ? "ours chosen" : "other chosen"
+        case .profilesWritten: "profiles written"
+        case .tile(let profile): "tile \(profile?.name ?? "none")"
+        }
+    }
+
+    /// Stands by until `done`, calling `react` on each event; then drops the stream and waits for the clean-up.
+    private func standby(_ scanner: USBScanner, react: (USBScanner.StandbyEvent) async -> Void = { _ in },
+                         until done: ([USBScanner.StandbyEvent]) -> Bool) async throws -> [USBScanner.StandbyEvent] {
+        var events: [USBScanner.StandbyEvent] = []
+        for try await event in await scanner.standby() {
+            events.append(event)
+            await react(event)
+            if done(events) { break }
+        }
+        await scanner.waitUntilIdle()
+        return events
+    }
+
+    private func calls(_ device: SimulatedIX500) async -> [UInt16] { await device.panelCalls }
+
+    /// The first profile list written to the panel.
+    private func firstWrite(_ device: SimulatedIX500) async throws -> [String: Any] {
+        let data = try #require(await device.panelWrites.first)
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    @Test func readingThePanelWritesNothing() async throws {
+        let device = await device(chosen: homeHostID)
+        let reading = try await scanner(device, panelUser: false).readPanel()
+        #expect(reading.profiles.users?.users.map(\.name) == ["Home", "Desk"])
+        #expect(reading.profiles.users?.select?.id == homeHostID)
+        #expect(reading.profiles.profiles.map(\.name) == ["Home"])
+        #expect(reading.chosenHostID == [0x00, 0x00, 0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6])
+        #expect(reading.panel == .idle)
+        #expect(await calls(device) == [0x0100])
+        #expect(await device.panelModes.isEmpty)
+    }
+
+    @Test func readingThePanelOfAScannerWithoutOneIsRefused() async throws {
+        let device = SimulatedIX500(sheets: [])
+        await #expect(throws: ScannerError.self) { try await scanner(device).readPanel() }
+        #expect(await !device.opcodes.contains(0x1D))
+    }
+
+    @Test func addingTheUserWritesItAndLeavesTheChosenOne() async throws {
+        let device = await device(listed: false, chosen: homeHostID)
+        #expect(try await scanner(device).addPanelUser() == .added)
+        // Home's way in, a read, the write, a check, Home's way out.
+        #expect(await calls(device) == [0x0700, 0x0210, 0x0100, 0x0110, 0x0100, 0x0410])
+        #expect(await device.panelModes == [0x06, 0x07, 0x16, 0x17, 0x06, 0x07])
+        let written = try await firstWrite(device)
+        let users = (written["conn_user"] as? [String: Any])?["users"] as? [[String: Any]]
+        #expect(users?.compactMap { $0["host_id"] as? String } == [homeHostID, ourHostID])
+        #expect(((written["conn_user"] as? [String: Any])?["select"] as? [String: Any])?["id"] as? String == homeHostID)
+        // The chosen user's tiles stay; ours are not written while another user is chosen.
+        #expect((written["profiles"] as? [[String: Any]])?.compactMap { $0["prof_name"] as? String } == ["Home"])
+    }
+
+    @Test func aUserAlreadyListedIsNotWrittenAgain() async throws {
+        let device = await device(listed: true, chosen: homeHostID)
+        #expect(try await scanner(device).addPanelUser() == .alreadyAdded)
+        #expect(await !calls(device).contains(0x0110))
+        #expect(await calls(device).last == 0x0410)
+    }
+
+    @Test func standingByWritesTheTilesThenScansATapOnOne() async throws {
+        let device = await device(sheets: [40])
+        let scanner = scanner(device)
+        let events = try await standby(scanner, react: { event in
+            if case .panelUserChosen(true) = event { await device.tap(ourPanelTile, reads: [0, 0x01]) }
+        }, until: { $0.contains { if case .scanEnded = $0 { true } else { false } } })
+        #expect(events.compactMap(name) == ["profiles written", "standing by", "ours chosen", "pressed", "tile Desk",
+                                            "scan", "page 0 front", "page 0 back", "ended"])
+        let written = try await firstWrite(device)
+        #expect((written["profiles"] as? [[String: Any]])?.compactMap { $0["prof_id"] as? String } == [ourTile.id])
+        #expect(await calls(device).prefix(6) == [0x0700, 0x0210, 0x0100, 0x0110, 0x0200, 0x0410])
+        // Ready, the write's four, then 04 before the scan and 05 after, and 07 on leaving.
+        #expect(await device.panelModes == [0x06, 0x07, 0x16, 0x17, 0x06, 0x04, 0x05, 0x07])
+    }
+
+    @Test func aHoldOnATileScansALongPage() async throws {
+        let device = await device(sheets: [3000])
+        let events = try await standby(scanner(device), react: { event in
+            // The iX1500 shows `21`, then `20`, which stays until the next tap (over Wi-Fi, 2026-12-06).
+            if case .panelUserChosen(true) = event { await device.tap(ourPanelTile, reads: [0, 0x21, 0x20, 0x20, 0x20]) }
+        }, until: { $0.contains { if case .scanEnded = $0 { true } else { false } } })
+        #expect(events.compactMap(name).filter { $0 != "profiles written" }
+                == ["standing by", "ours chosen", "held", "tile Desk", "long scan", "page 0 front", "page 0 back", "ended"])
+        // The long window (863 mm at 150 dpi), also for the iX1500's last feed, which finds no sheet picked.
+        let lengths = await device.windowLengths
+        #expect(!lengths.isEmpty && lengths.allSatisfy { $0 == 0x9F40 })
+    }
+
+    @Test func aTapOnAnotherUsersTileScansNothing() async throws {
+        let device = await device(sheets: [40])
+        let events = try await standby(scanner(device), react: { event in
+            if case .panelUserChosen(true) = event { await device.tap(homeTile, reads: [0, 0x01]) }
+        }, until: { $0.contains { if case .tile = $0 { true } else { false } } })
+        #expect(events.compactMap(name).last == "tile Home")
+        #expect(await !device.opcodes.contains(0x31))
+    }
+
+    @Test func aButtonValueLeftFromBeforeIsNotATap() async throws {
+        let device = await device(sheets: [40])
+        await device.pressButton([0x01, 0x01, 0x01])
+        let events = try await standby(scanner(device), until: { events in
+            events.filter { if case .hardwareStatus = $0 { true } else { false } }.count == 2
+        })
+        #expect(!events.contains { if case .button = $0 { true } else { false } })
+        #expect(await !calls(device).contains(0x0200))
+    }
+
+    @Test func choosingTheUserOnThePanelWritesItsTiles() async throws {
+        let device = await device(chosen: homeHostID)
+        let events = try await standby(scanner(device), react: { event in
+            if case .panelUserChosen(false) = event { await device.choose(hostID: ourHostID) }
+        }, until: { $0.contains { if case .profilesWritten = $0 { true } else { false } } })
+        #expect(events.compactMap(name) == ["standing by", "other chosen", "ours chosen", "profiles written"])
+        // The way back in after a switch: 0x0a00, the announce, a read, the write.
+        #expect(await calls(device) == [0x0700, 0x0210, 0x0100, 0x0a00, 0x0210, 0x0100, 0x0110, 0x0410])
+    }
+
+    @Test func aUserNotOnThePanelEndsStandingBy() async throws {
+        let device = await device(listed: false, chosen: homeHostID)
+        await #expect(throws: ScannerError.self) {
+            for try await event in await scanner(device).standby() { Issue.record("stood by: \(event)") }
+        }
+        #expect(await calls(device) == [0x0700, 0x0210, 0x0100, 0x0410])
+        #expect(await device.panelModes.last == 0x07)
+    }
+
+    @Test func withoutAPanelUserStandingByIsRefused() async throws {
+        let device = await device()
+        await #expect(throws: ScannerError.self) {
+            for try await event in await scanner(device, panelUser: false).standby() { Issue.record("stood by: \(event)") }
+        }
+        #expect(await calls(device).isEmpty)
+    }
+}

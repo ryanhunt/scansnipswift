@@ -71,6 +71,15 @@ let usage = """
                                                     hardware status as ScanSnap Home does, and print each change;
                                                     --scan also scans on a press (iX500: a 3 s hold scans a long
                                                     page, up to 863 mm). Quit ScanSnap Home first; Ctrl-C stops
+           scansnip usb listen --identity <file> [--color <id>] [tile options] [--scan] [usb scan options]
+                                                    experimental, iX1500: take its touch panel as the user in <file>
+                                                    (the same file as ix1500's), write its tiles when that user is
+                                                    chosen, and with --scan scan on a tap on one (a hold: long page)
+           scansnip usb panel [--identity <file>]   iX1500: its touch panel's users, the chosen one and its tiles,
+                                                    over USB (no writes)
+           scansnip usb panel --add-user --identity <file> [--name <user name>] [--color <id>]
+                                                    experimental, iX1500: add the user in <file> to the touch panel
+                                                    over USB (a write; makes <file> with --name if it is missing)
            scansnip usb recover                     get a scanner left mid-command answering again: drop what is
                                                     still queued, read pending sense, then identify it (no writes)
            scansnip usb hosts                       read the iX500's host table (computers paired for Wi-Fi);
@@ -304,6 +313,68 @@ func stampedData(_ name: String, original: Data, _ stamp: () throws -> Data) -> 
 }
 
 setvbuf(stdout, nil, _IOLBF, 0)
+/// The touch-panel identity in `path` (`--identity`), made there with `--name` when `create` and it does not exist;
+/// `--color` (and with `rename`, `--name`) saved into it when they differ.
+func panelIdentity(at path: String, in arguments: [String], create: Bool, rename: Bool = false,
+                   colorNote: String = "") throws -> IX1500Scanner.Identity {
+    let url = URL(fileURLWithPath: path)
+    let color = option("--color", in: arguments).map { text -> Int in
+        guard let value = Int(text), SSNR.userColorIDs.contains(value) else {
+            fail("--color takes 1 to 8, such as 1 (blue) or 2 (red)")
+        }
+        return value
+    }
+    func save(_ identity: IX1500Scanner.Identity) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(identity).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+    }
+    if create, !FileManager.default.fileExists(atPath: path) {
+        guard let name = option("--name", in: arguments) else {
+            fail("\(path) does not exist: give --name <user name> to make a new identity there")
+        }
+        let identity = IX1500Scanner.Identity.generate(name: name, colorID: color ?? 1)
+        try save(identity)
+        print("new identity saved to \(path); keep it, the scanner's user names it")
+        return identity
+    }
+    var identity: IX1500Scanner.Identity
+    do {
+        identity = try JSONDecoder().decode(IX1500Scanner.Identity.self, from: Data(contentsOf: url))
+    } catch {
+        fail("could not read the identity in \(path): \(error)")
+    }
+    if let color, color != identity.colorID {
+        identity.colorID = color
+        try save(identity)
+        print("colour \(color) saved to \(path)" + colorNote)
+    }
+    if rename, let name = option("--name", in: arguments), name != identity.name {
+        identity.name = name
+        try save(identity)
+        print("name saved to \(path)")
+    }
+    return identity
+}
+
+/// The tile options: one tile (none with --no-tile), named after the user unless --tile-name names it, with its name's
+/// first letter as the icon unless --icon picks one, and a profile ID made from the user's so it stays the same.
+func panelTiles(for identity: IX1500Scanner.Identity, in arguments: [String]) -> [SSNR.PanelProfile] {
+    guard !arguments.contains("--no-tile") else { return [] }
+    let tileName = option("--tile-name", in: arguments) ?? identity.name
+    return [SSNR.PanelProfile(id: String(identity.userID.uppercased().prefix(30)) + "01", name: tileName,
+                              iconID: Int(option("--icon", in: arguments) ?? "")
+                                  ?? SSNR.PanelProfile.letterIconID(for: tileName) ?? 68,
+                              description: "Scan to \(tileName)",
+                              colorID: option("--tile-color", in: arguments).map { text -> Int in
+                                  guard let value = Int(text), SSNR.userColorIDs.contains(value) else {
+                                      fail("--tile-color takes 1 to 8")
+                                  }
+                                  return value
+                              })]
+}
+
 var arguments = Array(CommandLine.arguments.dropFirst())
 guard !arguments.isEmpty else { print(usage); exit(2) }
 let verb = arguments.removeFirst()
@@ -697,6 +768,49 @@ do {
             print("Wi-Fi MAC address: " + (reading.macAddress.map(VENS.macAddressText) ?? "not found"))
             break
         }
+        // The touch panel (iX1500): read it, or add this identity's user; listen --identity stands by as that user.
+        let panelIdentityPath = option("--identity", in: arguments)
+        var panelUser: USBScanner.PanelUser?
+        if let panelIdentityPath, givenHost == "panel" || givenHost == "listen" {
+            let adding = givenHost == "panel" && arguments.contains("--add-user")
+            let identity = try panelIdentity(at: panelIdentityPath, in: arguments, create: adding,
+                                             colorNote: givenHost == "listen" ? "; written when this user is chosen" : "")
+            panelUser = USBScanner.PanelUser(identity: identity, profiles: panelTiles(for: identity, in: arguments))
+        }
+        if givenHost == "panel" {
+            var configuration = USBScanner.Configuration()
+            configuration.panelUser = panelUser
+            let scanner = USBScanner(channel: channel, configuration: configuration)
+            do {
+                if arguments.contains("--add-user") {
+                    guard let panelUser else { fail("usb panel --add-user needs --identity <file>") }
+                    switch try await scanner.addPanelUser() {
+                    case .added: print("user \"\(panelUser.identity.name)\" added: choose it on the touch panel while "
+                                       + "`usb listen --identity` runs")
+                    case .alreadyAdded: print("the scanner already lists this identity's user; nothing written")
+                    }
+                }
+                let reading = try await scanner.readPanel()
+                let ours = panelUser.map { SSNR.hostIDText(mac: $0.identity.mac) }
+                let users = reading.profiles.users?.users ?? []
+                let chosenID = reading.profiles.users?.select?.id
+                print("panel: \(reading.panel)")
+                print("chosen user: " + (users.first { $0.hostID == chosenID }.map { "\"\($0.name)\"" } ?? "none listed")
+                      + (chosenID != nil && chosenID == ours ? " (this identity's user)" : ""))
+                print("users: " + users.map { "\"\($0.name)\" colour \($0.colorID.map(String.init) ?? "?")"
+                                              + ($0.hostID == ours ? " (this identity's)" : "") }.joined(separator: ", "))
+                print("the chosen user's tiles: " + (reading.profiles.profiles.isEmpty ? "none"
+                    : reading.profiles.profiles.map { "\"\($0.name)\"" }.joined(separator: ", ")))
+                if ours != nil, !users.contains(where: { $0.hostID == ours }) {
+                    print("this identity's user is not on the panel: run usb panel --add-user")
+                }
+            } catch {
+                await channel.close()
+                throw error
+            }
+            await channel.close()
+            break
+        }
         guard givenHost == "scan" || givenHost == "listen" else {
             let info = try await USBScanner(channel: channel).readInfo()
             if let identity = info.inquiry {
@@ -729,6 +843,7 @@ do {
         configuration.grayFromScanner = !arguments.contains("--gray-from-color")
         configuration.includeBacks = !arguments.contains("--front-only")
         configuration.maximumSheets = option("--sheets", in: arguments).flatMap(Int.init)
+        configuration.panelUser = panelUser
         if let seconds = option("--next-sheet", in: arguments).flatMap(Int.init) { configuration.nextSheetTimeout = .seconds(seconds) }
         let showStatus = tracing
         configuration.onProgress = { progress in
@@ -769,8 +884,11 @@ do {
                 for try await event in await scanner.standby(scanOnButton: scanOnButton) {
                     switch event {
                     case .standingBy:
-                        stamped("standing by. Press the Scan button" + (scanOnButton
-                            ? " with a sheet in (on the iX500, hold it about 3 s for a long page)" : "") + "; Ctrl-C to stop.")
+                        stamped(panelUser != nil
+                            ? "standing by as \"\(panelUser!.identity.name)\". Choose that user on the panel, then tap Scan "
+                                + "on its tile with a sheet in (hold it 3 s for a long page); Ctrl-C to stop."
+                            : "standing by. Press the Scan button" + (scanOnButton
+                                ? " with a sheet in (on the iX500, hold it about 3 s for a long page)" : "") + "; Ctrl-C to stop.")
                     case .hardwareStatus(let bytes):
                         stamped("hardware status: " + bytes.map { String(format: "%02x", $0) }.joined(separator: " "))
                     case .button(let button):
@@ -797,6 +915,13 @@ do {
                         stamped("scan ended" + (error.map { ": \($0)" } ?? "") + "; standing by")
                     case .recovered(let error):
                         stamped("a status read failed (\(error)); the scanner answers again, standing by")
+                    case .panelUserChosen(let ours):
+                        stamped(ours ? "this identity's user is chosen on the panel" : "another user is chosen on the panel")
+                    case .profilesWritten:
+                        stamped("this user's tiles written to the scanner")
+                    case .tile(let profile):
+                        stamped("Scan on tile " + (profile.map { "\"\($0.name)\"" } ?? "(none named)")
+                                + (profile?.userID == panelUser?.identity.userID ? "" : ": not this user's, no scan"))
                     }
                 }
                 return pages
@@ -1125,63 +1250,13 @@ do {
         }
         guard let host = arguments.first, !host.hasPrefix("--") else { fail("ix1500 \(action) needs the scanner's address") }
         guard let identityPath = option("--identity", in: arguments) else { fail("ix1500 \(action) needs --identity <file>") }
-        let identityURL = URL(fileURLWithPath: identityPath)
-        var identity: IX1500Scanner.Identity
-        let colorOption = option("--color", in: arguments)
-        let color = colorOption.map { text -> Int in
-            guard let value = Int(text), SSNR.userColorIDs.contains(value) else {
-                fail("--color takes 1 to 8, such as 1 (blue) or 2 (red)")
-            }
-            return value
-        }
-        func saveIdentity() throws {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(identity).write(to: identityURL)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: identityPath)
-        }
         let scanButton = action == "listen" && arguments.contains("--scan-button")
-        if action == "add-user" || scanButton, !FileManager.default.fileExists(atPath: identityPath) {
-            guard let name = option("--name", in: arguments) else {
-                fail("\(identityPath) does not exist: give --name <user name> to make a new identity there")
-            }
-            identity = IX1500Scanner.Identity.generate(name: name, colorID: color ?? 1)
-            try saveIdentity()
-            print("new identity saved to \(identityPath); keep it, the scanner's user names it")
-        } else {
-            do {
-                identity = try JSONDecoder().decode(IX1500Scanner.Identity.self, from: Data(contentsOf: identityURL))
-            } catch {
-                fail("could not read the identity in \(identityPath): \(error)")
-            }
-            if let color, color != identity.colorID {
-                identity.colorID = color
-                try saveIdentity()
-                print("colour \(color) saved to \(identityPath)" + (action == "listen" ? "; written when this user is chosen" : ""))
-            }
-            if action == "update-user", let name = option("--name", in: arguments), name != identity.name {
-                identity.name = name
-                try saveIdentity()
-                print("name saved to \(identityPath)")
-            }
-        }
+        let identity = try panelIdentity(at: identityPath, in: arguments, create: action == "add-user" || scanButton,
+                                         rename: action == "update-user",
+                                         colorNote: action == "listen" ? "; written when this user is chosen" : "")
         let directory = URL(fileURLWithPath: option("--out", in: arguments) ?? ".")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        // One tile (none with --no-tile), named after the user unless --tile-name names it, with its name's first
-        // letter as the icon unless --icon picks one, and a profile ID made from the user's so it stays the same.
-        let tileName = option("--tile-name", in: arguments) ?? identity.name
-        let tile = SSNR.PanelProfile(id: String(identity.userID.uppercased().prefix(30)) + "01", name: tileName,
-                                     iconID: Int(option("--icon", in: arguments) ?? "")
-                                         ?? SSNR.PanelProfile.letterIconID(for: tileName) ?? 68,
-                                     description: "Scan to \(tileName)",
-                                     colorID: option("--tile-color", in: arguments).map { text -> Int in
-                                         guard let value = Int(text), SSNR.userColorIDs.contains(value) else {
-                                             fail("--tile-color takes 1 to 8")
-                                         }
-                                         return value
-                                     })
-        var configuration = IX1500Scanner.Configuration(identity: identity,
-                                                        profiles: arguments.contains("--no-tile") ? [] : [tile])
+        var configuration = IX1500Scanner.Configuration(identity: identity, profiles: panelTiles(for: identity, in: arguments))
         configuration.includeBacks = !arguments.contains("--front-only")
         if scanButton {
             configuration.mode = .scanButton

@@ -155,6 +155,30 @@ extension FujitsuUSB {
     /// MODE SELECT page `3A` with `c0 11`, which was not needed for this.
     public static let resumeCloudWaitModePage: [UInt8] = [0, 0, 0, 0, 0x2C, 6, 7, 0, 0, 0, 0, 0]
 
+    /// The first byte of MODE SELECT page `2C` as ScanSnap Home for Windows brackets each step with the iX1500's touch
+    /// panel over USB (captures of 2026-12-07). On the iX100 the same page ends (`06`) and restarts (`07`) the wait for
+    /// ScanSnap Cloud. What the values do on the scanner is not known; these are when Home sent them.
+    public enum PanelMode: UInt8, Sendable, CaseIterable {
+        /// After connecting and after each profile write. Once answered 3/80/31, sent just as the panel switched to
+        /// Home's user, before Home had taken it.
+        case ready = 0x06
+        /// Before a scan: after `SSNR.JSONCall.panelProfile` or `selectProfile`.
+        case scanning = 0x04
+        /// Once the job is over.
+        case jobEnded = 0x05
+        /// Before a profile write, on quitting, and before the setup reads.
+        case leaving = 0x07
+        /// Just before a profile write (`SSNR.JSONCall.writeProfiles`); hardware status byte 16 reads `81` meanwhile.
+        case writing = 0x16
+        /// Just after a profile write.
+        case written = 0x17
+    }
+
+    /// MODE SELECT page `2C` with `mode`: the 4-byte header, the page code, its length (6), the value, five zeros.
+    public static func panelModePage(_ mode: PanelMode) -> [UInt8] {
+        [0, 0, 0, 0, 0x2C, 6, mode.rawValue, 0, 0, 0, 0, 0]
+    }
+
     /// Whether the 32-byte hardware status (`Command.hardwareStatus`) says the scanner is waiting to scan for
     /// ScanSnap Cloud: byte 16 bit 2 (`84` before `END WAITING SCAN`, `80` after, on an iX100).
     public static func isWaitingToScan(hardwareStatus status: [UInt8]) -> Bool {

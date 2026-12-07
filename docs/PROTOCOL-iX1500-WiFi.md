@@ -490,6 +490,23 @@ one setting at a time was changed on the panel and everything read again:
   instead of `00`. `SETUP NET END` straight afterwards answered `00`. With the panel back on its home screen (`80`,
   `00`), START answered `00` and the reads worked.
 
+### Our own code over USB (2026-12-08)
+
+`USBScanner` from a Mac (macOS 27.2) with the iX1500 (firmware `AB00`) plugged straight in, ScanSnap Home quit, as the
+panel user `IX1500Scanner` had added over Wi-Fi (`scansnip usb panel`, then `usb listen --identity <file> --scan
+--trace`):
+
+- **`0x0100` alone answers**: the users, the chosen one and its tiles, with no `0x0700`, page `2C` or announce first.
+- **The announce does not choose the user.** `0x0700` (reply `01 00 00 00`), `2C` `06` and `0x0210` were answered
+  while Home's PC user was chosen, and the panel stayed on it. Choosing our user on the panel showed in `C2` bytes
+  32-39 within a poll; then `0x0a00`, `0x0210`, `0x0100`, `2C` `07` `16`, the `0x0110` write (1.6 s), `17`, `06`:
+  all answered, and the tile showed with Scan active.
+- **A tap is byte 4 going to `01`, a hold to `21`**, as from Home; `0x0200` named our tile within 0.15 s. Byte 4
+  read `00` again after each scan, so a second tap showed; before the run it read `20`, left from a hold earlier,
+  so a client must take only a change to `01` or `21`. Two taps and a hold each scanned a marked slip at 150 dpi,
+  both sides, upright, with `2C` `04` before and `05` after; the hold's long window came back cut to the slip.
+- **Leaving**: `0x0410` and `2C` `07` answered on Ctrl-C.
+
 ## Open questions
 
 1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.
@@ -506,5 +523,5 @@ one setting at a time was changed on the panel and everything read again:
    answered above).
 7. The iX1500's power-off and Wi-Fi setup over Wi-Fi (`E6` closed the connection; control command `0x40` not tried),
    and the discovery reply's bytes 124-143.
-8. Over USB: what `0x0700` and `0x0a00` return, pages `2B` and `2F`, the `f1` CDB, and whether our own
-   `SETUP PROF INFO` calls take the panel and get the tile's Scan (not yet tried).
+8. Over USB: what `0x0700` and `0x0a00` return, pages `2B` and `2F`, and the `f1` CDB. (Whether our own
+   `SETUP PROF INFO` calls take the panel and get the tile's Scan: answered, yes; see "Our own code over USB".)

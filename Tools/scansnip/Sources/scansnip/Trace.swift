@@ -143,7 +143,15 @@ struct TracingSCSIChannel: SCSIChannel {
 
     func run(_ cdb: [UInt8], output: [UInt8], inputLength: Int, timeout: Duration) async throws -> SCSIResult {
         let began = Date()
-        let head = hex(cdb) + " out \(output.count) in \(inputLength)"
+        var head = hex(cdb) + " out \(output.count) in \(inputLength)"
+        // The touch panel's calls over USB: name the step and, in the request, the call (no JSON, which names users).
+        if cdb.first == 0x1D, output.count >= 32, Array(output.prefix(16)) == SSNR.USBPanel.name,
+           let step = SSNR.USBPanel.Step(rawValue: output[16]) {
+            head += " (SETUP PROF INFO \(step)"
+                + (step == .request && output.count >= 34 ? String(format: " %02x%02x", output[32], output[33]) : "") + ")"
+        } else if cdb.first == 0x15, output.count > 6, output[4] == 0x2C {
+            head += String(format: " (page 2C %02x)", output[6])
+        }
         do {
             let result = try await base.run(cdb, output: output, inputLength: inputLength, timeout: timeout)
             var line = head + " -> status " + String(format: "%02x", result.status.scsiStatus) + ", \(result.data.count) bytes"

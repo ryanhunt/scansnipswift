@@ -25,7 +25,7 @@ top.
 | Model | USB | Wi-Fi | Notes |
 |---|---|---|---|
 | iX500 | scans both sides with `USBScanner` (macOS; iPadOS through `Drivers/ScanSnipUSBDriver`, checked at 150 and 300 dpi; colour pages are the scanner's JPEGs) | scans both sides with `WiFiScanner.scan(_:includeBacks:)` (checked at 150, 300 and 600 dpi from a Mac and an iPhone; 200 not yet; no blank-page removal at 600) | Duplex sheet feeder. Macs pair once over USB (ScanSnap Home does it); phones use the password. |
-| iX1500 | scans both sides with `USBScanner` on a Mac, with the iX500's sequence (checked at 150 and 300 dpi, three sheets in order, 2026-12-06), and reads its setup (Wi-Fi settings, host table, MAC, power-off). On an iPad Pro (M1) through the driver: info, and three sheets at 300 dpi in order (2026-12-06). Its Scan button does nothing over USB: the panel offers it only to a host holding a panel user, not yet worked out over USB, so `standby()` refuses it, and so do the setup writes and `setPowerOff`, none tried on it | `IX1500Scanner` (experimental): adds its own user to the touch panel (`addUser()`), writes its tiles whenever that user is chosen, and scans both sides when Scan is pressed on one (`standby()`; checked at 300 dpi from a Mac, 2026-12-06); or, as the ScanSnap iOS app, holds the panel with one Scan button and no user or tiles (`Configuration.Mode.scanButton`, checked from a Mac, 2026-12-06). Discovery, `readInfo()` (firmware, page counts) and `readStatus()` (who is chosen on the panel) need no registration (checked 2026-12-06). | Duplex sheet feeder with a touch panel. No power-off or Wi-Fi setup yet. From an iPhone (the demo app, one-button mode, 2026-12-06): stacks of up to twenty sheets in order, a 752 mm receipt whole, and a scan sent to the background that stopped cleanly after the current sheet; the panel-user mode from an iPhone, and the iPad (the same code), not yet run. [Notes](docs/PROTOCOL-iX1500-WiFi.md). |
+| iX1500 | scans both sides with `USBScanner` on a Mac, with the iX500's sequence (checked at 150 and 300 dpi, three sheets in order, 2026-12-06), and reads its setup (Wi-Fi settings, host table, MAC, power-off). On an iPad Pro (M1) through the driver: info, and three sheets at 300 dpi in order (2026-12-06). Its Scan button needs a panel user: `standby()` with `Configuration.panelUser` takes the panel and scans from that user's tile, and `readPanel()` reads the panel and `addPanelUser()` adds the user, built from captures of ScanSnap Home for Windows: standby and the read checked from a Mac (2026-12-08), taps and a hold scanned at 150 dpi; `addPanelUser()` not yet run on hardware; the setup writes and `setPowerOff` are refused, none tried on it | `IX1500Scanner` (experimental): adds its own user to the touch panel (`addUser()`), writes its tiles whenever that user is chosen, and scans both sides when Scan is pressed on one (`standby()`; checked at 300 dpi from a Mac, 2026-12-06); or, as the ScanSnap iOS app, holds the panel with one Scan button and no user or tiles (`Configuration.Mode.scanButton`, checked from a Mac, 2026-12-06). Discovery, `readInfo()` (firmware, page counts) and `readStatus()` (who is chosen on the panel) need no registration (checked 2026-12-06). | Duplex sheet feeder with a touch panel. No power-off or Wi-Fi setup yet. From an iPhone (the demo app, one-button mode, 2026-12-06): stacks of up to twenty sheets in order, a 752 mm receipt whole, and a scan sent to the background that stopped cleanly after the current sheet; the panel-user mode from an iPhone, and the iPad (the same code), not yet run. [Notes](docs/PROTOCOL-iX1500-WiFi.md). |
 | iX100 | scans with `USBScanner` (macOS; iPadOS on M-series iPads through `Drivers/ScanSnipUSBDriver`; ends ScanSnap Cloud's wait first) | scans with `WiFiScanner` (checked from a Mac, an iPhone and an iPad) | One sheet at a time, single-sided, battery. [Notes](docs/PROTOCOL-iX100-WiFi.md). |
 
 ### Models not yet checked on hardware
@@ -300,9 +300,26 @@ iX1500 (`ScannerError.unsupportedModel`), and so do `scansnip scan`, `listen`, `
 discover`, `info` and `owner` take it, and `scansnip ix1500 add-user` and `ix1500 listen` drive `IX1500Scanner`.
 
 Over USB, `USBScanner` scans an iX1500 as it scans an iX500 (`scansnip usb scan --model ix1500`) and reads its setup
-(`scansnip usb info`, `wifi`, `mac`, `hosts`, `power-off`). `standby()`, the setup writes and `setPowerOff` throw
-`ScannerError.unsupportedModel` on it: its panel offers Scan only to a host holding a panel user, and ScanSnap Home's
-USB commands for that (`SETUP PROF INFO`, `CONF DATA ...`) are not yet captured.
+(`scansnip usb info`, `wifi`, `mac`, `hosts`, `power-off`). The setup writes and `setPowerOff` throw
+`ScannerError.unsupportedModel` on it.
+
+Its panel offers Scan only to a host holding a panel user, over USB as over Wi-Fi. ScanSnap Home for Windows does that
+over USB with the Wi-Fi JSON calls inside `SETUP PROF INFO` diagnostics (`SSNR.USBPanel`), and `USBScanner` does the
+same, **experimentally** (checked from a Mac, 2026-12-08: taps and a hold on its tile scanned): set `Configuration.panelUser` (the same `IX1500Scanner.Identity`
+as over Wi-Fi is the same user), add the user once with `addPanelUser()` (or `IX1500Scanner.addUser()` over Wi-Fi),
+then `standby()` writes its tiles whenever it is chosen on the panel and scans when Scan is tapped on one (a hold scans
+a long page). Without a panel user `standby()` refuses an iX1500. `readPanel()` reads the users and tiles without
+writing (`scansnip usb panel`, `usb panel --add-user`, `usb listen --identity <file> --scan`).
+
+```swift
+var configuration = USBScanner.Configuration(resolution: 300)
+configuration.panelUser = .init(identity: identity, profiles: [tile])
+let scanner = USBScanner(channel: try IOUSBHostChannel.open(), configuration: configuration)
+_ = try await scanner.addPanelUser()        // once; then choose the user on the panel
+for try await event in await scanner.standby() {
+    if case .page(let page) = event { save(page) }
+}
+```
 
 ## Configuration and setup
 
