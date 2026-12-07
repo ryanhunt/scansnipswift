@@ -29,7 +29,8 @@ capture. Commit the facts you learn from it.
 3. Do the one thing you want to learn, and nothing else: for example open Home, open the Scan window and switch
    Cloud mode off. Note the time.
 4. Stop and save as `captures/<what>.pcapng`.
-5. Decode on the Mac:
+5. Decode on the Mac (on Windows, only the `ScanSnipCapture` library builds, not the `scansnip` tool; see
+   "Decoding on the PC" in [CAPTURING-iX1500-USB.md](CAPTURING-iX1500-USB.md)):
 
 ```bash
 swift build --package-path Tools/scansnip
