@@ -52,6 +52,9 @@ Tools/scansnip/.build/debug/scansnip usb rename <name> | --factory   # the name 
 Tools/scansnip/.build/debug/scansnip [usb] power-off [--set 1h|2h|4h|8h|never]   # iX500 automatic power-off, Wi-Fi or USB (--set is a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb listen --model ix500 [--scan]   # stand by for the Scan button over USB, print status changes
 Tools/scansnip/.build/debug/scansnip usb mac                 # the scanner's Wi-Fi MAC over USB (no writes), then find it on Wi-Fi
+Tools/scansnip/.build/debug/scansnip usb panel [--identity <file>]          # iX1500: the panel's users and tiles over USB (no writes)
+Tools/scansnip/.build/debug/scansnip usb panel --add-user --identity <file> # iX1500: add our panel user over USB (a write; ask first)
+Tools/scansnip/.build/debug/scansnip usb listen --identity <file> --scan    # iX1500: stand by as that user, scan from its tile (writes its tiles; ask first)
 Tools/scansnip/.build/debug/scansnip usb recover             # drop what a killed session left queued, then identify (no writes)
 Tools/scansnip/.build/debug/scansnip decode-usb captures/<file>.pcapng   # commands in a USB capture
 cd Examples/ScanSnipDemo && xcodegen generate && xcodebuild -project ScanSnipDemo.xcodeproj -target ScanSnipUSBDriver -sdk driverkit build CODE_SIGNING_ALLOWED=NO   # the iPad driver, unsigned
@@ -90,6 +93,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `docs/PROTOCOL-iX500-WiFi.md` | Copy of ScanSnack's iX500 protocol notes, then open-scansnap's findings; our hardware findings go in its last section |
 | `docs/PROTOCOL-iX100-WiFi.md` | Our own iX100 notes from hardware and an iOS-app capture |
 | `docs/PROTOCOL-iX1500-WiFi.md` | Our iX1500 notes on top of ScanSnack's: the touch panel's profile list (version 3), ScanSnap Home adding the scanner, our own user and tile; and ScanSnap Home for Windows driving the panel over USB |
+| `Sources/ScanSnipProtocol/SSNRUSB.swift` | The iX1500's panel calls over USB (`SSNR.USBPanel`: the five `SETUP PROF INFO` steps); MODE SELECT page `2C` is `FujitsuUSB.PanelMode` |
 | `Sources/ScanSnipProtocol/SSNR.swift`, `Sources/ScanSnipScanner/IX1500Scanner.swift` | The iX1500's `ssNR` wire format, and the client that adds its own panel user (`addUser`), stands by as it, rewrites its tiles whenever that user is chosen, and scans from them; `readInfo` and `readStatus` (the chosen user) without registering |
 
 ## Scanner facts that cost time to learn (from the upstreams)
@@ -275,15 +279,18 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   `03.03`, more `[system]` keys), the host table, the MAC and `GET POWOFF TIME ` all answer as on the iX500, and the
   iX500's scan sequence works unchanged (both sides, in order, cut to the sheet), so `USBScanner` gives it that. Its
   Scan button does not: polling saw no press, because the panel offers Scan only to a host holding a panel user (it
-  showed Home's user, Scan greyed, "The device is not responding"). `standby()`, the setup writes and `setPowerOff`
-  refuse it until the commands below are tried with our own code.
+  showed Home's user, Scan greyed, "The device is not responding"). The setup writes and `setPowerOff` refuse it.
+  `standby()` needs `Configuration.panelUser` on it and then drives the panel as below: checked from a Mac
+  (2026-12-08): taps and a hold on its tile scanned, and `addPanelUser` added a user (no pairing step).
 - **iX1500 over USB: Home drives the panel with the Wi-Fi JSON calls** (USB captures of Home for Windows,
   2026-12-07): each `0x41` sub (`0x0210` take the panel, `0x0100` read, `0x0110` write, `0x0200` which tile,
   `0x0410` let go) goes through `SETUP PROF INFO ` in five SEND/RECEIVE DIAGNOSTIC steps; the write needed no
   pairing step. A tile's tap or hold shows only in `C2` byte 4 (no notice), and MODE SELECT page `2C` brackets each
   step (`04` before a scan, `05` after the job, `16`/`17` around a write). `CONF DATA` was never sent. Layouts in
   docs/PROTOCOL-iX1500-WiFi.md, "Over USB". The sub code is big-endian there (`02 10`), the `SETUP NET CMD` opcode
-  little-endian: reading one as the other gave wrong names once.
+  little-endian: reading one as the other gave wrong names once. Our own calls (2026-12-08): `0x0100` answers with
+  nothing before it; the announce does not choose our user (choose it on the panel); byte 4 can hold `20` from an
+  old hold, so take only a change to `01` or `21`, and it reads `00` again after each scan.
 - **iX1500 over USB: it picks the next sheet while reading one** (iPad, 2026-12-06): after the second of three sheets
   the feeder bit read empty with byte 2 bit 7 set (`00 00 80 80`, a sheet already picked), and the feed that ends the
   job pushed the third out unscanned; the panel then stayed on its scanning screen until a later scan ended cleanly.

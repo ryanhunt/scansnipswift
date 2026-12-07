@@ -58,6 +58,12 @@ public enum SSNR {
         case selectProfile = 0x0610
         /// Show a profile on the touch panel: `{"version": 1, "prof_id": ..., "req_mode": 1}`.
         case showProfile = 0x0810
+        /// Over USB only: ScanSnap Home's first call on connecting, with no JSON. Its reply carried the 4 bytes
+        /// `01 00 00 00` each time seen (2026-12-07). Meaning unknown.
+        case usbConnect = 0x0700
+        /// Over USB only: sent with no JSON when Home connected again after the panel had switched to its user; the
+        /// reply carried `00 00 00 00` (2026-12-07). Meaning unknown.
+        case usbReconnect = 0x0a00
     }
 
     /// A frame from this host: `u32 length | ssNR | u32 command | u32 0 | 6 B MAC | u16 0 | 4 B extra | u32 0 | body`.

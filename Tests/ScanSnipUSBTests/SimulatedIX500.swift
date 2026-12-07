@@ -103,6 +103,38 @@ actor SimulatedIX500: SCSIChannel {
 
     var opcodes: [UInt8] { cdbs.map { $0[0] } }
 
+    struct Tile: Sendable {
+        var id, name, userID: String
+    }
+
+    /// A touch panel (the iX1500's), answering `SETUP PROF INFO`; nil for a scanner without one.
+    private(set) var panel: SimulatedPanel?
+
+    func setPanel(_ panel: SimulatedPanel?) {
+        self.panel = panel
+    }
+
+    /// Scan tapped (`01`) or held (`21`) on a tile: byte 4 for the next status reads (`pressButton`), and the tile the
+    /// panel then names.
+    func tap(_ tile: Tile, reads: [UInt8] = [0x01]) {
+        panel?.tapped = SimulatedPanel.tile(id: tile.id, name: tile.name, userID: tile.userID)
+        pressButton(reads)
+    }
+
+    /// Another user, or this one, chosen on the panel: the scanner drops the tiles until that user's host writes them.
+    func choose(hostID: String) {
+        panel?.chosen = hostID
+        panel?.profiles = []
+    }
+
+    /// Every panel call's code, in order.
+    var panelCalls: [UInt16] { panel?.calls ?? [] }
+    /// Every profile list written to the panel, as JSON.
+    var panelWrites: [Data] { (panel?.writes ?? []).map { try! JSONSerialization.data(withJSONObject: $0) } }
+
+    /// The first byte of each MODE SELECT page `2C`, in order.
+    var panelModes: [UInt8] { dataOut.filter { $0.count > 6 && $0[4] == 0x2C }.map { $0[6] } }
+
     func run(_ cdb: [UInt8], output: [UInt8], inputLength: Int, timeout: Duration) async throws -> SCSIResult {
         cdbs.append(cdb)
         switch cdb[0] {
@@ -134,7 +166,17 @@ actor SimulatedIX500: SCSIChannel {
             status[4] = buttonReads.isEmpty ? 0 : buttonReads.removeFirst()
             status[5] = 1
             status[16] = 0x80
+            if inputLength >= 0x30 {
+                status += [UInt8](repeating: 0, count: inputLength - status.count)
+                if let panel { status.replaceSubrange(32..<40, with: panel.chosenHostIDBytes) }
+            }
             return good(status)
+        case 0x1D where panel != nil:
+            dataOut.append(output)
+            _ = panel?.send(output)
+            return good([])
+        case 0x1C where panel?.pendingAnswer != nil:
+            return good(Array((panel?.takeAnswer() ?? []).prefix(inputLength)))
         case 0x1D, 0x15, 0x2A:
             dataOut.append(output)
             return good([])

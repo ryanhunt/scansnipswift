@@ -31,6 +31,7 @@ import ScanSnipScanner
         case .page(let page): "page \(page.sheet) \(page.side)"
         case .scanEnded(let error): error.map { "ended: \($0)" } ?? "ended"
         case .recovered: "recovered"
+        case .panelUserChosen, .profilesWritten, .tile: nil
         }
     }
 

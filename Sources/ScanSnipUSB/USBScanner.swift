@@ -71,12 +71,30 @@ public actor USBScanner {
         /// as ScanSnap Home does when it quits, so the Scan button sends to the cloud again. Otherwise the wait
         /// stays ended until the scanner is turned off.
         public var resumesCloudWaiting = true
+        /// On a scanner with a touch panel (the iX1500), the panel user this host is over USB, and its tiles:
+        /// `standby(scanOnButton:)` needs it there, since the panel offers Scan only to the chosen user's host;
+        /// `addPanelUser()` writes it. The same identity as `IX1500Scanner`'s over Wi-Fi is the same user.
+        public var panelUser: PanelUser?
         /// Called as a scan moves along. Called on the scanner's actor: hop to the main actor for UI state.
         public var onProgress: (@Sendable (Progress) -> Void)?
 
         public init(resolution: Int = 150, colorMode: ColorMode = .color) {
             self.resolution = resolution
             self.colorMode = colorMode
+        }
+    }
+
+    /// A user of the touch panel (`Configuration.panelUser`): who it is, and the tiles it shows while chosen.
+    public struct PanelUser: Sendable, Equatable {
+        /// Keep it: the scanner's user and tiles name it. Over USB its host port is only announced.
+        public var identity: IX1500Scanner.Identity
+        /// The tiles, written whenever the user is chosen and the scanner lacks them (it keeps only the chosen
+        /// user's).
+        public var profiles: [SSNR.PanelProfile]
+
+        public init(identity: IX1500Scanner.Identity, profiles: [SSNR.PanelProfile]) {
+            self.identity = identity
+            self.profiles = profiles
         }
     }
 
@@ -865,6 +883,14 @@ public actor USBScanner {
         /// The scan the button started is over and its job ended; the error, if it failed (`ScannerError.noSheet`
         /// when nothing was put in). Standing by goes on.
         case scanEnded((any Error)?)
+        /// A touch-panel scanner: the user chosen on the panel is this host's (`Configuration.panelUser`), or no
+        /// longer is. Scan reaches this host only while it is.
+        case panelUserChosen(Bool)
+        /// A touch-panel scanner: this user's tiles were written to the scanner, which lacked them.
+        case profilesWritten
+        /// A touch-panel scanner: Scan was tapped (or held) on a tile, the one the panel names (nil if it named none).
+        /// A scan follows only for this user's tiles.
+        case tile(SSNR.Profile?)
     }
 
     /// **Experimental.** Waits for the scanner's Scan button over USB, as ScanSnap Home does: there are no notices
@@ -876,6 +902,14 @@ public actor USBScanner {
     /// for a press). Runs until the stream is dropped or its task cancelled; a scan the button started then still
     /// ends its job. A scanner waiting for ScanSnap Cloud is taken out of the wait first, so its button comes here,
     /// and put back afterwards when `resumesCloudWaiting`. Not while a scan runs (`ScannerError.alreadyScanning`).
+    ///
+    /// On a scanner with a touch panel (the iX1500) it needs `Configuration.panelUser`, whose user must already be on
+    /// the panel (`addPanelUser()`, or `IX1500Scanner.addUser()` over Wi-Fi with the same identity): it takes the
+    /// panel as ScanSnap Home does over USB, writes the user's tiles whenever the user is chosen and the scanner lacks
+    /// them, watches hardware status byte 4 for a tap (`01`) or hold (`21`) on a tile, asks which tile it was, and
+    /// scans for this user's tiles (a hold as a long page). It lets go of the panel when it stops. Built from captures of
+    /// ScanSnap Home for Windows (2026-12-07); checked on an iX1500 from a Mac (firmware AB00, 2026-12-08): the tiles
+    /// written once its user was chosen, two taps and a hold each scanned at 150 dpi, and it let go on stopping.
     ///
     /// ScanSnap Home's helper holds the USB interface while it runs, and must be quit first.
     public func standby(scanOnButton: Bool = true) -> AsyncThrowingStream<StandbyEvent, Error> {
@@ -894,11 +928,15 @@ public actor USBScanner {
                             _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async {
         do {
             try await wake()
-            // The iX1500's panel offers Scan only to a host holding a panel user, which over USB is not yet worked
-            // out: polling saw a sheet go in but no press (2026-12-06). Assumed the same on every touch-panel model.
+            // The iX1500's panel offers Scan only to a host holding a panel user: polling saw a sheet go in but no
+            // press (2026-12-06). Assumed the same on every touch-panel model.
             if let model = try await usbModel(), model.touchPanel {
-                throw ScannerError.unsupportedModel("\(model.name): its Scan button needs a panel user, not yet "
-                                                    + "possible over USB; use scan(), or IX1500Scanner over Wi-Fi")
+                guard let user = configuration.panelUser else {
+                    throw ScannerError.unsupportedModel("\(model.name): its Scan button needs a panel user "
+                                                        + "(Configuration.panelUser); or use scan()")
+                }
+                try await runPanelStandby(user, model: model, scanOnButton: scanOnButton, continuation)
+                throw CancellationError()  // it ends only by throwing; never fall through to the button loop below
             }
             duplexJPEG = try await scansDuplexJPEG()
             picksAhead = false
@@ -994,6 +1032,300 @@ public actor USBScanner {
         }
         if Task.isCancelled { throw failure ?? CancellationError() }
         continuation.yield(.scanEnded(failure))
+    }
+
+    // MARK: The touch panel (iX1500)
+
+    /// What `readPanel()` reports.
+    public struct PanelReading: Sendable, Equatable {
+        /// The 48-byte hardware status: byte 16 is the panel's state, bytes 32-39 the chosen user's host ID.
+        public let hardwareStatus: [UInt8]
+        /// The panel's users, the chosen one, and the chosen user's tiles.
+        public let profiles: SSNR.ProfileList
+
+        public var panel: SSNR.PanelState { SSNR.PanelState(status: hardwareStatus) }
+        /// The chosen user's host ID, or nil if none is chosen (all zeros) or the status was short.
+        public var chosenHostID: [UInt8]? {
+            SSNR.chosenHostID(status: hardwareStatus).flatMap { $0.contains { $0 != 0 } ? $0 : nil }
+        }
+    }
+
+    /// **Experimental.** Reads a touch-panel scanner's users and the chosen user's tiles over USB (the panel's
+    /// `readProfiles` call, as ScanSnap Home for Windows sends it), with the hardware status. Writes nothing and does
+    /// not take the panel. Needs no other call first (checked on an iX1500, firmware AB00, 2026-12-08).
+    public func readPanel() async throws -> PanelReading {
+        try await exclusively {
+            try await self.wake()
+            try await self.requireTouchPanel("reading the panel")
+            let status = try await self.panelStatus()
+            let (list, _) = try await self.readPanelList()
+            return PanelReading(hardwareStatus: status, profiles: list)
+        }
+    }
+
+    /// **Experimental.** Adds `Configuration.panelUser`'s user to the touch panel over USB, its tiles left out (the
+    /// scanner keeps only the chosen user's; `standby` writes them once the user is chosen): the panel taken as
+    /// ScanSnap Home takes it, the scanner's list written back with this user added and the chosen user unchanged,
+    /// then the panel let go. Over USB Home's profile write needed no pairing step (2026-12-07). Quit ScanSnap Home
+    /// first, and leave the panel's settings screen closed. Checked on an iX1500 from a Mac (firmware AB00, 2026-12-08):
+    /// the new user listed, the chosen user and its tiles unchanged.
+    public func addPanelUser() async throws -> IX1500Scanner.AddUserResult {
+        let user = try requirePanelUser()
+        return try await exclusively {
+            try await self.wake()
+            try await self.requireTouchPanel("adding a panel user")
+            let hostID = SSNR.hostIDText(mac: user.identity.mac)
+            try await self.takePanel(user, reconnecting: false)
+            do {
+                let (list, json) = try await self.readPanelList()
+                guard list.users?.users.contains(where: { $0.hostID == hostID }) != true else {
+                    await self.letGoOfPanel(user)
+                    return .alreadyAdded
+                }
+                guard let selection = list.users?.select else {
+                    throw ScannerError.unexpectedReply("Add user: the profile list names no chosen user")
+                }
+                try await self.writePanelProfiles(user, current: json, selection: selection, writingOurs: false)
+                let (after, _) = try await self.readPanelList()
+                guard after.users?.users.contains(where: { $0.hostID == hostID }) == true else {
+                    throw ScannerError.commandFailed("Add user: the scanner took the write but does not list the user", nil)
+                }
+            } catch {
+                await letGoOfPanel(user)
+                throw error
+            }
+            await letGoOfPanel(user)
+            return .added
+        }
+    }
+
+    /// Stands by as `user` on a touch-panel scanner until cancelled or a command fails; lets go of the panel either
+    /// way. Only ends by throwing.
+    private func runPanelStandby(_ user: PanelUser, model: ScanSnapModel, scanOnButton: Bool,
+                                 _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws {
+        try checkPanelColors(user)
+        duplexJPEG = Self.takesDuplexJPEG(model)
+        picksAhead = model.picksNextSheetEarly
+        let hostID = SSNR.hostID(mac: user.identity.mac)
+        do {
+            try await connectPanel(user, reconnecting: false, continuation)
+            continuation.yield(.standingBy)
+            lastStatus = []
+            var chosen: Bool?
+            // Byte 4 as last read: a tap or hold is a change to `01` or `21`, never a value left from before.
+            var lastButton: UInt8?
+            var failures = 0
+            while true {
+                try Task.checkCancellation()
+                let status: [UInt8]
+                do {
+                    status = try await panelStatus()
+                    failures = 0
+                } catch where !(error is CancellationError) && !Task.isCancelled {
+                    failures += 1
+                    guard failures < 3 else { throw error }
+                    continuation.yield(.recovered(error))
+                    _ = await channel.flush()
+                    try await wake()
+                    lastStatus = []
+                    continue
+                }
+                let head = Array(status.prefix(8))
+                if head != lastStatus {
+                    lastStatus = head
+                    continuation.yield(.hardwareStatus(head))
+                }
+                // The status names the chosen user; choosing this one makes the scanner wait for its host to write
+                // the tiles (Home noticed within 2 s and wrote them, 2026-12-07).
+                if let chosenID = SSNR.chosenHostID(status: status), chosenID.contains(where: { $0 != 0 }) {
+                    let ours = chosenID == hostID
+                    if ours != chosen {
+                        let first = chosen == nil
+                        chosen = ours
+                        continuation.yield(.panelUserChosen(ours))
+                        if ours && !first {
+                            try await connectPanel(user, reconnecting: true, continuation)
+                            continue
+                        }
+                    }
+                }
+                let button = status.count > 4 ? status[4] : 0
+                defer { lastButton = button }
+                guard let previous = lastButton, button != previous, button == 0x01 || button == 0x21 else {
+                    try await Task.sleep(for: configuration.buttonPollInterval)
+                    continue
+                }
+                let held = button == 0x21
+                continuation.yield(.button(held ? .held : .pressed))
+                let reply = try await panelCall(.panelProfile)
+                let profile = reply.json.flatMap { try? JSONDecoder().decode(SSNR.ProfileList.self, from: Data($0)) }?
+                    .profiles.first
+                continuation.yield(.tile(profile))
+                guard scanOnButton, profile?.userID == user.identity.userID else { continue }
+                // Home sent these around each scan; what they do is not known, so a refusal does not stop the scan.
+                try? await panelMode(.scanning)
+                try await buttonScan(longPage: held, continuation)
+                try? await panelMode(.jobEnded)
+            }
+        } catch {
+            // Cancelled by now, which could cancel the commands too: let go in a task of its own.
+            await Task { await self.letGoOfPanel(user) }.value
+            throw error
+        }
+    }
+
+    /// Takes the panel as `user` and writes its tiles if it is the chosen user and the scanner lacks them. Throws if
+    /// the scanner does not list the user.
+    private func connectPanel(_ user: PanelUser, reconnecting: Bool,
+                              _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws {
+        let hostID = SSNR.hostIDText(mac: user.identity.mac)
+        try await takePanel(user, reconnecting: reconnecting)
+        let (list, json) = try await readPanelList()
+        guard list.users?.users.contains(where: { $0.hostID == hostID }) == true else {
+            throw ScannerError.commandFailed("The scanner does not list this panel user; add it first (addPanelUser)", nil)
+        }
+        guard let selection = list.users?.select, selection.id == hostID,
+              SSNR.differs(list, hostID: hostID, userID: user.identity.userID, userName: user.identity.name,
+                           colorID: user.identity.colorID, profiles: user.profiles) else { return }
+        try await writePanelProfiles(user, current: json, selection: selection, writingOurs: true)
+        continuation.yield(.profilesWritten)
+    }
+
+    /// ScanSnap Home's way in over USB: `usbConnect` and page `2C` `06` the first time, `usbReconnect` after the panel
+    /// came back to its user, then the announce (`0x0210`). The `06` once answered 3/80/31 for Home, so its failure
+    /// is let pass.
+    private func takePanel(_ user: PanelUser, reconnecting: Bool) async throws {
+        _ = try await panelCall(reconnecting ? .usbReconnect : .usbConnect)
+        if !reconnecting { try? await panelMode(.ready) }
+        _ = try await panelCall(.announce, announceJSON(user))
+    }
+
+    /// ScanSnap Home's way out: the announce's JSON as `leave` (`0x0410`), then page `2C` `07`. Failures are let pass.
+    private func letGoOfPanel(_ user: PanelUser) async {
+        _ = try? await panelCall(.leave, announceJSON(user))
+        try? await panelMode(.leaving)
+    }
+
+    /// The scanner's list with `user` merged in, written as Home writes it over USB: page `2C` `07` and `16`, the
+    /// list, `17` and `06`. With `writingOurs` the user's tiles replace its old ones; without, only the user is added.
+    private func writePanelProfiles(_ user: PanelUser, current: [UInt8], selection: SSNR.ProfileList.Selection,
+                                    writingOurs: Bool) async throws {
+        let ours = SSNR.profileWriteJSON(userName: user.identity.name, userID: user.identity.userID,
+                                         hostID: SSNR.hostIDText(mac: user.identity.mac), colorID: user.identity.colorID,
+                                         hostAddress: "", selection: selection, profiles: user.profiles)
+        guard let merged = SSNR.mergedProfileList(current, adding: ours, userID: user.identity.userID,
+                                                  updatingUser: writingOurs, replacingProfiles: writingOurs) else {
+            throw ScannerError.unexpectedReply("Profiles: not the expected JSON")
+        }
+        try await panelMode(.leaving)
+        try await panelMode(.writing)
+        let reply: SSNR.USBPanel.Reply
+        do {
+            reply = try await panelCall(.writeProfiles, merged)
+        } catch {
+            try? await panelMode(.written)
+            try? await panelMode(.ready)
+            throw error
+        }
+        try await panelMode(.written)
+        try? await panelMode(.ready)
+        if reply.isRefused { throw ScannerError.commandFailed("Profiles: the scanner refused the write", nil) }
+    }
+
+    /// The `readProfiles` call: the list, and its JSON as the scanner sent it (to write back).
+    private func readPanelList() async throws -> (SSNR.ProfileList, [UInt8]) {
+        let reply = try await panelCall(.readProfiles)
+        guard !reply.isRefused, let json = reply.json else {
+            throw ScannerError.unexpectedReply("Read profiles: " + (reply.isRefused ? "refused" : "no profile list"))
+        }
+        do {
+            return (try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(json)), json)
+        } catch {
+            throw ScannerError.unexpectedReply("Read profiles: not a profile list (\(error))")
+        }
+    }
+
+    /// One panel call over USB (`SSNR.USBPanel`): begin, the request, the reply's length, the reply, end. The end step
+    /// is sent even when an earlier one fails.
+    private func panelCall(_ call: SSNR.JSONCall, _ json: [UInt8] = []) async throws -> SSNR.USBPanel.Reply {
+        typealias Panel = SSNR.USBPanel
+        let name = "SETUP PROF INFO " + String(format: "%04x", call.rawValue)
+        let body = Panel.requestBody(call, json: json)
+        guard body.count <= Panel.maximumBodyLength else {
+            throw ScannerError.commandFailed("\(name): \(body.count) bytes is too long for one call", nil)
+        }
+        let answer: [UInt8]
+        let length: Int
+        do {
+            _ = try await diagnostic(name + " begin", Panel.sendData(.begin, length: body.count),
+                                     replyLength: Panel.answerLength)
+            _ = try await diagnostic(name, Panel.sendData(.request, length: body.count, body: body),
+                                     replyLength: Panel.answerLength)
+            let lengthAnswer = try await diagnostic(name + " reply length", Panel.sendData(.replyLength, length: 0),
+                                                    replyLength: Panel.answerLength)
+            guard let replyLength = Panel.replyLength(lengthAnswer), replyLength >= 16,
+                  replyLength + Panel.replyPadding <= 0xFFFF else {
+                throw ScannerError.unexpectedReply("\(name): reply length")
+            }
+            length = replyLength
+            answer = try await diagnostic(name + " reply", Panel.sendData(.reply, length: length + 8),
+                                          replyLength: length + Panel.replyPadding)
+        } catch {
+            _ = try? await diagnostic(name + " end", Panel.sendData(.end, length: 0), replyLength: Panel.answerLength)
+            throw error
+        }
+        _ = try await diagnostic(name + " end", Panel.sendData(.end, length: 0), replyLength: Panel.answerLength)
+        let reply: Panel.Reply
+        do {
+            reply = try Panel.Reply(answer: answer, length: length)
+        } catch {
+            throw ScannerError.protocolError(error)
+        }
+        guard reply.call == call.rawValue else {
+            throw ScannerError.unexpectedReply("\(name): the reply is for " + String(format: "%04x", reply.call))
+        }
+        return reply
+    }
+
+    /// MODE SELECT page `2C` with `mode`.
+    private func panelMode(_ mode: FujitsuUSB.PanelMode) async throws {
+        let page = FujitsuUSB.panelModePage(mode)
+        try await command("MODE SELECT 2C " + String(format: "%02x", mode.rawValue),
+                          FujitsuUSB.Command.modeSelect(length: page.count), output: page)
+    }
+
+    /// The 48-byte hardware status ScanSnap Home reads from the iX1500, with the chosen user at 32-39.
+    private func panelStatus() async throws -> [UInt8] {
+        try await command("hardware status", SSNR.hardwareStatus, inputLength: 0x30)
+    }
+
+    private func announceJSON(_ user: PanelUser) -> [UInt8] {
+        // Home's announce over USB had an empty host address.
+        SSNR.announceJSON(hostAddress: "", userID: user.identity.userID, hostPort: user.identity.hostPort)
+    }
+
+    private func requirePanelUser() throws -> PanelUser {
+        guard let user = configuration.panelUser else {
+            throw ScannerError.commandFailed("No panel user: set Configuration.panelUser", nil)
+        }
+        try checkPanelColors(user)
+        return user
+    }
+
+    /// As `IX1500Scanner`: refuse colours the scanner would not take before writing anything.
+    private func checkPanelColors(_ user: PanelUser) throws {
+        let colors = [user.identity.colorID] + user.profiles.compactMap(\.colorID)
+        if let bad = colors.first(where: { !SSNR.userColorIDs.contains($0) }) {
+            throw ScannerError.commandFailed("Colour \(bad) is not one the scanner takes "
+                                             + "(\(SSNR.userColorIDs.lowerBound) to \(SSNR.userColorIDs.upperBound))", nil)
+        }
+    }
+
+    /// Throws `ScannerError.unsupportedModel` unless the scanner has a touch panel.
+    private func requireTouchPanel(_ what: String) async throws {
+        guard let model = try await usbModel(), model.touchPanel else {
+            throw ScannerError.unsupportedModel("\(what) needs a scanner with a touch panel (the iX1500)")
+        }
     }
 
     /// Runs `body` with the scanner held as a scan holds it, so no scan, read or setup session interleaves with it
