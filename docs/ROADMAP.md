@@ -14,9 +14,9 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 | USB, Mac | both sides, 150 to 600 dpi, grey and black and white made on the device, nine sheets in one job (2026-11-30) | colour, grey and black and white at 150 dpi, and a scan after a halt and cancel with a sheet loaded (2026-11-30, rechecked on main) | the iX500's sequence: both sides at 150 and 300 dpi, three sheets in order (2026-12-06); 600 dpi, grey, black and white and long pages not yet |
 | USB, iPad (driver) | both sides at 150 and 300 dpi (2026-11-30) | colour, grey, black and white at 150 dpi, colour at 300 and 600 dpi, three sheets in one job (2026-11-29) | three sheets at 300 dpi, both sides in order, through the driver's `159F` personality (iPad Pro M1, 2026-12-06) |
 | Scan button, Wi-Fi standby | button scans, long pages (500 mm), standing by again (2026-11-30 to 12-01) | button scans, in Cloud mode and on battery (2026-11-30 to 12-01); long receipts jam | Scan on its own tile, its tiles rewritten when its user is chosen (2026-12-06) |
-| Scan button, USB standby (Mac) | a press and a hold (long-page window) scanned at 150 dpi, standing by again (2026-12-05) | not yet checked on hardware | no press seen by polling: the panel needs a host holding a panel user (2026-12-06). Home's commands for that are captured (the Wi-Fi JSON calls through `SETUP PROF INFO`, 2026-12-07) and `USBScanner` sends them (`panelUser`): taps and a hold on its tile scanned at 150 dpi, `addPanelUser` added a user, `updatePanelUser` renamed it and `removePanelUser` removed it (2026-12-08) |
-| Setup over USB | read; rejoin; join another network; DHCP or fixed address; pairing; power-off (2026-11-30 to 12-03) | read and rejoin (2026-11-30) | reads, as on the iX500 (Wi-Fi setup version 03.03, host table, MAC, power-off; 2026-12-06); writes refused, none tried |
-| Setup over Wi-Fi | power-off (2026-12-03) | read with control command 0x40 (2026-11-30) | panel user added, tile and user colours (2026-12-06); power-off refused (the `E6` read closed the connection) |
+| Scan button, USB standby (Mac) | a press and a hold (long-page window) scanned at 150 dpi, standing by again (2026-12-05) | not yet checked on hardware | taps and a hold on our own tile scanned at 150 dpi, standing by as a panel user (`Configuration.panelUser`, the Wi-Fi JSON calls through `SETUP PROF INFO` as ScanSnap Home sends them; 2026-12-08). Without a panel user no press reaches the host |
+| Setup over USB | read; rejoin; join another network; DHCP or fixed address; pairing; power-off (2026-11-30 to 12-03) | read and rejoin (2026-11-30) | reads, as on the iX500 (Wi-Fi setup version 03.03, host table, MAC, power-off; 2026-12-06); panel users read, added, renamed and removed (2026-12-08); the other writes refused, none tried |
+| Setup over Wi-Fi | power-off (2026-12-03) | read with control command 0x40 (2026-11-30) | panel user added, renamed and removed, tile and user colours (2026-12-06); power-off refused (the `E6` read closed the connection) |
 
 ## Done
 
@@ -142,6 +142,19 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   `readHostTable()`, `replaceHosts(with:)`, `pair(hostID:)`, `unpairAll()`; the iX500 holds one paired computer, and a
   device paired so registers over Wi-Fi as that host (`Configuration.pairedHostID`). `USBScanner.recover()` and
   `scansnip usb recover`, run on a healthy iX500.
+- **iX1500 over Wi-Fi [HW]** (firmware AB00, 2026-12-06): answers only the `ssNR` discovery probe, so discovery sends
+  both; `IX1500Scanner` reads firmware, page counts and the chosen panel user without registering, adds its own panel
+  user (renames and removes it too), rewrites its tiles whenever that user is chosen and scans both sides from them,
+  long pages included (always `PageSize.longPage`, cut to the sheet); or holds the panel with one Scan button as the
+  ScanSnap iOS app does (`Configuration.Mode.scanButton`), which ran from an iPhone in the background, twenty-sheet
+  stacks and a 752 mm receipt included. See `docs/PROTOCOL-iX1500-WiFi.md`.
+- **iX1500 over USB [HW]** (`04C5:159F`, firmware AB00): `USBScanner` scans it with the iX500's sequence, both sides
+  and three sheets in order, on a Mac (150 and 300 dpi) and through the driver on an iPad (300 dpi; 2026-12-06; it
+  picks the next sheet early, so the last feed is sent once more), and reads its setup. Its Scan button needs a panel user: from
+  captures of ScanSnap Home for Windows (2026-12-07), `Configuration.panelUser`, `readPanel()`, `addPanelUser()`,
+  `updatePanelUser()` and `removePanelUser()` send the Wi-Fi JSON calls in five `SETUP PROF INFO` steps
+  (`SSNR.USBPanel`), with MODE SELECT page `2C` around them; `standby()` writes the user's tiles when it is chosen and
+  scans on a tap or a hold (2026-12-08, Mac).
 - **Tools and CI:** the `scansnip` tool for hardware checks, `scansnip decode-usb` for USB captures; CI runs
   `swift test` on macOS and an iOS Simulator build.
 
@@ -153,9 +166,10 @@ In rough order of what an app needs most.
    iX100 on the iPad on main.
 1. **The iX1500 beyond the Mac's panel client [HW]:** `IX1500Scanner`'s panel-user mode from an iPhone (the one-button
    mode passed there, background included, 2026-12-06; an iPad run is not planned, as it is the same code);
-   its power-off and Wi-Fi setup, which need a capture of ScanSnap Home (the
-   iX500's `E6` read closed the connection); over USB (scans on a Mac since 2026-12-06): 600 dpi, grey and long pages, and a capture
-   of ScanSnap Home over USB for its panel-user commands (`SETUP PROF INFO`, `CONF DATA ...`), without which the panel's Scan does nothing.
+   its power-off and Wi-Fi setup over Wi-Fi, which need a capture of ScanSnap Home (the iX500's `E6` read closed the
+   connection). Over USB: 600 dpi, grey, black and white and long pages from `scan` (Home sends pages `2C 3A 2F 2B`
+   first and a longer long-page window); the panel standby on the iPad; another user chosen and back during a USB
+   standby; and the panel's look after `USBScanner` lets go.
 2. **Shipping on iOS:**
    - whether a TestFlight or App Store build can broadcast without the multicast entitlement. Apple documents
      that it cannot (Apple DTS: "sending or receiving multicast or broadcast traffic requires the multicast

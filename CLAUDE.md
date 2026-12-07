@@ -15,7 +15,7 @@ docs/ROADMAP.md for what is next.
   `captures/`. Test data is synthetic, built in code.
 - **Hardware the maintainer owns: iX500, iX100 and iX1500** (the iX1500 since 2026-12-05: over Wi-Fi
   discovery, `IX1500Scanner`'s reads, its own panel user and a scan from its tile, also from an iPhone in one-button mode;
-  over USB on a Mac, scans with the iX500's sequence and the setup reads; and on an iPad through the driver). Do not claim support for other models. Anything not run on one of those is "not yet
+  over USB on a Mac, scans with the iX500's sequence, the setup reads, and the panel (our user added, updated and removed, Scan from its tile); and on an iPad through the driver). Do not claim support for other models. Anything not run on one of those is "not yet
   checked on hardware", and docs must say so. The maintainer has no plans to buy more (2026-12-06), so other models are
   driven from public information only: `ScanSnapModel.hardwareCheck` `.untested(basis:)`, the nearest checked sequence
   (`usbSequence`, `wiFi`), a warning (`untestedWarning`, `USBScanner.Progress.untestedModel`, the log), and no setup

@@ -1,13 +1,15 @@
 # iX1500: plan for testing what is left
 
-As of 2026-12-06 the iX1500 (firmware AB00) works over Wi-Fi from a Mac. These are checked:
+This plan began on 2026-12-06, when the iX1500 (firmware AB00) worked over Wi-Fi from a Mac only. As of 2026-12-08
+these are checked:
 
-- discovery;
-- `readInfo` and `readStatus` without registering;
-- adding our own panel user and choosing its colour;
-- writing its tiles and scanning both sides at 300 dpi from a tile.
+- over Wi-Fi from a Mac: discovery; `readInfo` and `readStatus` without registering; adding, renaming and removing
+  our own panel user and choosing its colour; writing its tiles and scanning both sides at 300 dpi from a tile;
+- over Wi-Fi from an iPhone: one-button mode, in the background too (5.2 to 5.4);
+- over USB: scans on a Mac and an iPad, the setup reads, and on a Mac the panel: our user read, added, updated and
+  removed, its tiles written, and taps and a hold on them scanned (6.x).
 
-USB, power-off and Wi-Fi setup are refused, and nothing has run from an iPhone or iPad yet. This plan covers every
+Still refused: power-off (both paths), Wi-Fi setup over Wi-Fi, and the setup writes over USB. This plan covers every
 remaining gap, in order of risk: reads first, then scans with the code we already have, then work that needs a
 capture or new code. Each step gives what to run, what counts as a pass, and what to record. Record results in
 the last sections of `docs/PROTOCOL-iX1500-WiFi.md`, the "Where each path stands" table in `docs/ROADMAP.md`, and
@@ -200,7 +202,7 @@ documented "stays unsupported". Each line below lands with a Swift Testing check
 | 4a | `Configuration.Mode.scanButton` (above): done 2026-12-06 |
 | 5 | The demo app's iX1500 path |
 | 6.9 | `USBScanner.Configuration.panelUser`, `readPanel()`, `addPanelUser()` and `standby()` on the iX1500: written 2026-12-07 from the captures; all three checked 2026-12-08. `updatePanelUser()` and `removePanelUser()` (the Wi-Fi update's and removal's lists sent with the USB write): checked 2026-12-08 |
-| 6 | `supportsUSB` for the iX1500: done 2026-12-06 (scans; standby and writes refused). The driver personality: added and checked on an iPad, 2026-12-06 |
+| 6 | `supportsUSB` for the iX1500: done 2026-12-06 (scans; the setup writes refused; `standby()` needs a panel user, 6.9). The driver personality: added and checked on an iPad, 2026-12-06 |
 
 ## When it is done
 

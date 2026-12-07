@@ -533,5 +533,5 @@ panel user `IX1500Scanner` had added over Wi-Fi (`scansnip usb panel`, then `usb
    answered above).
 7. The iX1500's power-off and Wi-Fi setup over Wi-Fi (`E6` closed the connection; control command `0x40` not tried),
    and the discovery reply's bytes 124-143.
-8. Over USB: what `0x0700` and `0x0a00` return, pages `2B` and `2F`, and the `f1` CDB. (Whether our own
+8. Over USB: what the `0x0700` reply (`01 00 00 00`) and `0x0a00` mean, pages `3A`, `2B` and `2F`, and the `f1` CDB. (Whether our own
    `SETUP PROF INFO` calls take the panel and get the tile's Scan: answered, yes; see "Our own code over USB".)
