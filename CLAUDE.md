@@ -281,7 +281,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   Scan button does not: polling saw no press, because the panel offers Scan only to a host holding a panel user (it
   showed Home's user, Scan greyed, "The device is not responding"). The setup writes and `setPowerOff` refuse it.
   `standby()` needs `Configuration.panelUser` on it and then drives the panel as below: checked from a Mac
-  (2026-12-08), taps and a hold on its tile scanned. `addPanelUser` is not yet run on hardware.
+  (2026-12-08): taps and a hold on its tile scanned, and `addPanelUser` added a user (no pairing step).
 - **iX1500 over USB: Home drives the panel with the Wi-Fi JSON calls** (USB captures of Home for Windows,
   2026-12-07): each `0x41` sub (`0x0210` take the panel, `0x0100` read, `0x0110` write, `0x0200` which tile,
   `0x0410` let go) goes through `SETUP PROF INFO ` in five SEND/RECEIVE DIAGNOSTIC steps; the write needed no

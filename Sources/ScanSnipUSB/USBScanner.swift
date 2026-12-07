@@ -1067,7 +1067,8 @@ public actor USBScanner {
     /// scanner keeps only the chosen user's; `standby` writes them once the user is chosen): the panel taken as
     /// ScanSnap Home takes it, the scanner's list written back with this user added and the chosen user unchanged,
     /// then the panel let go. Over USB Home's profile write needed no pairing step (2026-12-07). Quit ScanSnap Home
-    /// first, and leave the panel's settings screen closed. Not yet checked on hardware.
+    /// first, and leave the panel's settings screen closed. Checked on an iX1500 from a Mac (firmware AB00, 2026-12-08):
+    /// the new user listed, the chosen user and its tiles unchanged.
     public func addPanelUser() async throws -> IX1500Scanner.AddUserResult {
         let user = try requirePanelUser()
         return try await exclusively {

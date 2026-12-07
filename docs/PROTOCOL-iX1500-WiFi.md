@@ -506,6 +506,10 @@ panel user `IX1500Scanner` had added over Wi-Fi (`scansnip usb panel`, then `usb
   so a client must take only a change to `01` or `21`. Two taps and a hold each scanned a marked slip at 150 dpi,
   both sides, upright, with `2C` `04` before and `05` after; the hold's long window came back cut to the slip.
 - **Leaving**: `0x0410` and `2C` `07` answered on Ctrl-C.
+- **Adding a user over USB** (`scansnip usb panel --add-user`): `0x0700`, `2C` `06`, the announce with the new user's
+  ID, `0x0100`, `2C` `07` `16`, `0x0110` with the list read plus the new user (1.5 s), `17`, `06`, `0x0100`, `0x0410`,
+  `07`: all answered, no pairing step, and the read after the write listed the new user. The chosen user and its tile
+  stayed as they were.
 
 ## Open questions
 
