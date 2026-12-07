@@ -174,7 +174,9 @@ In rough order of what an app needs most.
    - the iX100: joining a network, a fixed address, and its power-off values (`EB` battery save is a guess);
    - still to capture: the ScanSnap iOS app's setup, the Mac Wi-Fi tool, changing the mode (`WifiMode`, the scanner's
      own access point); `0x40` on the iX500; an iPhone setting up an iX100 through its own network, iOS having no USB;
-   - consumable counters (`D9` over Wi-Fi, `READ COUNT` over USB): which of the three is which.
+   - consumable counters: over USB, `READ COUNT` is the total then the roller set twice (iX1500, 2026-12-07; layout in
+     docs/PROTOCOL-iX1500-WiFi.md, "What the panel shows, read over USB"); whether `D9` over Wi-Fi has the same three
+     (not checked), and the same reads on the iX500 and iX100.
 4. **The Scan button, what is left [HW]:** the iX100 with long paper (a 37 cm+ receipt jammed with 3/80/01 for this
    package and the iOS app alike; a long sheet of ordinary paper not yet tried); over USB: the iX100, the iPad, a
    sheet over 14.86 in with a hold, and two status changes seen with no press (byte 2 bit 7, then byte 4 bit 7,

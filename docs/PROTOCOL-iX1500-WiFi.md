@@ -458,6 +458,38 @@ with the factory name `iX1500-<serial>`) and `0x010c` (38 bytes, the Wi-Fi MAC a
 and the data about 1 s later. Home for Windows has no automatic power-off setting for the iX1500; the panel has its
 own (4 hours).
 
+### What the panel shows, read over USB (2026-12-07)
+
+Read from Windows through its `usbscan` driver, with ScanSnap Home quit, sending only reads Home sends. To map them,
+one setting at a time was changed on the panel and everything read again:
+
+- **`READ COUNT      `** (RECEIVE DIAGNOSTIC of 16): only the first 10 bytes are the reply. Little-endian u32 at 0 is
+  the panel's **Total Sheet Count**. Bytes 4-6 and 7-9 (two 24-bit counts, read little-endian) are the **roller set**:
+  resetting the roller set on the panel (Check consumable status, "Current Count / Replacement Cycle", out of 200000)
+  zeroed both, and the total stayed. Bytes 10-15 hold whatever the scanner sent before ("JITSU " after INQUIRY; the
+  end of a `C2` reply in Home's capture), not counters. The panel has no cleaning counter: its one reset button is
+  the roller set's. The roller counts are read here but never written.
+- **`DEBUG,E2T,RED  W`** (RECEIVE DIAGNOSTIC of 512; Home sends it on connecting and in its settings screens): a table
+  of settings and counters. Big-endian u32 at `0x190` and `0x194` are the roller set (zeroed by the panel's reset);
+  `0x19C` and `0x1A0` count every sheet like the total and were not reset (which is which is not known); `0x198` stays
+  0. All four went up by one per sheet across the captures. `0x54` and `0x60` hold dates as year − 2000, month, day:
+  `0x60` matches `USE_START_DATE` in `eeprom_info.ini`; `0x54` is earlier, likely the manufacture date. **`0x0E6` is
+  the panel's power-off time** in the iX500's 15-minute steps (4 h `10`, 1 h `04`; `PowerOff`'s encoding). The other
+  nonzero bytes (`C06` at `0x5C`, and bytes near `0x12A`, `0x168`) are not understood; they did not change.
+- **`GET FIRMVERSION `**: `AB00`, then the version of each part, matching the `*_BOOT`/`*_MAIN`/`ACF_*` entries of
+  `eeprom_info.ini`.
+- **"Save to a cloud service"** on the panel is not in the table but in the settings file (`SETUP NET CMD` `0x02`):
+  `[system] GuiInformation` is JSON, `{"cldSvChk":false,"firm":{"alarm":0,"dev":{...},"notify":1,"ver":"AB00"}}`,
+  and the setting flips `cldSvChk`. `[server] SCAMode` and every `CloudAccessMode` stayed `0`. The `firm` fields
+  look like the firmware-update notice (not checked).
+- **"Notify when glass is dirty"** (the panel's dust detection screen) is in none of these reads: turning it off and
+  on again changed nothing in `READ COUNT`, the table, `C2`, the settings file (so it is not `notify`), or `SETUP NET
+  CMD` `0x0104`, `0x0d` and `0x010f`. In `0x07` (network state) only the Wi-Fi link rate changed, as text at `0x17C`
+  (`58.5 MBit/s`, then `65.0`), which moves by itself.
+- **While a settings screen is open on the panel** (`C2` byte 16 `d0`, byte 20 `80`), `SETUP NET START` answered `80`
+  instead of `00`. `SETUP NET END` straight afterwards answered `00`. With the panel back on its home screen (`80`,
+  `00`), START answered `00` and the reads worked.
+
 ## Open questions
 
 1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.

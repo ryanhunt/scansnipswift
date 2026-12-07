@@ -308,6 +308,11 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   byte 4 `21` then `20` after the notice, as on the iX500; a press `01`. The `20` stays until the next press (the
   light goes back to blue after the scan), so only the first read after the notice counts. In one-button mode a hold
   (twice, up to 5 s) read `01` or `00` and never turned the button yellow: that screen has no long-page hold. The tile reply (`0x0200`) is the same for both.
+- **iX1500: the panel's counters and settings over USB** (2026-12-07): `READ COUNT` (total, then the roller set twice)
+  and `DEBUG,E2T,RED  W` (a 512-byte table; power-off at `0x0E6`); "save to a cloud service" is `cldSvChk` in the
+  settings file's `GuiInformation` JSON. The panel's only counter reset is the roller set's, and nothing writes it
+  back: never ask for a reset to map a counter. While a panel settings screen is open (`C2` byte 16 `d0`),
+  `SETUP NET START` answers `80`.
 - **iX1500: long pages jam at the automatic size** (2026-12-06): a receipt over 373 mm stopped with sense 3/80/01, not
   cut as on the iX500, so `IX1500Scanner` always asks for `.longPage`. Its JPEGs then have the whole window's height
   (grey below) only for a long sheet; the image information after each sheet (the iX500's USB page size layout) gives
