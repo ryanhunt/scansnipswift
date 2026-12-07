@@ -309,7 +309,10 @@ same, **experimentally** (checked from a Mac, 2026-12-08: taps and a hold on its
 as over Wi-Fi is the same user), add the user once with `addPanelUser()` (or `IX1500Scanner.addUser()` over Wi-Fi),
 then `standby()` writes its tiles whenever it is chosen on the panel and scans when Scan is tapped on one (a hold scans
 a long page). Without a panel user `standby()` refuses an iX1500. `readPanel()` reads the users and tiles without
-writing (`scansnip usb panel`, `usb panel --add-user`, `usb listen --identity <file> --scan`).
+writing. `updatePanelUser()` writes the user's name and colour, and its tiles while it is chosen; `removePanelUser()`
+takes the user and its tiles off the panel while another user is chosen. Both match `IX1500Scanner`'s `updateUser()`
+and `removeUser()` over Wi-Fi and were checked on 2026-12-08 (`scansnip usb panel`, `usb panel --add-user`,
+`--update-user`, `--remove-user`, `usb listen --identity <file> --scan`).
 
 ```swift
 var configuration = USBScanner.Configuration(resolution: 300)
@@ -396,7 +399,7 @@ The scanner's own ports are fixed (`VENS`): discovery and heartbeats on UDP **52
 | Join another network | the network list in the read | `USBScanner.joinNetwork(ssid:passphrase:)`, `scansnip usb wifi --join` | iX500 (2026-11-30); not the iX100 |
 | IP address: DHCP or fixed | `addresses` in the read | `USBScanner.setAddressing(_:allowingOtherSubnet:)`, `scansnip usb wifi --dhcp`, `--fixed … --netmask … --gateway …` | iX500 (2026-12-03); not the iX100 |
 | Automatic power-off | `WiFiScanner.readPowerOff()`, `USBScanner.readPowerOff()` | `setPowerOff(_:)` on either (1, 2, 4, 8 h or never), `scansnip power-off --set`, `scansnip usb power-off --set` | iX500 over Wi-Fi and USB (2026-12-03); not the iX100. The iX1500 closed the connection on the Wi-Fi read (2026-12-06), so it is refused there |
-| iX1500 touch-panel users | `IX1500Scanner.readStatus()`, `scansnip owner` (names only; the profile list also holds ScanSnap Cloud tokens, never kept) | `IX1500Scanner.addUser()`, `updateUser()`, `removeUser()`; `scansnip ix1500 add-user`, `update-user`, `remove-user` | iX1500 (2026-12-06) |
+| iX1500 touch-panel users | `IX1500Scanner.readStatus()`, `scansnip owner` (names only; the profile list also holds ScanSnap Cloud tokens, never kept) | `IX1500Scanner.addUser()`, `updateUser()`, `removeUser()`; `scansnip ix1500 add-user`, `update-user`, `remove-user`; over USB `USBScanner.addPanelUser()`, `updatePanelUser()`, `removePanelUser()`, `scansnip usb panel --add-user`, `--update-user`, `--remove-user` | iX1500 (2026-12-06) |
 | iX1500 tiles (profiles) | | written by `IX1500Scanner.standby()` whenever its user is chosen: name, icon (66-91 letters), user and tile colours 1-8 | iX1500 (2026-12-06) |
 | Paired computers (host table) | `USBScanner.readHostTable()`, `scansnip usb hosts` | `pair(hostID:)`, `unpairAll()`, `replaceHosts(with:)`, `scansnip usb hosts --pair`, `--unpair-all` | iX500 (2026-11-30 to 12-01) |
 | Scanner name | in the read (`[system] ScannerName`) | `USBScanner.rename(to:)`, `restoreFactoryName()`, `scansnip usb rename <name>`, `--factory` | iX500 and iX100, `--factory` on both (2026-12-05) |

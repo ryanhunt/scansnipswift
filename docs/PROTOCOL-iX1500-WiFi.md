@@ -510,6 +510,12 @@ panel user `IX1500Scanner` had added over Wi-Fi (`scansnip usb panel`, then `usb
   ID, `0x0100`, `2C` `07` `16`, `0x0110` with the list read plus the new user (1.5 s), `17`, `06`, `0x0100`, `0x0410`,
   `07`: all answered, no pairing step, and the read after the write listed the new user. The chosen user and its tile
   stayed as they were.
+- **Updating a user over USB** (`scansnip usb panel --update-user`, another user chosen): the same calls as adding,
+  `0x0110` with the user's entry given the new name and colour; all answered, and the next read showed both.
+- **Removing a user over USB** (`scansnip usb panel --remove-user`, another user chosen): the same calls, `0x0110`
+  with the list read minus the user's entry and its tiles; all answered, and the read after it no longer listed the
+  user. The chosen user and its tile stayed. The announce and `0x0410` named the user being removed, and both were
+  answered.
 
 ## Open questions
 

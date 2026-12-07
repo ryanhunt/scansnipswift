@@ -54,6 +54,8 @@ Tools/scansnip/.build/debug/scansnip usb listen --model ix500 [--scan]   # stand
 Tools/scansnip/.build/debug/scansnip usb mac                 # the scanner's Wi-Fi MAC over USB (no writes), then find it on Wi-Fi
 Tools/scansnip/.build/debug/scansnip usb panel [--identity <file>]          # iX1500: the panel's users and tiles over USB (no writes)
 Tools/scansnip/.build/debug/scansnip usb panel --add-user --identity <file> # iX1500: add our panel user over USB (a write; ask first)
+Tools/scansnip/.build/debug/scansnip usb panel --update-user --identity <file> [--name <n>] [--color <id>] # iX1500: its name, colour, tile (a write; ask first)
+Tools/scansnip/.build/debug/scansnip usb panel --remove-user --identity <file> # iX1500: remove it, another user chosen (a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb listen --identity <file> --scan    # iX1500: stand by as that user, scan from its tile (writes its tiles; ask first)
 Tools/scansnip/.build/debug/scansnip usb recover             # drop what a killed session left queued, then identify (no writes)
 Tools/scansnip/.build/debug/scansnip decode-usb captures/<file>.pcapng   # commands in a USB capture
@@ -281,7 +283,8 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   Scan button does not: polling saw no press, because the panel offers Scan only to a host holding a panel user (it
   showed Home's user, Scan greyed, "The device is not responding"). The setup writes and `setPowerOff` refuse it.
   `standby()` needs `Configuration.panelUser` on it and then drives the panel as below: checked from a Mac
-  (2026-12-08): taps and a hold on its tile scanned, and `addPanelUser` added a user (no pairing step).
+  (2026-12-08): taps and a hold on its tile scanned, and `addPanelUser` added a user, `updatePanelUser` renamed it and
+  `removePanelUser` removed it (no pairing step).
 - **iX1500 over USB: Home drives the panel with the Wi-Fi JSON calls** (USB captures of Home for Windows,
   2026-12-07): each `0x41` sub (`0x0210` take the panel, `0x0100` read, `0x0110` write, `0x0200` which tile,
   `0x0410` let go) goes through `SETUP PROF INFO ` in five SEND/RECEIVE DIAGNOSTIC steps; the write needed no

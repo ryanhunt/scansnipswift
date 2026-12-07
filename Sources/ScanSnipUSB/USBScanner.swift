@@ -1099,6 +1099,84 @@ public actor USBScanner {
         }
     }
 
+    /// **Experimental.** Writes `Configuration.panelUser`'s name and colour to its user on the touch panel over USB,
+    /// and its tiles if the user is the chosen one (the scanner holds no other user's tiles; `standby` writes them when
+    /// the user is chosen), as `IX1500Scanner.updateUser()` does over Wi-Fi. Nothing is written when the scanner
+    /// already holds them. Throws if the scanner does not list the user (`addPanelUser()` first). Quit ScanSnap Home
+    /// first, and leave the panel's settings screen closed. Checked on an iX1500 from a Mac (firmware AB00, 2026-12-08):
+    /// a user not chosen renamed and recoloured, and nothing written the second time.
+    public func updatePanelUser() async throws -> IX1500Scanner.UpdateUserResult {
+        let user = try requirePanelUser()
+        try checkPanelColors(user)
+        return try await exclusively {
+            try await self.wake()
+            try await self.requireTouchPanel("updating a panel user")
+            let hostID = SSNR.hostIDText(mac: user.identity.mac)
+            try await self.takePanel(user, reconnecting: false)
+            do {
+                let (list, json) = try await self.readPanelList()
+                guard list.users?.users.contains(where: { $0.hostID == hostID }) == true else {
+                    throw ScannerError.commandFailed("Update user: the scanner does not list this user; add it first", nil)
+                }
+                guard let selection = list.users?.select else {
+                    throw ScannerError.unexpectedReply("Update user: the profile list names no chosen user")
+                }
+                let chosen = selection.id == hostID
+                guard SSNR.differs(list, hostID: hostID, userID: user.identity.userID, userName: user.identity.name,
+                                   colorID: user.identity.colorID, profiles: chosen ? user.profiles : nil) else {
+                    await self.letGoOfPanel(user)
+                    return .unchanged
+                }
+                try await self.writePanelProfiles(user, current: json, selection: selection, updatingUser: true,
+                                                  writingOurs: chosen)
+            } catch {
+                await letGoOfPanel(user)
+                throw error
+            }
+            await letGoOfPanel(user)
+            return .updated
+        }
+    }
+
+    /// **Experimental.** Takes `Configuration.panelUser`'s user, and its tiles, off the touch panel over USB: the
+    /// panel taken as ScanSnap Home takes it, the scanner's list written back without them, then the panel let go
+    /// (as `IX1500Scanner.removeUser()` does over Wi-Fi). Refused while the user is the chosen one; choose another user
+    /// on the panel first. Quit ScanSnap Home first, and leave the panel's settings screen closed. Checked on an iX1500
+    /// from a Mac (firmware AB00, 2026-12-08): the user no longer listed, the chosen user and its tiles unchanged.
+    public func removePanelUser() async throws -> IX1500Scanner.RemoveUserResult {
+        let user = try requirePanelUser()
+        return try await exclusively {
+            try await self.wake()
+            try await self.requireTouchPanel("removing a panel user")
+            let hostID = SSNR.hostIDText(mac: user.identity.mac)
+            try await self.takePanel(user, reconnecting: false)
+            do {
+                let (list, json) = try await self.readPanelList()
+                guard list.users?.users.contains(where: { $0.hostID == hostID }) == true else {
+                    await self.letGoOfPanel(user)
+                    return .notOnPanel
+                }
+                guard list.users?.select?.id != hostID else {
+                    throw ScannerError.commandFailed(
+                        "Remove user: the user is chosen on the panel; choose another first", nil)
+                }
+                guard let without = SSNR.profileList(json, removingHostID: hostID, userID: user.identity.userID) else {
+                    throw ScannerError.unexpectedReply("Remove user: not the expected JSON")
+                }
+                try await self.writePanelList(without)
+                let (after, _) = try await self.readPanelList()
+                guard after.users?.users.contains(where: { $0.hostID == hostID }) != true else {
+                    throw ScannerError.commandFailed("Remove user: the scanner took the write but still lists the user", nil)
+                }
+            } catch {
+                await letGoOfPanel(user)
+                throw error
+            }
+            await letGoOfPanel(user)
+            return .removed
+        }
+    }
+
     /// Stands by as `user` on a touch-panel scanner until cancelled or a command fails; lets go of the panel either
     /// way. Only ends by throwing.
     private func runPanelStandby(_ user: PanelUser, model: ScanSnapModel, scanOnButton: Bool,
@@ -1208,20 +1286,27 @@ public actor USBScanner {
 
     /// The scanner's list with `user` merged in, written as Home writes it over USB: page `2C` `07` and `16`, the
     /// list, `17` and `06`. With `writingOurs` the user's tiles replace its old ones; without, only the user is added.
+    /// `updatingUser` (default `writingOurs`) also writes the user's name and colour over the ones the scanner holds.
     private func writePanelProfiles(_ user: PanelUser, current: [UInt8], selection: SSNR.ProfileList.Selection,
-                                    writingOurs: Bool) async throws {
+                                    updatingUser: Bool? = nil, writingOurs: Bool) async throws {
         let ours = SSNR.profileWriteJSON(userName: user.identity.name, userID: user.identity.userID,
                                          hostID: SSNR.hostIDText(mac: user.identity.mac), colorID: user.identity.colorID,
                                          hostAddress: "", selection: selection, profiles: user.profiles)
         guard let merged = SSNR.mergedProfileList(current, adding: ours, userID: user.identity.userID,
-                                                  updatingUser: writingOurs, replacingProfiles: writingOurs) else {
+                                                  updatingUser: updatingUser ?? writingOurs,
+                                                  replacingProfiles: writingOurs) else {
             throw ScannerError.unexpectedReply("Profiles: not the expected JSON")
         }
+        try await writePanelList(merged)
+    }
+
+    /// A whole profile list written as Home writes it over USB: page `2C` `07` and `16`, the list, `17` and `06`.
+    private func writePanelList(_ list: [UInt8]) async throws {
         try await panelMode(.leaving)
         try await panelMode(.writing)
         let reply: SSNR.USBPanel.Reply
         do {
-            reply = try await panelCall(.writeProfiles, merged)
+            reply = try await panelCall(.writeProfiles, list)
         } catch {
             try? await panelMode(.written)
             try? await panelMode(.ready)
