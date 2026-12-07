@@ -113,6 +113,85 @@ private let ourPanelTile = SimulatedIX500.Tile(id: ourTile.id, name: ourTile.nam
         #expect(await calls(device).last == 0x0410)
     }
 
+    /// A panel listing our user under an old name and colour.
+    private func staleDevice(chosen: String) async -> SimulatedIX500 {
+        let device = SimulatedIX500(sheets: [], product: "ScanSnap iX1500", revision: "AB00")
+        var panel = SimulatedPanel(users: [SimulatedPanel.User(name: "Home", hostID: homeHostID),
+                                           SimulatedPanel.User(name: "Old", hostID: ourHostID, colorID: 2)],
+                                   chosen: chosen)
+        if chosen == homeHostID {
+            panel.profiles = [SimulatedPanel.tile(id: homeTile.id, name: homeTile.name, userID: homeTile.userID)]
+        }
+        await device.setPanel(panel)
+        return device
+    }
+
+    private func writtenUser(_ written: [String: Any]) -> [String: Any]? {
+        ((written["conn_user"] as? [String: Any])?["users"] as? [[String: Any]])?
+            .first { $0["host_id"] as? String == ourHostID }
+    }
+
+    @Test func updatingTheUserWritesItsNameAndColourOnly() async throws {
+        let device = await staleDevice(chosen: homeHostID)
+        #expect(try await scanner(device).updatePanelUser() == .updated)
+        #expect(await calls(device) == [0x0700, 0x0210, 0x0100, 0x0110, 0x0410])
+        #expect(await device.panelModes == [0x06, 0x07, 0x16, 0x17, 0x06, 0x07])
+        let written = try await firstWrite(device)
+        #expect(writtenUser(written)?["name"] as? String == "Desk")
+        #expect(writtenUser(written)?["color_id"] as? Int == 4)
+        // Another user is chosen: its tiles stay and ours are not written.
+        #expect((written["profiles"] as? [[String: Any]])?.compactMap { $0["prof_name"] as? String } == ["Home"])
+    }
+
+    @Test func updatingTheChosenUserAlsoWritesItsTiles() async throws {
+        let device = await staleDevice(chosen: ourHostID)
+        #expect(try await scanner(device).updatePanelUser() == .updated)
+        let written = try await firstWrite(device)
+        #expect(writtenUser(written)?["name"] as? String == "Desk")
+        #expect((written["profiles"] as? [[String: Any]])?.compactMap { $0["prof_id"] as? String } == [ourTile.id])
+    }
+
+    @Test func aUserAlreadyAsConfiguredIsNotWritten() async throws {
+        let device = await device(listed: true, chosen: homeHostID)
+        #expect(try await scanner(device).updatePanelUser() == .unchanged)
+        #expect(await !calls(device).contains(0x0110))
+        #expect(await calls(device).last == 0x0410)
+    }
+
+    @Test func updatingAUserNotListedIsRefused() async throws {
+        let device = await device(listed: false, chosen: homeHostID)
+        await #expect(throws: ScannerError.self) { try await scanner(device).updatePanelUser() }
+        #expect(await !calls(device).contains(0x0110))
+        #expect(await calls(device).last == 0x0410)
+    }
+
+    @Test func removingTheUserWritesTheListWithoutIt() async throws {
+        let device = await device(listed: true, chosen: homeHostID)
+        #expect(try await scanner(device).removePanelUser() == .removed)
+        #expect(await calls(device) == [0x0700, 0x0210, 0x0100, 0x0110, 0x0100, 0x0410])
+        #expect(await device.panelModes == [0x06, 0x07, 0x16, 0x17, 0x06, 0x07])
+        let written = try await firstWrite(device)
+        let users = (written["conn_user"] as? [String: Any])?["users"] as? [[String: Any]]
+        #expect(users?.compactMap { $0["host_id"] as? String } == [homeHostID])
+        #expect(((written["conn_user"] as? [String: Any])?["select"] as? [String: Any])?["id"] as? String == homeHostID)
+        // The chosen user's tiles stay.
+        #expect((written["profiles"] as? [[String: Any]])?.compactMap { $0["prof_name"] as? String } == ["Home"])
+    }
+
+    @Test func removingAUserNotListedWritesNothing() async throws {
+        let device = await device(listed: false, chosen: homeHostID)
+        #expect(try await scanner(device).removePanelUser() == .notOnPanel)
+        #expect(await !calls(device).contains(0x0110))
+        #expect(await calls(device).last == 0x0410)
+    }
+
+    @Test func removingTheChosenUserIsRefused() async throws {
+        let device = await device(listed: true, chosen: ourHostID)
+        await #expect(throws: ScannerError.self) { try await scanner(device).removePanelUser() }
+        #expect(await !calls(device).contains(0x0110))
+        #expect(await calls(device).last == 0x0410)
+    }
+
     @Test func standingByWritesTheTilesThenScansATapOnOne() async throws {
         let device = await device(sheets: [40])
         let scanner = scanner(device)

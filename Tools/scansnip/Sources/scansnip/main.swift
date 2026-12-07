@@ -80,6 +80,12 @@ let usage = """
            scansnip usb panel --add-user --identity <file> [--name <user name>] [--color <id>]
                                                     experimental, iX1500: add the user in <file> to the touch panel
                                                     over USB (a write; makes <file> with --name if it is missing)
+           scansnip usb panel --update-user --identity <file> [--name <user name>] [--color <id>]
+                                                    experimental, iX1500: write the name and colour in <file> (and
+                                                    its tile, if chosen) to its user over USB (a write)
+           scansnip usb panel --remove-user --identity <file>
+                                                    experimental, iX1500: take the user in <file>, and its tiles,
+                                                    off the touch panel over USB (a write; choose another user first)
            scansnip usb recover                     get a scanner left mid-command answering again: drop what is
                                                     still queued, read pending sense, then identify it (no writes)
            scansnip usb hosts                       read the iX500's host table (computers paired for Wi-Fi);
@@ -768,12 +774,13 @@ do {
             print("Wi-Fi MAC address: " + (reading.macAddress.map(VENS.macAddressText) ?? "not found"))
             break
         }
-        // The touch panel (iX1500): read it, or add this identity's user; listen --identity stands by as that user.
+        // The touch panel (iX1500): read it, or add, update or remove this identity's user; listen --identity stands by as that user.
         let panelIdentityPath = option("--identity", in: arguments)
         var panelUser: USBScanner.PanelUser?
         if let panelIdentityPath, givenHost == "panel" || givenHost == "listen" {
             let adding = givenHost == "panel" && arguments.contains("--add-user")
             let identity = try panelIdentity(at: panelIdentityPath, in: arguments, create: adding,
+                                             rename: givenHost == "panel" && arguments.contains("--update-user"),
                                              colorNote: givenHost == "listen" ? "; written when this user is chosen" : "")
             panelUser = USBScanner.PanelUser(identity: identity, profiles: panelTiles(for: identity, in: arguments))
         }
@@ -790,6 +797,20 @@ do {
                     case .alreadyAdded: print("the scanner already lists this identity's user; nothing written")
                     }
                 }
+                if arguments.contains("--update-user") {
+                    guard let panelUser else { fail("usb panel --update-user needs --identity <file>") }
+                    switch try await scanner.updatePanelUser() {
+                    case .updated: print("user \"\(panelUser.identity.name)\" updated on the panel")
+                    case .unchanged: print("the panel already shows this user as configured; nothing written")
+                    }
+                }
+                if arguments.contains("--remove-user") {
+                    guard let panelUser else { fail("usb panel --remove-user needs --identity <file>") }
+                    switch try await scanner.removePanelUser() {
+                    case .removed: print("user \"\(panelUser.identity.name)\" and its tiles removed from the panel")
+                    case .notOnPanel: print("the scanner does not list this identity's user; nothing written")
+                    }
+                }
                 let reading = try await scanner.readPanel()
                 let ours = panelUser.map { SSNR.hostIDText(mac: $0.identity.mac) }
                 let users = reading.profiles.users?.users ?? []
@@ -801,7 +822,7 @@ do {
                                               + ($0.hostID == ours ? " (this identity's)" : "") }.joined(separator: ", "))
                 print("the chosen user's tiles: " + (reading.profiles.profiles.isEmpty ? "none"
                     : reading.profiles.profiles.map { "\"\($0.name)\"" }.joined(separator: ", ")))
-                if ours != nil, !users.contains(where: { $0.hostID == ours }) {
+                if ours != nil, !arguments.contains("--remove-user"), !users.contains(where: { $0.hostID == ours }) {
                     print("this identity's user is not on the panel: run usb panel --add-user")
                 }
             } catch {
