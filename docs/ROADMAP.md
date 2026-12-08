@@ -148,7 +148,8 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   user (renames and removes it too), rewrites its tiles whenever that user is chosen and scans both sides from them,
   long pages included (always `PageSize.longPage`, cut to the sheet); or holds the panel with one Scan button as the
   ScanSnap iOS app does (`Configuration.Mode.scanButton`), which ran from an iPhone in the background, twenty-sheet
-  stacks and a 752 mm receipt included. See `docs/PROTOCOL-iX1500-WiFi.md`.
+  stacks and a 752 mm receipt included. `standby(onHold:)` names the settings for a held tile (simulated only). See
+  `docs/PROTOCOL-iX1500-WiFi.md`.
 - **iX1500 over USB [HW]** (`04C5:159F`, firmware AB00): `USBScanner` scans it with the iX500's sequence, both sides
   and three sheets in order, on a Mac (150 and 300 dpi) and through the driver on an iPad (300 dpi; 2026-12-06; it
   picks the next sheet early, so the last feed is sent once more), and reads its setup. Its Scan button needs a panel user: from

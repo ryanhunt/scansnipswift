@@ -187,6 +187,60 @@ import ScanSnipProtocol
         await client.waitUntilIdle()
     }
 
+    /// A standby with its hold settings and a status byte 4 for the button; the flags and the `D4` the scan sent.
+    func holdScan(buttonByte: UInt8, onHold: VENS.ScanParameters?,
+                  press: VENS.ScanParameters) async throws -> (flags: [Bool]?, d4: [UInt8]?) {
+        var status = IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8))
+        status[4] = buttonByte
+        let scanner = FakeIX1500(status: status, profileList: nil, notices: [Self.scanNotice(counter: 1)], sheets: 1)
+        var configuration = IX1500Scanner.Configuration(identity: Self.identity, profiles: [])
+        configuration.mode = .scanButton
+        configuration.statusInterval = .milliseconds(10)
+        configuration.parameters = press
+        let client = IX1500Scanner(transport: scanner, configuration: configuration)
+        let watch = Task { () -> [Bool]? in
+            var flags: [Bool]?
+            for try await event in await client.standby(onHold: onHold) {
+                if case .scanStarted(_, let longPage, let wasHeld) = event { flags = [longPage, wasHeld] }
+                if case .scanEnded = event { return flags }
+            }
+            return nil
+        }
+        let flags = try await watch.value
+        await client.waitUntilIdle()
+        return (flags, scanner.dataOut[0xD4])
+    }
+
+    /// `onHold` is the job for a hold, sent as given (here the automatic size, not made a long page).
+    @Test func onHoldChoosesTheJobForAHold() async throws {
+        let hold = VENS.ScanParameters(resolution: 600, pageSize: .automatic)
+        let press = VENS.ScanParameters(resolution: 150, pageSize: .longPage)
+        let result = try await holdScan(buttonByte: 0x21, onHold: hold, press: press)
+        #expect(result.flags == [false, true])
+        #expect(result.d4 == SSNR.parameterBlock(hold))
+    }
+
+    /// A press still scans `Configuration.parameters` when `onHold` is given.
+    @Test func onHoldLeavesAPressAlone() async throws {
+        let hold = VENS.ScanParameters(resolution: 600, pageSize: .automatic)
+        let press = VENS.ScanParameters(resolution: 150, pageSize: .longPage)
+        let result = try await holdScan(buttonByte: 0x01, onHold: hold, press: press)
+        #expect(result.flags == [true, false])
+        #expect(result.d4 == SSNR.parameterBlock(press))
+    }
+
+    /// Hold settings the scanner cannot take end the stream before anything is sent.
+    @Test func invalidOnHoldSettingsAreRefused() async throws {
+        var hold = VENS.ScanParameters(resolution: 600)
+        hold.removesBlankPages = true
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)),
+                                 profileList: nil, notices: [], sheets: 0)
+        let client = client(scanner)
+        await #expect(throws: ScannerError.self) {
+            for try await _ in await client.standby(onHold: hold) {}
+        }
+    }
+
     /// Every scan asks for a long page: the automatic size jams on a longer sheet, and a hold is not seen.
     @Test func scansAskForALongPageByDefault() {
         #expect(IX1500Scanner.Configuration(identity: Self.identity, profiles: []).parameters.pageSize == .longPage)

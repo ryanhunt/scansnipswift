@@ -275,9 +275,10 @@ background, 2026-12-06).
 
 Every scan asks for a long page (863 mm, `PageSize.longPage`): with the automatic size the iX1500 stops a longer
 sheet, such as a receipt, with a jam rather than cutting it. Holding a tile's Scan for 3 s or more (the button turns
-yellow) is reported as `scanStarted(_, longPage: true, held: true)` and scans a long page whatever the settings say
-(with the default settings a press is `longPage: true, held: false`); in
-`.scanButton` mode a hold reads as a press, so that mode relies on the default.
+yellow) is reported as `scanStarted(_, longPage:, held: true)`. By default a hold scans `Configuration.parameters` as
+a long page; `standby(onHold:)` names other settings for a hold, sent as given (simulated tests only, not yet on
+hardware). With the default settings a press is `longPage: true, held: false`. In `.scanButton` mode a hold reads as a
+press, so that mode relies on the default and `onHold` is not used.
 A long page's JPEG has the window's height, so `IX1500Scanner` cuts it to the sheet's length from the image
 information; shorter sheets come back at their own length (checked at 300 dpi, 2026-12-06). Each scan also restarts
 the panel's sheet count (`SSNR.startJob`).
