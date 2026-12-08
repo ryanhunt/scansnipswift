@@ -893,7 +893,7 @@ public actor USBScanner {
         case tile(SSNR.Profile?)
     }
 
-    /// **Experimental.** Waits for the scanner's Scan button over USB, as ScanSnap Home does: there are no notices
+    /// Waits for the scanner's Scan button over USB, as ScanSnap Home does: there are no notices
     /// on USB, so it reads the hardware status every `buttonPollInterval` (Home reads it over and over too) and
     /// watches byte 4. On the iX500 (firmware 0U00, 2026-12-05) a press is `01` for about 0.1 s as the button is
     /// let go; a hold is `20` once the button flashes (still down), `21` for about 0.1 s as it is let go, then `00`.
@@ -1050,7 +1050,7 @@ public actor USBScanner {
         }
     }
 
-    /// **Experimental.** Reads a touch-panel scanner's users and the chosen user's tiles over USB (the panel's
+    /// Reads a touch-panel scanner's users and the chosen user's tiles over USB (the panel's
     /// `readProfiles` call, as ScanSnap Home for Windows sends it), with the hardware status. Writes nothing and does
     /// not take the panel. Needs no other call first (checked on an iX1500, firmware AB00, 2026-12-08).
     public func readPanel() async throws -> PanelReading {
@@ -1063,7 +1063,7 @@ public actor USBScanner {
         }
     }
 
-    /// **Experimental.** Adds `Configuration.panelUser`'s user to the touch panel over USB, its tiles left out (the
+    /// Adds `Configuration.panelUser`'s user to the touch panel over USB, its tiles left out (the
     /// scanner keeps only the chosen user's; `standby` writes them once the user is chosen): the panel taken as
     /// ScanSnap Home takes it, the scanner's list written back with this user added and the chosen user unchanged,
     /// then the panel let go. Over USB Home's profile write needed no pairing step (2026-12-07). Quit ScanSnap Home
@@ -1099,7 +1099,7 @@ public actor USBScanner {
         }
     }
 
-    /// **Experimental.** Writes `Configuration.panelUser`'s name and colour to its user on the touch panel over USB,
+    /// Writes `Configuration.panelUser`'s name and colour to its user on the touch panel over USB,
     /// and its tiles if the user is the chosen one (the scanner holds no other user's tiles; `standby` writes them when
     /// the user is chosen), as `IX1500Scanner.updateUser()` does over Wi-Fi. Nothing is written when the scanner
     /// already holds them. Throws if the scanner does not list the user (`addPanelUser()` first). Quit ScanSnap Home
@@ -1138,7 +1138,7 @@ public actor USBScanner {
         }
     }
 
-    /// **Experimental.** Takes `Configuration.panelUser`'s user, and its tiles, off the touch panel over USB: the
+    /// Takes `Configuration.panelUser`'s user, and its tiles, off the touch panel over USB: the
     /// panel taken as ScanSnap Home takes it, the scanner's list written back without them, then the panel let go
     /// (as `IX1500Scanner.removeUser()` does over Wi-Fi). Refused while the user is the chosen one; choose another user
     /// on the panel first. Quit ScanSnap Home first, and leave the panel's settings screen closed. Checked on an iX1500

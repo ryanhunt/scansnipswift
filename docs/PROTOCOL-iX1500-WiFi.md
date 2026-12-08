@@ -1,8 +1,8 @@
 # ScanSnap iX1500 Wi-Fi protocol
 
 Observed by scansnipswift on 2026-12-05 and 2026-12-06 with an iX1500 (INQUIRY revision `AB00`) on a home Wi-Fi
-network. scansnipswift speaks it with `SSNR` and `IX1500Scanner` (experimental, Wi-Fi only); these notes are what
-that code rests on. Sources:
+network. scansnipswift speaks it with `SSNR` and `IX1500Scanner` over Wi-Fi, and with `SSNR.USBPanel` and `USBScanner` over
+USB; these notes are what that code rests on. Sources:
 
 - a read-only request from a Mac: discovery, device name (`0x13`) and the profile list (`0x41` sub `0x0100`), with
   no registration;

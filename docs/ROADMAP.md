@@ -237,7 +237,7 @@ In rough order of what an app needs most.
 
 Not yet checked on hardware: each needs an owner to test it before the package claims support. Since 2026-12-06
 the package drives the first four from public information only, with warnings (`ScanSnapModel.hardwareCheck`
-`.untested`, `untestedWarning`; README, "Models not yet checked on hardware"), and recognises the iX2400 and iX2500
+`.untested`, `untestedWarning`; docs/DEVELOPER-GUIDE.md, "Models not yet checked on hardware"), and recognises the iX2400 and iX2500
 without driving them. USB IDs are vendor `04C5` unless noted, from SANE's model list and holgerkrupp/Scan; the
 families from those and from the names in ScanSnap Manager 7.2.70's files.
 
