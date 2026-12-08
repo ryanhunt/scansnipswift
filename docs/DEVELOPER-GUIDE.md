@@ -93,6 +93,18 @@ local network with `BroadcastBrowser`, preferring the remembered scanner by name
 broadcasts the discovery probe with BSD sockets; where a broadcast is refused it probes each address on the
 subnet instead. An iPhone on iOS 27.2.1 broadcast without the multicast entitlement (development build).
 
+To see why a search found nothing, pass a browser with `onReport`, for example `locate(remembered:browser:
+BroadcastBrowser(onReport: { log.info("\($0, privacy: .public)") }))`. Each browse then reports a `BrowseReport`
+per interface: broadcasts sent and failed, with the errno (`broadcastErrno`); whether the subnet was probed one
+address at a time, why (`probeReason`) and how many addresses; probe failures; and whether each scanner answered a
+broadcast or a probe. Its `description` holds no addresses unless `reportIncludesAddresses` is set. Sends that fail
+at once (`everySendFailed`, errnos such as `EHOSTUNREACH`) mean nothing left the host, often a network policy
+such as macOS's Local Network privilege not yet granted; sends that succeed with no reply mean no scanner answered.
+Apple's TN3179 names no errno for a blocked send, and a denied send that reported success would look like silence;
+neither case has been checked on a Mac with the privilege denied. On macOS, launchd agents and login items need the
+privilege (only daemons, root and tools run from Terminal get it automatically), and TN3179 says the alert is not
+shown to a process that exits right after the operation fails.
+
 `scan` waits for a sheet, scans each one put in until none comes within `nextSheetTimeout`, and always ends
 the job and releases the scanner, even after an error or when you stop iterating. That clean-up finishes in
 the background: `await client.waitUntilIdle()` before scanning again or letting the app suspend. If a job

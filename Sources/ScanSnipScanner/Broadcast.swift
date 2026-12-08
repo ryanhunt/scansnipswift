@@ -75,32 +75,72 @@ public protocol ScannerBrowser: Sendable {
 /// or nothing answers it for two rounds (a refusal might also show as silence), `probeSubnetWhenBroadcastFails`
 /// makes the browser probe every address on the subnet one by one (unicast needs no entitlement), for subnets
 /// up to /22.
+///
+/// Set `onReport` to learn how each browse went (`BrowseReport`): whether each interface's broadcasts were sent or
+/// refused and with which errno, whether it was probed one by one and how many addresses, and where the replies came
+/// from. Without it a refused send, such as macOS blocking local network access, looks the same as no scanner.
 public struct BroadcastBrowser: ScannerBrowser {
     public var interval: Duration
     public var probeSubnetWhenBroadcastFails: Bool
     /// Probe each address instead of broadcasting, for networks that drop broadcasts (and for testing).
     public var alwaysProbeSubnet: Bool
+    /// Called once at the end of each browse, found or not, cancelled, or failed before sending.
+    public var onReport: (@Sendable (BrowseReport) -> Void)?
+    /// Whether `BrowseReport.Interface.address` holds the interface's IPv4 address. Off by default, so a report can be
+    /// logged without addresses.
+    public var reportIncludesAddresses: Bool
 
     public init(interval: Duration = .seconds(1), probeSubnetWhenBroadcastFails: Bool = true,
-                alwaysProbeSubnet: Bool = false) {
+                alwaysProbeSubnet: Bool = false, reportIncludesAddresses: Bool = false,
+                onReport: (@Sendable (BrowseReport) -> Void)? = nil) {
         self.interval = interval
         self.probeSubnetWhenBroadcastFails = probeSubnetWhenBroadcastFails
         self.alwaysProbeSubnet = alwaysProbeSubnet
+        self.reportIncludesAddresses = reportIncludesAddresses
+        self.onReport = onReport
     }
 
     public func browse(timeout: Duration = .seconds(5),
                        stopWhen: @escaping @Sendable (DiscoveredScanner) -> Bool = { _ in false })
         async throws -> [DiscoveredScanner] {
-        let interfaces = IPv4Interface.current()
-        guard !interfaces.isEmpty else { throw ScannerError.network("no IPv4 network to search") }
+        try await browse(interfaces: IPv4Interface.current(), timeout: timeout, stopWhen: stopWhen) { try ProbeSocket() }
+    }
+
+    /// The browse itself, with its interfaces and socket given (tests pass a simulated socket).
+    func browse(interfaces: [IPv4Interface], timeout: Duration,
+                stopWhen: @escaping @Sendable (DiscoveredScanner) -> Bool,
+                socket makeSocket: @escaping @Sendable () throws -> any ProbeSending) async throws -> [DiscoveredScanner] {
+        let report = onReport
+        let started = ContinuousClock.now
+        var empty = BrowseReport(interfaces: [], includeAddresses: reportIncludesAddresses)
+        guard !interfaces.isEmpty else {
+            empty.outcome = .noInterfaces
+            report?(empty)
+            throw ScannerError.network("no IPv4 network to search")
+        }
         let stop = LockedBox(false)
-        let (interval, sweep, always) = (interval, probeSubnetWhenBroadcastFails, alwaysProbeSubnet)
+        let settings = Settings(interval: interval, sweep: probeSubnetWhenBroadcastFails, always: alwaysProbeSubnet,
+                                includeAddresses: reportIncludesAddresses)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    continuation.resume(with: Result {
-                        try Self.run(interfaces: interfaces, timeout: timeout, interval: interval, sweep: sweep,
-                                     always: always, stopWhen: stopWhen, stop: stop)
+                    var progress = BrowseReport(interfaces: interfaces, includeAddresses: settings.includeAddresses)
+                    let result = Result {
+                        let socket = try makeSocket()
+                        defer { socket.close() }
+                        return try Self.run(socket, interfaces: interfaces, timeout: timeout, settings: settings,
+                                            stopWhen: stopWhen, stop: stop, report: &progress)
+                    }
+                    switch result {
+                    case .success: break
+                    case .failure(let error as ProbeSocketFailure): progress.outcome = .socketFailed(errno: error.errno)
+                    case .failure(is CancellationError): progress.outcome = .cancelled
+                    case .failure: break
+                    }
+                    progress.duration = ContinuousClock.now - started
+                    report?(progress)
+                    continuation.resume(with: result.mapError { error in
+                        (error as? ProbeSocketFailure).map { ScannerError.network($0.description) } ?? error
                     })
                 }
             }
@@ -109,47 +149,85 @@ public struct BroadcastBrowser: ScannerBrowser {
         }
     }
 
-    private static func run(interfaces: [IPv4Interface], timeout: Duration, interval: Duration, sweep: Bool,
-                            always: Bool, stopWhen: @Sendable (DiscoveredScanner) -> Bool, stop: LockedBox<Bool>)
-        throws -> [DiscoveredScanner] {
-        let socket = try ProbeSocket()
-        defer { socket.close() }
+    struct Settings: Sendable {
+        let interval: Duration
+        let sweep: Bool
+        let always: Bool
+        let includeAddresses: Bool
+    }
+
+    /// The errors a broadcast send can get when it is refused rather than lost.
+    static let refusals: Set<Int32> = [EHOSTUNREACH, EACCES, EPERM, ENETUNREACH]
+
+    static func run(_ socket: any ProbeSending, interfaces: [IPv4Interface], timeout: Duration, settings: Settings,
+                    stopWhen: @Sendable (DiscoveredScanner) -> Bool, stop: LockedBox<Bool>,
+                    report: inout BrowseReport) throws -> [DiscoveredScanner] {
         var found: [DiscoveredScanner] = []
-        var probeSubnet: Set<String> = always ? Set(interfaces.map(\.name)) : []  // where broadcast was refused
+        var probeSubnet: Set<String> = []  // where broadcast was refused, or went unanswered
+        if settings.always {
+            probeSubnet = Set(interfaces.map(\.name))
+            for index in report.interfaces.indices { report.interfaces[index].probeReason = .always }
+        }
         let deadline = ContinuousClock.now + timeout
         var nextRound = ContinuousClock.now
         var sweepsLeft = 2  // probing a whole subnet is a lot of packets: twice is enough to wake a scanner
-        var rounds = 0
+        report.outcome = .timedOut
         while ContinuousClock.now < deadline {
             if stop.value { throw CancellationError() }
             if ContinuousClock.now >= nextRound {
-                for interface in interfaces {
+                for (index, interface) in interfaces.enumerated() {
                     let probes = VENS.discoveryProbes(hostIP: interface.address, replyPort: socket.localPort)
                     if !probeSubnet.contains(interface.name) {
                         for probe in probes {
                             let error = socket.send(probe, to: interface.broadcast)
-                            if error != 0, sweep, [EHOSTUNREACH, EACCES, EPERM, ENETUNREACH].contains(error) {
+                            report.interfaces[index].recordBroadcast(error)
+                            if error != 0, settings.sweep, refusals.contains(error) {
                                 probeSubnet.insert(interface.name)
+                                report.interfaces[index].probeReason = .broadcastRefused(errno: error)
                             }
                         }
                     }
-                    if probeSubnet.contains(interface.name), sweepsLeft > 0, let hosts = interface.otherHosts() {
-                        for host in hosts { for probe in probes { _ = socket.send(probe, to: host) } }
+                    if probeSubnet.contains(interface.name), sweepsLeft > 0 {
+                        guard let hosts = interface.otherHosts() else {
+                            report.interfaces[index].subnetTooLargeToProbe = true
+                            continue
+                        }
+                        for host in hosts {
+                            for probe in probes { report.interfaces[index].recordProbe(socket.send(probe, to: host)) }
+                        }
+                        report.interfaces[index].addressesProbed = hosts.count
+                        report.interfaces[index].probeSweeps += 1
                     }
                 }
                 if !probeSubnet.isEmpty { sweepsLeft -= 1 }
-                rounds += 1
-                if sweep, Self.broadcastLooksSilent(rounds: rounds, found: found.count) {
-                    probeSubnet.formUnion(interfaces.map(\.name))
+                report.rounds += 1
+                if settings.sweep, Self.broadcastLooksSilent(rounds: report.rounds, found: found.count) {
+                    for (index, interface) in interfaces.enumerated() where !probeSubnet.contains(interface.name) {
+                        probeSubnet.insert(interface.name)
+                        report.interfaces[index].probeReason = .broadcastUnanswered
+                    }
                 }
-                nextRound = ContinuousClock.now + interval
+                nextRound = ContinuousClock.now + settings.interval
             }
             while let (reply, sender) = socket.receive() {
-                guard let scanner = Self.accept(reply, from: sender, interfaces: interfaces, probedOneByOne: probeSubnet),
-                      !found.contains(where: { $0.announcement.ipAddress == sender })
-                else { continue }
+                guard let scanner = Self.accept(reply, from: sender, interfaces: interfaces, probedOneByOne: probeSubnet)
+                else {
+                    report.repliesIgnored += 1
+                    continue
+                }
+                guard !found.contains(where: { $0.announcement.ipAddress == sender }) else { continue }
+                if let index = interfaces.firstIndex(where: { $0.address == scanner.localIPv4 }) {
+                    if scanner.method == .subnetProbe {
+                        report.interfaces[index].scannersFromProbe += 1
+                    } else {
+                        report.interfaces[index].scannersFromBroadcast += 1
+                    }
+                }
                 found.append(scanner)
-                if stopWhen(scanner) { return found }
+                if stopWhen(scanner) {
+                    report.outcome = .found
+                    return found
+                }
             }
             socket.wait(milliseconds: 50)
         }
@@ -179,14 +257,33 @@ public struct BroadcastBrowser: ScannerBrowser {
     }
 }
 
+/// What a socket for discovery does; `ProbeSocket` on a device, a simulated one in tests.
+protocol ProbeSending: AnyObject {
+    var localPort: UInt16 { get }
+    /// Sends one datagram to `ip` on the discovery port; returns 0 or the errno.
+    func send(_ bytes: [UInt8], to ip: [UInt8]) -> Int32
+    /// The next waiting datagram and its sender, or nil if none is waiting.
+    func receive() -> ([UInt8], [UInt8])?
+    /// Waits until a datagram arrives or `milliseconds` pass.
+    func wait(milliseconds: Int32)
+    func close()
+}
+
+/// The discovery socket could not be made: which call failed, and its errno.
+struct ProbeSocketFailure: Error, CustomStringConvertible {
+    let call: String
+    let errno: Int32
+    var description: String { "\(call): errno \(errno)" }
+}
+
 /// A non-blocking UDP socket allowed to broadcast.
-final class ProbeSocket {
+final class ProbeSocket: ProbeSending {
     private let fd: Int32
     let localPort: UInt16
 
     init() throws {
         let descriptor = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
-        guard descriptor >= 0 else { throw ScannerError.network("socket: errno \(errno)") }
+        guard descriptor >= 0 else { throw ProbeSocketFailure(call: "socket", errno: errno) }
         var on: Int32 = 1
         setsockopt(descriptor, SOL_SOCKET, SO_BROADCAST, &on, socklen_t(MemoryLayout<Int32>.size))
         _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) | O_NONBLOCK)
@@ -199,8 +296,9 @@ final class ProbeSocket {
             }
         }
         guard bound == 0 else {
+            let error = errno
             Darwin.close(descriptor)
-            throw ScannerError.network("bind: errno \(errno)")
+            throw ProbeSocketFailure(call: "bind", errno: error)
         }
         var local = sockaddr_in()
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
