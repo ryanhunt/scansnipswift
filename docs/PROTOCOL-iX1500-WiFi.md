@@ -518,6 +518,11 @@ panel user `IX1500Scanner` had added over Wi-Fi (`scansnip usb panel`, then `usb
   user was chosen, removing 2.1 s), and taps scanned. Seen there: with another user chosen (ours from the Mac), Scan
   was active on the panel as soon as the iPad stood by, so the panel may offer Scan to whatever host holds it over
   USB; a tap on that user's tile was not tried. The app letting go on going to the background greyed Scan at once.
+- **A host cannot choose the panel's user by writing `select`** (2026-12-08, an experiment): our own unchosen user
+  took the panel and wrote the list read back with only `conn_user.select` changed to its host ID (`kind` 1 kept).
+  The scanner refused the `0x0110` in 0.2 s (an accepted write takes 1.5 s) and the chosen user stayed. With the
+  announce (`0x0210`) not choosing either, no way is known for a host to choose a user: the panel does it. The
+  experimental code was not kept.
 - **Adding a user over USB** (`scansnip usb panel --add-user`): `0x0700`, `2C` `06`, the announce with the new user's
   ID, `0x0100`, `2C` `07` `16`, `0x0110` with the list read plus the new user (1.5 s), `17`, `06`, `0x0100`, `0x0410`,
   `07`: all answered, no pairing step, and the read after the write listed the new user. The chosen user and its tile
