@@ -437,7 +437,11 @@ sides, colour, JPEG), the two SENDs, OBJECT POSITION, SCAN, reads by side. Page 
 - **A long page (a hold) differs from `USBScanner`'s:** `SET PRE READMODE` length `0xA577` (42359/1200 in, 897 mm)
   instead of `0x4332`, page `3A` `c0 00 00 00 00 00` (the `80` at byte 4 cleared), and the window's length
   `0x23740` (145216/1200 in, about 3 m) instead of `0x45A4`. A 60-70 cm receipt came whole. `USBScanner` uses the
-  Wi-Fi long-page length (`0x9F44`, 863 mm) and keeps page `3A`'s `80`; not yet tried with Home's values.
+  Wi-Fi long-page length (`0x9F44`, 863 mm) and keeps page `3A`'s `80`; not yet tried with Home's values. It took a
+  752 mm receipt whole from a hold on our tile (2026-12-08); outside a hold, `USBScanner.scan` cut the same receipt at
+  376 mm (the image information said 2224 lines at 150 dpi) with no jam, where Wi-Fi at the automatic size jammed.
+- **Without Home's extra pages** (`3A 2F 2B`), `USBScanner` scanned at 600 dpi and in grey and black and white (made
+  on the device), three sheets each in order (2026-12-08), so they are not needed for these.
 - **While no data is ready** Home sends vendor CDB `f1 10 <side> 00 00 00 <u24 length>` (front `00`, back `80`),
   answered 3/80/13, and once at the end `f1 09`. Not yet looked at closely.
 
