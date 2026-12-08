@@ -62,7 +62,7 @@ import ScanSnipProtocol
         for try await event in await client.standby() {
             switch event {
             case .scanButton(let profile): seen.append(profile == nil ? "button" : "button with a profile")
-            case .scanStarted(let profile, _): seen.append(profile == nil ? "started" : "started with a profile")
+            case .scanStarted(let profile, _, _): seen.append(profile == nil ? "started" : "started with a profile")
             // The fake answers reads with no image, so the job ends with an error and standing by goes on.
             case .scanEnded: seen.append("ended")
             default: continue
@@ -151,19 +151,40 @@ import ScanSnipProtocol
         configuration.parameters.pageSize = .automatic
         let client = IX1500Scanner(transport: scanner, configuration: configuration)
         // Up to the scan's end, so the whole job (and its D4) was sent.
-        let watch = Task { () -> Bool? in
-            var longPage: Bool?
+        let watch = Task { () -> [Bool]? in
+            var flags: [Bool]?
             for try await event in await client.standby() {
-                if case .scanStarted(_, let value) = event { longPage = value }
-                if case .scanEnded = event { return longPage }
+                if case .scanStarted(_, let longPage, let wasHeld) = event { flags = [longPage, wasHeld] }
+                if case .scanEnded = event { return flags }
             }
             return nil
         }
-        #expect(try await watch.value == held)
+        #expect(try await watch.value == [held, held])
         await client.waitUntilIdle()
         var expected = configuration.parameters
         if held { expected.pageSize = .longPage }
         #expect(scanner.dataOut[0xD4] == SSNR.parameterBlock(expected))
+    }
+
+    /// With the default long-page settings a press is a long-page job too, but not held (as `WiFiScanner` reports it).
+    @Test func aPressWithTheDefaultSettingsIsALongPageNotHeld() async throws {
+        var status = IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8))
+        status[4] = 0x01
+        let scanner = FakeIX1500(status: status, profileList: nil, notices: [Self.scanNotice(counter: 1)], sheets: 1)
+        var configuration = IX1500Scanner.Configuration(identity: Self.identity, profiles: [])
+        configuration.mode = .scanButton
+        configuration.statusInterval = .milliseconds(10)
+        let client = IX1500Scanner(transport: scanner, configuration: configuration)
+        let watch = Task { () -> [Bool]? in
+            var flags: [Bool]?
+            for try await event in await client.standby() {
+                if case .scanStarted(_, let longPage, let wasHeld) = event { flags = [longPage, wasHeld] }
+                if case .scanEnded = event { return flags }
+            }
+            return nil
+        }
+        #expect(try await watch.value == [true, false])
+        await client.waitUntilIdle()
     }
 
     /// Every scan asks for a long page: the automatic size jams on a longer sheet, and a hold is not seen.

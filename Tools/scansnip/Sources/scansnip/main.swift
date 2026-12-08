@@ -1098,9 +1098,9 @@ do {
                     stamped("hardware status: " + status.map { String(format: "%02x", $0) }.joined(separator: " "))
                 case .registeredAgain:
                     stamped("registered again after power-on")
-                case .scanStarted(let longPage):
+                case .scanStarted(let longPage, let held):
                     stamp = Int(Date().timeIntervalSince1970)
-                    stamped(longPage ? "scan started, long page (the button was held)" : "scan started")
+                    stamped("scan started" + (longPage ? ", long page" : "") + (held ? " (the button was held)" : ""))
                 case .page(let page):
                     let name = pageName(page, stamp: stamp)
                     try page.data.write(to: directory.appendingPathComponent(name))
@@ -1347,9 +1347,9 @@ do {
                     stamped("Scan pressed" + (scanButton ? "" : " with " + (profile.map { "\"\($0.name)\" on the panel" } ?? "no profile named")))
                 case .notOurProfile:
                     stamped("that profile is another user's: not scanning")
-                case .scanStarted(_, let longPage):
+                case .scanStarted(_, let longPage, let held):
                     stamp = Int(Date().timeIntervalSince1970)
-                    stamped(longPage ? "scan started (Scan held: long page)" : "scan started")
+                    stamped("scan started" + (held ? " (Scan held: long page)" : longPage ? ", long page" : ""))
                 case .page(let page):
                     let name = pageName(page, stamp: stamp)
                     try page.data.write(to: directory.appendingPathComponent(name))
