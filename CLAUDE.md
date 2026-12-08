@@ -89,7 +89,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipHomeImages/` | macOS only: model pictures from the user's installed ScanSnap Home (asset names `icn_<model>_s` and `<model>` in its `Assets.car`, and `SshResident.app`'s `<model>.png`, as of Home 4.2). Never copy them into the repo: they are PFU's |
 | `Sources/ScanSnipCapture/` | Tooling: reads USB captures (pcap/pcapng, USBPcap or usbmon) and rebuilds the commands; `scansnip decode-usb`, docs/CAPTURING-USB.md |
 | `Sources/ScanSnipScanner/` | The Wi-Fi client: transport protocols, Network.framework transport, discovery (`ScannerDiscovery`, BSD-socket `BroadcastBrowser`), the `WiFiScanner` actor |
-| `Tests/ScanSnipScannerTests/SimulatedScanner.swift` | An in-memory iX100 that keeps the rules learned on hardware; extend it when a new one is found |
+| `Sources/ScanSnipTesting/` | The `ScanSnipTesting` product, for apps' tests: `SimulatedScanner` (an in-memory iX100 or iX500 that keeps the rules learned on hardware; extend it when a new one is found) and `FakeIX1500`. Our tests reach their internals with `@testable import`; `Tests/ScanSnipTestingTests` uses only the public API |
 | `Tools/scansnip/` | A separate package: the command-line tool for checking against real scanners |
 | `Examples/ScanSnipDemo/` | A SwiftUI demo app (XcodeGen `project.yml`): `ScanSnipDemo` (Wi-Fi) and `ScanSnipDemoUSB` (iPad, driver embedded); team and bundle IDs only in the git-ignored `Config/Local.xcconfig` |
 | `docs/DEVELOPER-GUIDE.md` | The full API and each model's behaviour, for app developers and AI agents; the README is the short overview |

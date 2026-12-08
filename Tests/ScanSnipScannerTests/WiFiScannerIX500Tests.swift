@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import ScanSnipProtocol
 @testable import ScanSnipScanner
+@testable import ScanSnipTesting
 
 /// The iX500's Wi-Fi job against `SimulatedScanner` in its iX500 mode, which follows ScanSnack's notes (not yet
 /// checked on hardware).

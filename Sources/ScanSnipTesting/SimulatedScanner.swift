@@ -1,6 +1,6 @@
 import Foundation
 import ScanSnipProtocol
-@testable import ScanSnipScanner
+import ScanSnipScanner
 
 /// An in-memory iX100 that behaves as the real one did on 2026-11-27: a greeting on every connection,
 /// control commands only after registering, mobile registration with the factory password, a new sheet
@@ -12,28 +12,34 @@ import ScanSnipProtocol
 /// against hardware): the feeder sensor is hardware status byte 3 bit 7, each sheet gives a front (image index
 /// 2n) and a back (2n + 1) in one read each, ending with CHECK CONDITION and end of medium, and `D6` is answered
 /// only on another connection, once the one that started the job is closed.
-actor SimulatedScanner {
+///
+/// In an app's tests: find it with `ScannerDiscovery.find(using: scanner.transport, ...)` and give that transport
+/// and the scanner found to a `WiFiScanner`. Load sheets (`loadSheet`, or `setModel("ScanSnap iX500")` and
+/// `setDuplexSheets`), stand by, then `pressScanButton(held:)`; `events`, `heartbeats` and `registeredMAC` say what
+/// the client did (`registeredMAC` is nil again after a release). Its wire behaviour follows the protocol notes and
+/// the hardware runs named in them, not every firmware.
+public actor SimulatedScanner {
     /// What the client did, in order: "register", "status", "release", SCSI opcodes as "D8", "D4(128)",
     /// "28#0" (read page 0) and so on. Hardware-status polls are counted, not listed.
-    private(set) var events: [String] = []
+    public private(set) var events: [String] = []
     private(set) var statusPolls = 0
     private(set) var scanConnections = 0
     /// Scan connections opened while another was still open (the real scanners serve one at a time).
     private(set) var overlappingScanConnections = 0
     private var openScanStreams: [SimulatedStream] = []
     private(set) var datagramSockets = 0
-    private(set) var heartbeats = 0
-    private(set) var registeredMAC: [UInt8]?
+    public private(set) var heartbeats = 0
+    public private(set) var registeredMAC: [UInt8]?
     /// The holder's address and hold status, as the discovery reply gives them (status 3 for a mobile registration).
     private var holderIP: [UInt8] = [0, 0, 0, 0]
     private var holderStatus: UInt8 = 3
     /// The notification port the last accepted registration named.
-    private(set) var notificationPort: UInt16?
+    public private(set) var notificationPort: UInt16?
     /// Notice listeners the client has bound, by port.
     private var noticeListeners: [UInt16: SimulatedNoticeListener] = [:]
     private var nextEphemeralPort: UInt16 = 61000
     private var noticeCounter: UInt8 = 0
-    private(set) var jobOpen = false
+    public private(set) var jobOpen = false
     /// Set by a release while a job is open: every later registration gets -4, as on the real iX100.
     private(set) var stuck = false
 
@@ -80,13 +86,13 @@ actor SimulatedScanner {
     /// Hardware status byte 4 on the iX500: `01` after a press of the Scan button, `21` after a hold.
     var buttonByte: UInt8 = 0
     /// The last `D4` data the client sent.
-    private(set) var lastParameters: [UInt8] = []
+    public private(set) var lastParameters: [UInt8] = []
 
-    func setButtonByte(_ byte: UInt8) {
+    public func setButtonByte(_ byte: UInt8) {
         buttonByte = byte
     }
 
-    func setJamOnFeed(_ jam: Bool) {
+    public func setJamOnFeed(_ jam: Bool) {
         jamOnFeed = jam
     }
     /// Close the scan connection instead of answering this page's read.
@@ -118,15 +124,15 @@ actor SimulatedScanner {
     private var continuing = false
     private var lastSense = [UInt8](repeating: 0, count: 18)
 
-    init(sheets: [[UInt8]] = []) {
+    public init(sheets: [[UInt8]] = []) {
         self.sheets = sheets
     }
 
-    func setModel(_ model: String) {
+    public func setModel(_ model: String) {
         self.model = model
     }
 
-    func setDuplexSheets(_ sheets: [(front: [UInt8], back: [UInt8])]) {
+    public func setDuplexSheets(_ sheets: [(front: [UInt8], back: [UInt8])]) {
         duplexSheets = sheets
     }
 
@@ -134,7 +140,7 @@ actor SimulatedScanner {
         sheetsPickedAhead = count
     }
 
-    func setSerial(_ serial: String) {
+    public func setSerial(_ serial: String) {
         self.serial = serial
     }
 
@@ -175,12 +181,12 @@ actor SimulatedScanner {
     }
 
     /// Puts a sheet in that is already loaded: the next poll reads it ready.
-    func loadSheet(_ image: [UInt8]) {
+    public func loadSheet(_ image: [UInt8]) {
         sheets.append(image)
         touchingReads = 0
     }
 
-    func setBattery(_ percent: UInt8) {
+    public func setBattery(_ percent: UInt8) {
         batteryPercent = percent
     }
 
@@ -528,7 +534,7 @@ actor SimulatedScanner {
     /// Sends a notice three times, as the scanner does: the Scan button and lid closed to the registered host's
     /// notification port, lid opened to the start-up port.
     /// `reason` is byte 17, which only event `0x11` uses.
-    func sendNotice(_ event: UInt32, from sender: [UInt8] = [192, 0, 2, 20], reason: UInt8 = 0) {
+    public func sendNotice(_ event: UInt32, from sender: [UInt8] = [192, 0, 2, 20], reason: UInt8 = 0) {
         noticeCounter &+= 1
         let port = event == 0x21 ? VENS.startupNoticePort : notificationPort
         guard let port, let listener = noticeListeners[port] else { return }
@@ -539,13 +545,13 @@ actor SimulatedScanner {
 
     /// Another client takes the scanner from the registered host, which gets event `0x11` with `reason` (`01` for a
     /// mobile registration), as the iX500 sends it (2026-12-03).
-    func takeOver(reason: UInt8) {
+    public func takeOver(reason: UInt8) {
         holdForAnotherClient(ip: [192, 0, 2, 30])
         sendNotice(0x11, reason: reason)
     }
 
     /// The scanner was turned off and on: the registration is gone.
-    func powerCycle() {
+    public func powerCycle() {
         registeredMAC = nil
         holderIP = [0, 0, 0, 0]
         notificationPort = nil
@@ -569,7 +575,7 @@ actor SimulatedScanner {
 
     /// Another client holds the scanner: a mobile registration, or a paired host (ScanSnap Home, hold status 4).
     /// `ip` nil holds it without naming anyone, as a computer on USB does.
-    func holdForAnotherClient(ip: [UInt8]?, pairedHost: Bool = false) {
+    public func holdForAnotherClient(ip: [UInt8]?, pairedHost: Bool = false) {
         registeredMAC = [0x02, 0x99, 0x99, 0x99, 0x99, 0x99]
         holderIP = ip ?? [0, 0, 0, 0]
         holderStatus = ip == nil ? 5 : pairedHost ? 4 : 3
