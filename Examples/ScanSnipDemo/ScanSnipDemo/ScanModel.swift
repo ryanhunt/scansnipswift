@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 ///
 /// Launch arguments (handy from `xcrun devicectl device process launch ... -- <args>`):
 /// `-scannerHost 192.0.2.20` sets the address, `-forgetScanner YES` forgets the remembered scanner,
-/// `-autoScan YES` starts a scan at launch, `-wiFiResolution 300` sets the iX500's Wi-Fi resolution, `-autoStandby YES` waits for the scanner's Scan button at launch, `-autoOwner YES` says who holds the scanner, `-autoUSB info` or `-autoUSB scan` runs a USB check at launch (the
+/// `-autoScan YES` starts a scan at launch, `-wiFiResolution 300` sets the iX500's Wi-Fi resolution, `-autoStandby YES` waits for the scanner's Scan button at launch, `-autoOwner YES` says who holds the scanner, `-autoUSB info`, `scan`, `standby`, `addPanelUser` or `removePanelUser` runs a USB check at launch (the
 /// ScanSnipDemoUSB variant on an M-series iPad), with `-usbColor color|gray|bw` and `-usbResolution 300`. The log is also written to Documents/scansnip-log.txt.
 @MainActor
 final class ScanModel: ObservableObject {
@@ -677,6 +677,138 @@ final class ScanModel: ObservableObject {
     func usbStop() {
         write("USB: stopping after the sheet in hand")
         Task { await activeUSBScanner?.stopAfterCurrentSheet() }
+    }
+
+    /// This install's touch-panel user over USB (the iX1500): the same identity as its Wi-Fi one-button mode, with one
+    /// tile named after it. `usbAddPanelUser()` puts it on the panel; `usbStandBy()` stands by as it.
+    private var usbPanelUser: USBScanner.PanelUser {
+        let name = ix1500Identity.name
+        return USBScanner.PanelUser(identity: ix1500Identity, profiles: [
+            SSNR.PanelProfile(id: String(ix1500Identity.userID.uppercased().prefix(30)) + "01", name: name,
+                              iconID: SSNR.PanelProfile.letterIconID(for: name) ?? 68, description: "Scan to \(name)")
+        ])
+    }
+
+    /// Adds this device's user to the iX1500's touch panel over USB (a write to the scanner); choose it on the panel
+    /// to scan from its tile while `usbStandBy()` runs.
+    func usbAddPanelUser() {
+        usbPanelCall("adding this device's user to the touch panel") { scanner in
+            switch try await scanner.addPanelUser() {
+            case .added: "added \"\(self.ix1500Identity.name)\": choose it on the panel, then stand by"
+            case .alreadyAdded: "the panel already lists \"\(self.ix1500Identity.name)\"; nothing written"
+            }
+        }
+    }
+
+    /// Takes this device's user off the iX1500's touch panel over USB (a write). Choose another user first.
+    func usbRemovePanelUser() {
+        usbPanelCall("removing this device's user from the touch panel") { scanner in
+            switch try await scanner.removePanelUser() {
+            case .removed: "removed \"\(self.ix1500Identity.name)\" and its tile"
+            case .notOnPanel: "the panel does not list \"\(self.ix1500Identity.name)\"; nothing written"
+            }
+        }
+    }
+
+    private func usbPanelCall(_ what: String, _ call: @escaping (USBScanner) async throws -> String) {
+        guard !busy else { return }
+        busy = true
+        scanTask = Task {
+            defer { busy = false }
+            guard let channel = openUSB() else { return }
+            var configuration = USBScanner.Configuration()
+            configuration.panelUser = usbPanelUser
+            let scanner = USBScanner(channel: channel, configuration: configuration)
+            write("USB: \(what)")
+            let started = Date()
+            do {
+                write("USB: " + (try await call(scanner)) + String(format: " (%.1f s)", Date().timeIntervalSince(started)))
+            } catch {
+                write("USB panel call failed: \(error)")
+            }
+            await channel.close()
+        }
+    }
+
+    /// Stands by over USB and scans whenever the scanner asks: the iX500's Scan button (a hold scans a long page), or
+    /// a tap on this device's tile on the iX1500's touch panel (`usbAddPanelUser()` first, then choose the user on
+    /// the panel). Needs the app on screen: going to the background stops it, unless a scan is running.
+    func usbStandBy() {
+        guard !busy else { return }
+        busy = true
+        standingBy = true
+        UIApplication.shared.isIdleTimerDisabled = true
+        let mode = usbColorMode, resolution = usbResolution
+        scanTask = Task {
+            await runUSBStandby(mode: mode, resolution: resolution)
+            busy = false
+            standingBy = false
+            buttonScanRunning = false
+            UIApplication.shared.isIdleTimerDisabled = false
+            endBackgroundTask()
+        }
+    }
+
+    private func runUSBStandby(mode: USBColorMode, resolution: Int) async {
+        guard let channel = openUSB() else { return }
+        var configuration = USBScanner.Configuration(resolution: resolution, colorMode: mode.mode)
+        configuration.panelUser = usbPanelUser  // used only by a touch-panel scanner
+        configuration.onProgress = { [weak self] event in
+            if case .hardwareStatus = event { return }
+            let line = if case .untestedModel(let model) = event { "  ⚠︎ " + (model.untestedWarning ?? "\(model)") }
+                       else { "  · \(event)" }
+            Task { @MainActor in self?.write(line) }
+        }
+        let scanner = USBScanner(channel: channel, configuration: configuration)
+        activeUSBScanner = scanner
+        defer { activeUSBScanner = nil }
+        let name = ix1500Identity.name
+        do {
+            for try await event in await scanner.standby(scanOnButton: true) {
+                switch event {
+                case .standingBy:
+                    write("USB: standing by (\(mode.rawValue), \(resolution) dpi). iX500: press its Scan button with a "
+                          + "sheet in. iX1500: choose \"\(name)\" on the panel and tap Scan on its tile")
+                case .hardwareStatus:
+                    break
+                case .panelUserChosen(let ours):
+                    write(ours ? "USB: \"\(name)\" is chosen on the panel" : "USB: another user is chosen on the panel")
+                case .profilesWritten:
+                    write("USB: \"\(name)\"'s tile written to the scanner")
+                case .button(let button):
+                    write(button == .held ? "USB: Scan held" : "USB: Scan pressed")
+                case .tile(let profile):
+                    write("USB: Scan on tile " + (profile.map { "\"\($0.name)\"" } ?? "(none named)"))
+                case .scanStarted(let longPage):
+                    buttonScanRunning = true
+                    write(longPage ? "USB: scanning a long page" : "USB: scanning")
+                case .page(let page):
+                    savedPages += 1
+                    let image = Self.cgImage(page)
+                    let side = page.side == .back ? "-back" : ""
+                    let file = String(format: "usb-standby-%03d%@.png", savedPages, side)
+                    if let image { Self.writePNG(image, resolution: page.resolution, to: URL.documentsDirectory.appending(path: file)) }
+                    pages.append(ScannedPage(index: savedPages - 1, format: "PNG", image: image.map { UIImage(cgImage: $0) },
+                                             byteCount: page.data.count))
+                    write("USB page \(savedPages): \(page.width)×\(page.height) at \(page.resolution) dpi, \(page.format)")
+                case .scanEnded(let error):
+                    buttonScanRunning = false
+                    write((error.map { "USB scan ended: \($0)" } ?? "USB scan done") + ". Standing by again.")
+                    if UIApplication.shared.applicationState == .background {
+                        write("In the background: stopping")
+                        scanTask?.cancel()
+                    }
+                case .recovered(let error):
+                    write("USB: a status read failed (\(error)); the scanner answers again")
+                }
+            }
+        } catch is CancellationError {
+        } catch {
+            write("USB standing by ended: \(error)")
+        }
+        await scanner.waitUntilIdle()
+        await channel.close()
+        write("USB: stopped standing by and let go of the scanner")
     }
 
     /// A USB page as an image. Black and white pages have 1 for black, so their samples are inverted for Core

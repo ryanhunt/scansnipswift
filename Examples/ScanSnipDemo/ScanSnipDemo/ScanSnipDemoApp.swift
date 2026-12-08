@@ -15,6 +15,9 @@ struct ScanSnipDemoApp: App {
                     switch model.autoUSB {
                     case "info": model.usbInfo()
                     case "scan": model.usbScan()
+                    case "standby": model.usbStandBy()
+                    case "addPanelUser": model.usbAddPanelUser()
+                    case "removePanelUser": model.usbRemovePanelUser()
                     default: break
                     }
                 }
@@ -65,16 +68,25 @@ struct ContentView: View {
                         Picker("Resolution", selection: $model.usbResolution) {
                             ForEach([150, 200, 300, 600], id: \.self) { Text("\($0) dpi").tag($0) }
                         }
-                        if model.busy {
+                        if model.standingBy {
+                            Button("Stop standing by", role: .destructive) { model.stop() }
+                        } else if model.busy {
                             Button("Stop after this sheet") { model.usbStop() }
                         } else {
                             Button("Scan over USB") { model.usbScan() }
+                            Button("Scan with the Scan button or panel over USB") { model.usbStandBy() }
                             Button("Scanner info over USB") { model.usbInfo() }
+                            Button("Add this device to the iX1500's panel") { model.usbAddPanelUser() }
+                            Button("Remove this device from the iX1500's panel", role: .destructive) {
+                                model.usbRemovePanelUser()
+                            }
                         }
                     } header: {
                         Text("USB")
                     } footer: {
-                        Text("Connect the scanner with a USB cable and turn on the driver in Settings > General > Drivers.")
+                        Text("Connect the scanner with a USB cable and turn on the driver in Settings > General > Drivers. "
+                             + "On an iX1500, add this device to the panel once, choose it there, then stand by and tap "
+                             + "Scan on its tile.")
                     }
                 }
                 if !model.pages.isEmpty {

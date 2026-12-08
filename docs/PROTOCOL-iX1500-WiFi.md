@@ -509,7 +509,15 @@ panel user `IX1500Scanner` had added over Wi-Fi (`scansnip usb panel`, then `usb
   read `00` again after each scan, so a second tap showed; before the run it read `20`, left from a hold earlier,
   so a client must take only a change to `01` or `21`. Two taps and a hold each scanned a marked slip at 150 dpi,
   both sides, upright, with `2C` `04` before and `05` after; the hold's long window came back cut to the slip.
-- **Leaving**: `0x0410` and `2C` `07` answered on Ctrl-C.
+- **Leaving**: `0x0410` and `2C` `07` answered on Ctrl-C. Our user then showed greyed with "The device is not
+  responding", as Home's does after it quits (2026-12-08).
+- **Another user chosen and back during a standby** (2026-12-08): the status reads saw the switch away and back; 3 s
+  after our user was chosen again its tiles were written (`0x0100`, `2C` `07` `16`, `0x0110` in 1.5 s, `17`, `06`),
+  and a tap on its tile then scanned a marked slip, both sides.
+- **From an iPad through the driver** (2026-12-08): the same calls and timings (adding 2.4 s, the tile 3 s after the
+  user was chosen, removing 2.1 s), and taps scanned. Seen there: with another user chosen (ours from the Mac), Scan
+  was active on the panel as soon as the iPad stood by, so the panel may offer Scan to whatever host holds it over
+  USB; a tap on that user's tile was not tried. The app letting go on going to the background greyed Scan at once.
 - **Adding a user over USB** (`scansnip usb panel --add-user`): `0x0700`, `2C` `06`, the announce with the new user's
   ID, `0x0100`, `2C` `07` `16`, `0x0110` with the list read plus the new user (1.5 s), `17`, `06`, `0x0100`, `0x0410`,
   `07`: all answered, no pairing step, and the read after the write listed the new user. The chosen user and its tile
