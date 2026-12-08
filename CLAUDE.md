@@ -296,7 +296,8 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   docs/PROTOCOL-iX1500-WiFi.md, "Over USB". The sub code is big-endian there (`02 10`), the `SETUP NET CMD` opcode
   little-endian: reading one as the other gave wrong names once. Our own calls (2026-12-08): `0x0100` answers with
   nothing before it; the announce does not choose our user (choose it on the panel); byte 4 can hold `20` from an
-  old hold, so take only a change to `01` or `21`, and it reads `00` again after each scan.
+  old hold, so take only a change to `01` or `21`, and it reads `00` again after each scan. A host cannot choose the
+  panel's user: a `0x0110` with `conn_user.select` changed was refused (0.2 s), so only the panel chooses.
 - **iX1500 over USB: it picks the next sheet while reading one** (iPad, 2026-12-06): after the second of three sheets
   the feeder bit read empty with byte 2 bit 7 set (`00 00 80 80`, a sheet already picked), and the feed that ends the
   job pushed the third out unscanned; the panel then stayed on its scanning screen until a later scan ended cleanly.
