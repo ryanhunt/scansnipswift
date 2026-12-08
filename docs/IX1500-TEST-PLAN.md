@@ -208,7 +208,7 @@ documented "stays unsupported". Each line below lands with a Swift Testing check
 
 ## When it is done
 
-- README's supported-models row and the stored-settings table say what each path does.
+- The developer guide's supported-models row and stored-settings table say what each path does.
 - ROADMAP's iX1500 column has no "not yet checked" left, or says why it stays unchecked.
 - `docs/PROTOCOL-iX1500-WiFi.md` has its open questions answered or moved into this plan's findings.
 - Every new byte layout has a Swift Testing check, broken once to watch it fail.

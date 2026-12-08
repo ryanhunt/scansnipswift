@@ -479,7 +479,7 @@ public actor WiFiScanner {
         case scanEnded((any Error)?)
     }
 
-    /// **Experimental.** Holds the scanner as ScanSnap Home does, waiting for its Scan button: registers (as a
+    /// Holds the scanner as ScanSnap Home does, waiting for its Scan button: registers (as a
     /// mobile client, as every session here does) with `noticePort` as the notification port, sends heartbeats,
     /// and reports the scanner's notices until the stream is dropped or its task cancelled. With `scanOnButton`,
     /// a Scan-button notice starts that scan on the same registration and its pages arrive as `.page` events.

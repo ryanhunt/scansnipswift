@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Guidance for AI coding agents (and humans) working on scansnipswift: Swift packages for Fujitsu/Ricoh ScanSnap
-scanners, for iOS, iPadOS and macOS apps, with no UI. Read README.md for the API and its configuration (client
+scanners, for iOS, iPadOS and macOS apps, with no UI. Read docs/DEVELOPER-GUIDE.md for the API and its configuration (client
 timeouts, ports, the scanner's stored settings), docs/PROTOCOL-iX500-WiFi.md before touching Wi-Fi code, and
 docs/ROADMAP.md for what is next.
 
@@ -92,6 +92,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Tests/ScanSnipScannerTests/SimulatedScanner.swift` | An in-memory iX100 that keeps the rules learned on hardware; extend it when a new one is found |
 | `Tools/scansnip/` | A separate package: the command-line tool for checking against real scanners |
 | `Examples/ScanSnipDemo/` | A SwiftUI demo app (XcodeGen `project.yml`): `ScanSnipDemo` (Wi-Fi) and `ScanSnipDemoUSB` (iPad, driver embedded); team and bundle IDs only in the git-ignored `Config/Local.xcconfig` |
+| `docs/DEVELOPER-GUIDE.md` | The full API and each model's behaviour, for app developers and AI agents; the README is the short overview |
 | `docs/PROTOCOL-iX500-WiFi.md` | Copy of ScanSnack's iX500 protocol notes, then open-scansnap's findings; our hardware findings go in its last section |
 | `docs/PROTOCOL-iX100-WiFi.md` | Our own iX100 notes from hardware and an iOS-app capture |
 | `docs/PROTOCOL-iX1500-WiFi.md` | Our iX1500 notes on top of ScanSnack's: the touch panel's profile list (version 3), ScanSnap Home adding the scanner, our own user and tile; and ScanSnap Home for Windows driving the panel over USB |
@@ -335,6 +336,8 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 ## Conventions
 
 - Swift 6 language mode, strict concurrency, no warnings. No third-party dependencies.
+- Keep the README short and in Simple Technical English (short sentences, active voice, one idea each). API detail,
+  per-model behaviour and settings go in docs/DEVELOPER-GUIDE.md.
 - Tests use Swift Testing. Add a check for any new parser, constant or byte layout, and break the code once
   to see the test fail. Work out expected bytes by hand or from the protocol notes, not by running the code.
 - Keep the protocol layer pure (no sockets, no Foundation networking); transports and sessions go in a

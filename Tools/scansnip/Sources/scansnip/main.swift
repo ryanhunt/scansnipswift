@@ -22,7 +22,7 @@ let usage = """
                                                     touch panel and its users (--identity: whether it is yours),
                                                     without registering
            scansnip listen [<scanner address>] [--scan] [--port n] [scan options]
-                                                    experimental: hold the scanner as ScanSnap Home does and print
+                                                    hold the scanner as ScanSnap Home does and print
                                                     its notices (Scan button, lid); --scan also scans when the Scan
                                                     button is pressed; --port is where notices go (default 55265,
                                                     0 for any free port). Other devices get "busy" meanwhile;
@@ -34,7 +34,7 @@ let usage = """
              tile options: [--tile-name <name>] [--icon <id>] [--tile-color <id>] | --no-tile
            scansnip ix1500 listen <scanner address> --scan-button --identity <file> [--name <name>] [--dpi 150|200|300|600] [--automatic-size] [--out <dir>] [--front-only] [--trace]
                 (as the ScanSnap iOS app: no panel user or tiles; the panel shows one Scan button while it runs)
-                                                    experimental, iX1500 over Wi-Fi: connect as the touch-panel user
+                                                    iX1500 over Wi-Fi: connect as the touch-panel user
                                                     in <file> (JSON: mac, user_id, host_port; its user and profiles
                                                     must already be on the scanner), and scan when Scan is pressed on
                                                     one of its profiles. Choose that user on the panel first. Ctrl-C
@@ -67,24 +67,24 @@ let usage = """
                                                     read the iX500's automatic power-off time over USB; --set
                                                     writes it as ScanSnap Home for Windows does (a write)
            scansnip usb listen [--scan] [usb scan options]
-                                                    experimental: stand by for the Scan button over USB, reading the
+                                                    stand by for the Scan button over USB, reading the
                                                     hardware status as ScanSnap Home does, and print each change;
                                                     --scan also scans on a press (iX500: a 3 s hold scans a long
                                                     page, up to 863 mm). Quit ScanSnap Home first; Ctrl-C stops
            scansnip usb listen --identity <file> [--color <id>] [tile options] [--scan] [usb scan options]
-                                                    experimental, iX1500: take its touch panel as the user in <file>
+                                                    iX1500: take its touch panel as the user in <file>
                                                     (the same file as ix1500's), write its tiles when that user is
                                                     chosen, and with --scan scan on a tap on one (a hold: long page)
            scansnip usb panel [--identity <file>]   iX1500: its touch panel's users, the chosen one and its tiles,
                                                     over USB (no writes)
            scansnip usb panel --add-user --identity <file> [--name <user name>] [--color <id>]
-                                                    experimental, iX1500: add the user in <file> to the touch panel
+                                                    iX1500: add the user in <file> to the touch panel
                                                     over USB (a write; makes <file> with --name if it is missing)
            scansnip usb panel --update-user --identity <file> [--name <user name>] [--color <id>]
-                                                    experimental, iX1500: write the name and colour in <file> (and
+                                                    iX1500: write the name and colour in <file> (and
                                                     its tile, if chosen) to its user over USB (a write)
            scansnip usb panel --remove-user --identity <file>
-                                                    experimental, iX1500: take the user in <file>, and its tiles,
+                                                    iX1500: take the user in <file>, and its tiles,
                                                     off the touch panel over USB (a write; choose another user first)
            scansnip usb recover                     get a scanner left mid-command answering again: drop what is
                                                     still queued, read pending sense, then identify it (no writes)
