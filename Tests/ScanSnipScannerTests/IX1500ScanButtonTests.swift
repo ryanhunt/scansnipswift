@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import ScanSnipScanner
+@testable import ScanSnipTesting
 import ScanSnipProtocol
 
 /// `IX1500Scanner` in `.scanButton` mode, as the ScanSnap iOS app connects (captured 2026-12-06): a mode-1
@@ -9,15 +10,7 @@ import ScanSnipProtocol
     static let identity = IX1500Scanner.Identity(mac: [0x02, 0x53, 0x53, 0, 0, 2], userID: String(repeating: "B", count: 32),
                                                  hostPort: 55275, name: "ScanSnip phone")
 
-    /// The 48-byte Scan notice: kind 1 at 8, the counter at 16.
-    static func scanNotice(counter: UInt8) -> [UInt8] {
-        var bytes = [UInt8](repeating: 0, count: 48)
-        bytes.replaceSubrange(0..<4, with: [0, 0, 0, 48])
-        bytes.replaceSubrange(4..<8, with: SSNR.magic)
-        bytes[11] = 1
-        bytes[16] = counter
-        return bytes
-    }
+    static func scanNotice(counter: UInt8) -> [UInt8] { FakeIX1500.scanNotice(counter: counter) }
 
     func client(_ scanner: FakeIX1500) -> IX1500Scanner {
         var configuration = IX1500Scanner.Configuration(identity: Self.identity, profiles: [])

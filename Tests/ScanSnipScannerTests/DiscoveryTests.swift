@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import ScanSnipProtocol
 @testable import ScanSnipScanner
+@testable import ScanSnipTesting
 
 /// A browser that returns given scanners and counts its calls.
 private final class FakeBrowser: ScannerBrowser, @unchecked Sendable {

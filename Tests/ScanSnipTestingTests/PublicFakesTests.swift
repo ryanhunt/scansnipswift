@@ -1,0 +1,103 @@
+import Testing
+import ScanSnipProtocol
+import ScanSnipScanner
+import ScanSnipTesting  // not @testable: only what an app's tests can use
+
+/// The fakes driven through their public API alone, as an app's tests would: standby, a press and a hold, the pages
+/// and the release, with no scanner.
+@Suite struct PublicFakesTests {
+    static let mac: [UInt8] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55]
+    static let jpeg: [UInt8] = [0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9]
+
+    /// What one standby saw: each scan's `held` and `longPage`, the pages, and the scans ended.
+    actor Seen {
+        var starts: [(longPage: Bool, held: Bool)] = []
+        var pages = 0
+        var ended = 0
+        var listening = false
+        func add(_ event: WiFiScanner.StandbyEvent) {
+            switch event {
+            case .listening: listening = true
+            case .scanStarted(let longPage, let held): starts.append((longPage, held))
+            case .page: pages += 1
+            case .scanEnded: ended += 1
+            default: break
+            }
+        }
+    }
+
+    func until(_ condition: () async -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await !condition() {
+            guard ContinuousClock.now < deadline else { throw CancellationError() }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    @Test func anIX500StandsByScansAPressAndAHoldAndReleases() async throws {
+        let scanner = SimulatedScanner()
+        await scanner.setModel("ScanSnap iX500")
+        let found = try await ScannerDiscovery.find(using: scanner.transport, timeout: .seconds(10),
+                                                    interval: .milliseconds(50))
+        var configuration = WiFiScanner.Configuration(clientMAC: Self.mac)
+        configuration.nextSheetTimeout = .milliseconds(100)
+        configuration.pollInterval = .milliseconds(5)
+        configuration.heartbeatInterval = .milliseconds(20)
+        let client = WiFiScanner(transport: scanner.transport, scanner: found, configuration: configuration)
+        let press = WiFiScanner.ButtonScan.iX500(.init(resolution: 150))
+        let hold = WiFiScanner.ButtonScan.iX500(.init(resolution: 300, pageSize: .longPage))
+
+        let seen = Seen()
+        let task = Task {
+            for try await event in await client.standby(scanOnButton: press, onHold: hold, noticePort: 0) {
+                await seen.add(event)
+            }
+        }
+        try await until { await seen.listening }
+        #expect(await scanner.registeredMAC == Self.mac)
+        await scanner.setDuplexSheets([(front: Self.jpeg, back: Self.jpeg)])
+        await scanner.pressScanButton()
+        try await until { await seen.ended == 1 }
+        await scanner.setDuplexSheets([(front: Self.jpeg, back: Self.jpeg)])
+        await scanner.pressScanButton(held: true)
+        try await until { await seen.ended == 2 }
+        task.cancel()
+        _ = await task.result
+        await client.waitUntilIdle()
+
+        #expect(await seen.starts.map { [$0.longPage, $0.held] } == [[false, false], [true, true]])
+        #expect(await seen.pages == 4)  // front and back of each sheet
+        #expect(await scanner.heartbeats > 0)
+        #expect(await scanner.registeredMAC == nil)
+        #expect(await scanner.events.last == "release")
+    }
+
+    @Test func anIX1500ScansAHeldButtonWithItsHoldSettings() async throws {
+        var status = FakeIX1500.status(chosen: [UInt8](repeating: 0, count: 8))
+        status[4] = 0x21  // a hold
+        let scanner = FakeIX1500(status: status, profileList: nil, notices: [FakeIX1500.scanNotice(counter: 1)],
+                                 sheets: 2)
+        var configuration = IX1500Scanner.Configuration(identity: .generate(name: "Tests"), profiles: [])
+        configuration.mode = .scanButton
+        configuration.statusInterval = .milliseconds(10)
+        let client = IX1500Scanner(transport: scanner, configuration: configuration)
+        let hold = VENS.ScanParameters(resolution: 600, pageSize: .longPage)
+
+        var held: Bool?
+        var pages = 0
+        for try await event in await client.standby(onHold: hold) {
+            if case .scanStarted(_, _, let wasHeld) = event { held = wasHeld }
+            if case .page = event { pages += 1 }
+            if case .scanEnded(let error) = event {
+                #expect(error == nil)
+                break
+            }
+        }
+        await client.waitUntilIdle()
+
+        #expect(held == true)
+        #expect(pages == 4)
+        #expect(scanner.sheetsFed == 2)
+        #expect(scanner.dataOut[0xD4] == SSNR.parameterBlock(hold))
+    }
+}

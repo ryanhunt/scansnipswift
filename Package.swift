@@ -21,6 +21,9 @@ let package = Package(
         // macOS only: pictures of each model from the user's installed ScanSnap Home (PFU's artwork, not shipped
         // here); nothing when Home is not installed.
         .library(name: "ScanSnipHomeImages", targets: ["ScanSnipHomeImages"]),
+        // For an app's tests, not the app: in-memory scanners that speak the Wi-Fi protocols as the real ones were seen
+        // to (an iX100 or iX500, and an iX1500), so standby, the Scan button, pages and the release run without hardware.
+        .library(name: "ScanSnipTesting", targets: ["ScanSnipTesting"]),
     ],
     targets: [
         .target(name: "ScanSnipProtocol"),
@@ -28,7 +31,9 @@ let package = Package(
         .testTarget(name: "ScanSnipMetadataTests", dependencies: ["ScanSnipMetadata"]),
         .testTarget(name: "ScanSnipProtocolTests", dependencies: ["ScanSnipProtocol"]),
         .target(name: "ScanSnipScanner", dependencies: ["ScanSnipProtocol", "ScanSnipMetadata"]),
-        .testTarget(name: "ScanSnipScannerTests", dependencies: ["ScanSnipScanner", "ScanSnipMetadata"]),
+        .target(name: "ScanSnipTesting", dependencies: ["ScanSnipProtocol", "ScanSnipScanner"]),
+        .testTarget(name: "ScanSnipScannerTests", dependencies: ["ScanSnipScanner", "ScanSnipMetadata", "ScanSnipTesting"]),
+        .testTarget(name: "ScanSnipTestingTests", dependencies: ["ScanSnipTesting", "ScanSnipScanner", "ScanSnipProtocol"]),
         // C client for the iPadOS driver extension: IOKit has no Swift module on iOS.
         .target(name: "CScanSnipDriverKit",
                 linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreFoundation")]),

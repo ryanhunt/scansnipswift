@@ -44,6 +44,7 @@ the test.
 | `ScanSnipProtocol` | Make and read the messages of the scanner. It has no network or USB code. |
 | `ScanSnipMetadata` | Write scan information into JPEG, PNG, TIFF and PDF files. Optional. |
 | `ScanSnipHomeImages` | Get pictures of each model from ScanSnap Home on the Mac. Optional, macOS only. |
+| `ScanSnipTesting` | Test your app without a scanner. Simulated Wi-Fi scanners for your test target. |
 | `ScanSnipCapture` | Read USB captures. This is a tool for development. Apps do not need it. |
 
 ## Requirements
@@ -60,7 +61,7 @@ Add the package to `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.2.0")),
+    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.3.0")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "ScanSnipScanner", package: "scansnipswift")]),

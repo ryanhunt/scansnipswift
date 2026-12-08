@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import ScanSnipProtocol
 @testable import ScanSnipScanner
+@testable import ScanSnipTesting
 
 private let mac: [UInt8] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55]
 private let jpeg: [UInt8] = [0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9]
