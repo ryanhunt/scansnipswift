@@ -15,7 +15,7 @@ docs/ROADMAP.md for what is next.
   `captures/`. Test data is synthetic, built in code.
 - **Hardware the maintainer owns: iX500, iX100 and iX1500** (the iX1500 since 2026-12-05: over Wi-Fi
   discovery, `IX1500Scanner`'s reads, its own panel user and a scan from its tile, also from an iPhone in one-button mode;
-  over USB on a Mac, scans with the iX500's sequence, the setup reads, and the panel (our user added, updated and removed, Scan from its tile); and on an iPad through the driver). Do not claim support for other models. Anything not run on one of those is "not yet
+  over USB on a Mac, scans with the iX500's sequence, the setup reads, and the panel (our user added, updated and removed, Scan from its tile); and on an iPad through the driver: scans, and the panel from the demo app). Do not claim support for other models. Anything not run on one of those is "not yet
   checked on hardware", and docs must say so. The maintainer has no plans to buy more (2026-12-06), so other models are
   driven from public information only: `ScanSnapModel.hardwareCheck` `.untested(basis:)`, the nearest checked sequence
   (`usbSequence`, `wiFi`), a warning (`untestedWarning`, `USBScanner.Progress.untestedModel`, the log), and no setup
@@ -285,7 +285,9 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   `standby()` needs `Configuration.panelUser` on it and then drives the panel as below: checked from a Mac
   (2026-12-08): taps and a hold on its tile scanned, and `addPanelUser` added a user, `updatePanelUser` renamed it and
   `removePanelUser` removed it (no pairing step). 600 dpi, grey and black and white also work, without Home's extra pages
-  `3A 2F 2B` (2026-12-08); `scan()` cuts a sheet over 376 mm (no jam), and a hold on the tile scans it whole.
+  `3A 2F 2B` (2026-12-08); `scan()` cuts a sheet over 376 mm (no jam), and a hold on the tile scans it whole. Another user
+  chosen and back during `standby()` gets our tiles written again (3 s) and Scan works; after we let go our user shows
+  greyed, "The device is not responding", as Home's does.
 - **iX1500 over USB: Home drives the panel with the Wi-Fi JSON calls** (USB captures of Home for Windows,
   2026-12-07): each `0x41` sub (`0x0210` take the panel, `0x0100` read, `0x0110` write, `0x0200` which tile,
   `0x0410` let go) goes through `SETUP PROF INFO ` in five SEND/RECEIVE DIAGNOSTIC steps; the write needed no

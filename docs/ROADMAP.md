@@ -14,7 +14,7 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 | USB, Mac | both sides, 150 to 600 dpi, grey and black and white made on the device, nine sheets in one job (2026-11-30) | colour, grey and black and white at 150 dpi, and a scan after a halt and cancel with a sheet loaded (2026-11-30, rechecked on main) | the iX500's sequence: both sides at 150 and 300 dpi, three sheets in order (2026-12-06); 600 dpi, and grey and black and white made on the device at 150 dpi, three sheets each; a stop after the first sheet (halt and cancel, the next sheet left at the feed); a 752 mm receipt cut at 376 mm by `scan`, without a jam (2026-12-08) |
 | USB, iPad (driver) | both sides at 150 and 300 dpi (2026-11-30) | colour, grey, black and white at 150 dpi, colour at 300 and 600 dpi, three sheets in one job (2026-11-29) | three sheets at 300 dpi, both sides in order, through the driver's `159F` personality (iPad Pro M1, 2026-12-06) |
 | Scan button, Wi-Fi standby | button scans, long pages (500 mm), standing by again (2026-11-30 to 12-01) | button scans, in Cloud mode and on battery (2026-11-30 to 12-01); long receipts jam | Scan on its own tile, its tiles rewritten when its user is chosen (2026-12-06) |
-| Scan button, USB standby (Mac) | a press and a hold (long-page window) scanned at 150 dpi, standing by again (2026-12-05) | not yet checked on hardware | taps and a hold on our own tile scanned at 150 dpi, standing by as a panel user (`Configuration.panelUser`, the Wi-Fi JSON calls through `SETUP PROF INFO` as ScanSnap Home sends them; 2026-12-08); a hold took a 752 mm receipt whole (the 863 mm window, cut to the image information's 4440 lines; 2026-12-08). Without a panel user no press reaches the host |
+| Scan button, USB standby (Mac) | a press and a hold (long-page window) scanned at 150 dpi, standing by again (2026-12-05) | not yet checked on hardware | taps and a hold on our own tile scanned at 150 dpi, standing by as a panel user (`Configuration.panelUser`, the Wi-Fi JSON calls through `SETUP PROF INFO` as ScanSnap Home sends them; 2026-12-08); a hold took a 752 mm receipt whole (the 863 mm window, cut to the image information's 4440 lines; 2026-12-08). From an iPad through the driver the same (2026-12-08). Without a panel user no press reaches the host |
 | Setup over USB | read; rejoin; join another network; DHCP or fixed address; pairing; power-off (2026-11-30 to 12-03) | read and rejoin (2026-11-30) | reads, as on the iX500 (Wi-Fi setup version 03.03, host table, MAC, power-off; 2026-12-06); panel users read, added, renamed and removed (2026-12-08); the other writes refused, none tried |
 | Setup over Wi-Fi | power-off (2026-12-03) | read with control command 0x40 (2026-11-30) | panel user added, renamed and removed, tile and user colours (2026-12-06); power-off refused (the `E6` read closed the connection) |
 
@@ -156,7 +156,11 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   (`SSNR.USBPanel`), with MODE SELECT page `2C` around them; `standby()` writes the user's tiles when it is chosen and
   scans on a tap or a hold (2026-12-08, Mac). Also on a Mac (2026-12-08): 600 dpi, grey and black and white, three
   sheets each in order, with none of the extra MODE SELECT pages Home sends first; a stop after the first sheet; and a
-  hold's long page (a 752 mm receipt whole), while `scan` cuts the same receipt at 376 mm without a jam.
+  hold's long page (a 752 mm receipt whole), while `scan` cuts the same receipt at 376 mm without a jam. During a
+  standby another user chosen and back gets its tiles written again and Scan works; after it lets go our user shows
+  greyed ("The device is not responding"), as Home's does. From an iPad Pro (M1) through the driver (the demo's
+  `ScanSnipDemoUSB`, 2026-12-08): its own user added, taps on its tile scanned, also after another user was chosen and
+  back, going to the background let go, and the user was removed.
 - **Tools and CI:** the `scansnip` tool for hardware checks, `scansnip decode-usb` for USB captures; CI runs
   `swift test` on macOS and an iOS Simulator build.
 
@@ -169,9 +173,9 @@ In rough order of what an app needs most.
 1. **The iX1500 beyond the Mac's panel client [HW]:** `IX1500Scanner`'s panel-user mode from an iPhone (the one-button
    mode passed there, background included, 2026-12-06; an iPad run is not planned, as it is the same code);
    its power-off and Wi-Fi setup over Wi-Fi, which need a capture of ScanSnap Home (the iX500's `E6` read closed the
-   connection). Over USB: the panel standby on the iPad; another user chosen and back during a USB standby; the
-   panel's look after `USBScanner` lets go; whether the sheet a stop leaves at the feed scans normally next; and a
-   sheet over 863 mm (Home's long-page window is about 3 m).
+   connection). Over USB: why Scan turns active for another user while our standby holds the panel (seen on the
+   iPad), and what a tap there does; whether the sheet a stop leaves at the feed scans normally
+   next; and a sheet over 863 mm (Home's long-page window is about 3 m).
 2. **Shipping on iOS:**
    - whether a TestFlight or App Store build can broadcast without the multicast entitlement. Apple documents
      that it cannot (Apple DTS: "sending or receiving multicast or broadcast traffic requires the multicast
