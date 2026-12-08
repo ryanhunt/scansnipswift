@@ -13,10 +13,10 @@ top.
 > **Status: pre-1.0.** Every path works on hardware for the iX500 and iX100: Wi-Fi from a Mac, an iPhone and an
 > iPad (in the background too), USB from a Mac and, through the driver extension, from an M-series iPad, the Scan
 > button over Wi-Fi (and over USB on the iX500), and the iX500's setup (network, address, pairing, automatic power-off). The iX1500 scans over Wi-Fi from a
-> Mac and an iPhone and over USB from a Mac and an iPad, and its Scan button works over both from a Mac through its
-> touch panel; its setup writes and power-off setting are not supported. The roadmap's
+> Mac and an iPhone and over USB from a Mac and an iPad, and its Scan button works through its touch panel over Wi-Fi
+> from a Mac and an iPhone and over USB from a Mac and an iPad; its setup writes and power-off setting are not supported. The roadmap's
 > [table](docs/ROADMAP.md#where-each-path-stands) gives what was checked, and when. Until 1.0 the API may change
-> between minor versions (0.1 to 0.2), and shipping on the App Store needs Apple entitlements not yet requested
+> between minor versions (0.2 to 0.3), and shipping on the App Store needs Apple entitlements not yet requested
 > (multicast for broadcast discovery, DriverKit USB for the iPad driver; see the roadmap). The maintainer tests
 > with a **ScanSnap iX500**, a **ScanSnap iX100** and a **ScanSnap iX1500** (since 2026-12-05;
 > see its row below for what is checked), so those are the only models this package supports. Some other models are
@@ -48,8 +48,8 @@ blank sheets first, and report what happens.
 The clients warn when they drive one: `ScanSnapModel.untestedWarning` and `DiscoveredScanner.untestedWarning` give
 text to show the user, `USBScanner` reports `Progress.untestedModel` once, and both `USBScanner` and
 `ScannerDiscovery.locate` log a warning (subsystem `ScanSnip`). Setup writes over USB (Wi-Fi network, address, name)
-are refused on them, and so is the Scan button over USB on a touch-panel model (`ScanSnapModel.touchPanel`), as on the
-iX1500. The iPad driver matches their USB IDs, with the iX500's interface assumed.
+are refused on them. A touch-panel model (`ScanSnapModel.touchPanel`) is driven as the iX1500: its Scan button over
+USB needs a panel user (`Configuration.panelUser`). The iPad driver matches their USB IDs, with the iX500's interface assumed.
 
 ## Packages
 
@@ -68,15 +68,15 @@ Requires iOS 16 / macOS 13 or later and Swift 6.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.1.0")),
+    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.2.0")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "ScanSnipScanner", package: "scansnipswift")]),
 ]
 ```
 
-Before 1.0 a minor version (0.2) may change the API. `.upToNextMinor` takes 0.1 fixes only; plain `from:` would
-also take 0.2 and later.
+Before 1.0 a minor version (0.3) may change the API. `.upToNextMinor` takes 0.2 fixes only; plain `from:` would
+also take 0.3 and later.
 
 ## Usage
 
@@ -307,7 +307,8 @@ Over USB, `USBScanner` scans an iX1500 as it scans an iX500 (`scansnip usb scan 
 
 Its panel offers Scan only to a host holding a panel user, over USB as over Wi-Fi. ScanSnap Home for Windows does that
 over USB with the Wi-Fi JSON calls inside `SETUP PROF INFO` diagnostics (`SSNR.USBPanel`), and `USBScanner` does the
-same, **experimentally** (checked from a Mac, 2026-12-08: taps and a hold on its tile scanned): set `Configuration.panelUser` (the same `IX1500Scanner.Identity`
+same, **experimentally** (checked on 2026-12-08: taps and a hold on its tile scanned from a Mac, and taps from an iPad Pro
+(M1) through the driver): set `Configuration.panelUser` (the same `IX1500Scanner.Identity`
 as over Wi-Fi is the same user), add the user once with `addPanelUser()` (or `IX1500Scanner.addUser()` over Wi-Fi),
 then `standby()` writes its tiles whenever it is chosen on the panel and scans when Scan is tapped on one (a hold scans
 a long page). Without a panel user `standby()` refuses an iX1500. `readPanel()` reads the users and tiles without
@@ -315,6 +316,13 @@ writing. `updatePanelUser()` writes the user's name and colour, and its tiles wh
 takes the user and its tiles off the panel while another user is chosen. Both match `IX1500Scanner`'s `updateUser()`
 and `removeUser()` over Wi-Fi and were checked on 2026-12-08 (`scansnip usb panel`, `usb panel --add-user`,
 `--update-user`, `--remove-user`, `usb listen --identity <file> --scan`).
+
+Only the panel chooses its user: neither the announce nor a list write with another user selected does (the scanner
+refused that write, 2026-12-08). When another user is chosen and then this one again, `standby()` writes its tiles
+again (within about 3 s) and Scan works. When it stops it lets go of the panel, which then shows the user greyed with
+"The device is not responding", as after ScanSnap Home quits; an iOS app should stop standing by when it goes to the
+background, as the demo app does. While one host stands by, Scan was seen active even with another user chosen (iPad,
+2026-12-08); what a tap there does is not yet known.
 
 ```swift
 var configuration = USBScanner.Configuration(resolution: 300)

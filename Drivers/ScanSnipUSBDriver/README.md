@@ -51,7 +51,8 @@ it. `USBScanner` runs on that channel unchanged.
 ## What it does
 
 `ScanSnipUSBDriver` matches interface 0 of the iX100 (VID `0x04C5` = 1221, PID `0x13F4` = 5108) the iX500
-(PID `0x132B` = 4907) or the iX1500 (PID `0x159F` = 5535; checked on the same iPad, 2026-12-06), one personality
+(PID `0x132B` = 4907) or the iX1500 (PID `0x159F` = 5535; checked on the same iPad, 2026-12-06: scans, and its touch panel from the demo
+app on 2026-12-08), one personality
 each in `Info.plist`; the models not yet checked on hardware (iX1300 `0x162C`, iX1400 `0x1630`, iX1600 `0x1632`,
 iX500 EE `0x13F3`, from SANE's list) have one each too, assuming the same interface 0 in configuration 1. It opens it, takes its bulk OUT and bulk IN pipes (`0x02`
 and `0x81` on the iX100; the driver takes the first of each it finds), and clears any halt left on them. `ScanSnipUSBUserClient` is the app's connection, with three calls
