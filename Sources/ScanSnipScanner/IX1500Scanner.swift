@@ -105,7 +105,8 @@ public actor IX1500Scanner {
         /// hardware. The page size is `.longPage` (863 mm): with the automatic size (373 mm) a longer sheet, such as a
         /// receipt, stops the scan with a jam (sense 3/80/01) instead of being cut, and in `.scanButton` mode a hold of
         /// Scan does not reach the host. Shorter sheets still come back at their own length (checked 2026-12-06; a
-        /// long page's JPEG is cut to the sheet). A hold on a tile scans a long page whatever this says.
+        /// long page's JPEG is cut to the sheet). A hold on a tile scans a long page whatever this says, unless
+        /// `standby(onHold:)` names its own settings.
         public var parameters = VENS.ScanParameters(pageSize: .longPage)
         /// Whether backs are returned as pages (blank backs too: blank-page removal is off).
         public var includeBacks = true
@@ -145,10 +146,11 @@ public actor IX1500Scanner {
         /// The profile belongs to another user, so nothing was scanned.
         case notOurProfile(SSNR.Profile?)
         /// A scan began: from this profile, or nil in `.scanButton` mode. `held` when Scan was held for 3 s or more
-        /// (the button turns yellow), which asks for a long page: the scan then uses `PageSize.longPage` whatever
-        /// `Configuration.parameters` says. `longPage` when the job is a long-page one (`PageSize.longPage`): after a
-        /// hold, and on every scan with the default parameters. As `WiFiScanner.StandbyEvent.scanStarted`. Only a
-        /// tile's Scan can be held: in `.scanButton` mode a hold reads as a press.
+        /// (the button turns yellow): the scan then uses `standby(onHold:)`'s settings, or by default
+        /// `Configuration.parameters` as a long page. `longPage` when the job is a long-page one (`PageSize.longPage`):
+        /// after a hold by default, and on every scan with the default parameters. As
+        /// `WiFiScanner.StandbyEvent.scanStarted`. Only a tile's Scan can be held: in `.scanButton` mode a hold reads as
+        /// a press.
         case scanStarted(SSNR.Profile?, longPage: Bool, held: Bool)
         case page(WiFiScanner.Page)
         /// The scan ended: nil when the feeder ran empty, else why it stopped. Standing by goes on.
@@ -257,14 +259,27 @@ public actor IX1500Scanner {
 
     /// Connects and stands by until the stream is cancelled, then leaves as ScanSnap Home does on quitting. Ends
     /// with an error if the scanner stops answering.
-    public func standby() -> AsyncThrowingStream<Event, any Error> {
+    ///
+    /// `onHold` is the scan for a tile's Scan held 3 s (the button turns yellow). Without it, a hold scans
+    /// `Configuration.parameters` as a long page. With it, a hold scans exactly those settings, so pass a long page
+    /// there unless the sheet is known to be short: the automatic size jams on a longer one. A press always scans
+    /// `Configuration.parameters`; `.scanStarted`'s `held` tells them apart. In `.scanButton` mode a hold reads as a
+    /// press, so `onHold` is not used there. `Configuration.includeBacks` applies to both.
+    public func standby(onHold: VENS.ScanParameters? = nil) -> AsyncThrowingStream<Event, any Error> {
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Event.self, throwing: (any Error).self)
+        if let reason = onHold?.invalidReason {
+            continuation.finish(throwing: ScannerError.commandFailed(reason, nil))
+            return stream
+        }
         guard !running else {
             continuation.finish(throwing: ScannerError.alreadyScanning)
             return stream
         }
         running = true
-        let task = Task { await self.runStandby(continuation) }
+        var hold = configuration.parameters
+        hold.pageSize = .longPage
+        let jobs = ButtonParameters(press: configuration.parameters, hold: onHold ?? hold)
+        let task = Task { await self.runStandby(jobs, continuation) }
         continuation.onTermination = { _ in task.cancel() }
         return stream
     }
@@ -462,9 +477,14 @@ public actor IX1500Scanner {
     }
 
     private var running = false
+    /// The scan settings for a press and for a hold, fixed when standing by starts.
+    struct ButtonParameters: Sendable {
+        let press: VENS.ScanParameters
+        let hold: VENS.ScanParameters
+    }
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
-    private func runStandby(_ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async {
+    private func runStandby(_ jobs: ButtonParameters, _ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async {
         defer {
             running = false
             let waiters = idleWaiters
@@ -502,9 +522,9 @@ public actor IX1500Scanner {
                     if notice.kind == .scanButton {
                         if scanButton {
                             continuation.yield(.scanButton(nil))
-                            try await scan(on: poll, profile: nil, continuation)
+                            try await scan(on: poll, profile: nil, jobs, continuation)
                         } else {
-                            try await scanFromPanel(on: poll, continuation)
+                            try await scanFromPanel(on: poll, jobs, continuation)
                         }
                         await poll.close()
                         try await keepAlive()
@@ -735,7 +755,7 @@ public actor IX1500Scanner {
     // MARK: Scanning
 
     /// After the Scan notice: which profile the panel shows, then a scan if it is this user's.
-    private func scanFromPanel(on stream: any VENSStream,
+    private func scanFromPanel(on stream: any VENSStream, _ jobs: ButtonParameters,
                                _ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async throws {
         let reply = try await json(.panelProfile)
         let profile = try reply.json.map { try JSONDecoder().decode(SSNR.ProfileList.self, from: Data($0)) }?.profiles.first
@@ -745,12 +765,12 @@ public actor IX1500Scanner {
             return
         }
         _ = try await json(.readProfiles)
-        try await scan(on: stream, profile: profile, continuation)
+        try await scan(on: stream, profile: profile, jobs, continuation)
     }
 
     /// A scan job on the polling connection, reported as events; an error other than cancellation ends the scan, not
     /// standing by.
-    private func scan(on stream: any VENSStream, profile: SSNR.Profile?,
+    private func scan(on stream: any VENSStream, profile: SSNR.Profile?, _ jobs: ButtonParameters,
                       _ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async throws {
         // The first status after the notice tells a hold (byte 4 `21`, then `20`) from a press (`01`), as on the iX500.
         // The `20` stays until the next press, so a status read before the notice says nothing about this one
@@ -758,10 +778,10 @@ public actor IX1500Scanner {
         let status = try? await command(stream, SSNR.hardwareStatus, inputLength: 0x30).data
         try Task.checkCancellation()
         let held = status.flatMap(VENS.scanButton) == .held
-        continuation.yield(.scanStarted(profile, longPage: held || configuration.parameters.pageSize == .longPage,
-                                        held: held))
+        let parameters = held ? jobs.hold : jobs.press
+        continuation.yield(.scanStarted(profile, longPage: parameters.pageSize == .longPage, held: held))
         do {
-            try await scanJob(stream, longPage: held) { continuation.yield(.page($0)) }
+            try await scanJob(stream, parameters) { continuation.yield(.page($0)) }
             continuation.yield(.scanEnded(nil))
         } catch let error as CancellationError {
             await endJob(stream)
@@ -774,7 +794,7 @@ public actor IX1500Scanner {
 
     /// ScanSnap Home's panel scan: `D5`, `D8`, `E9`, `D4`, then per sheet `E0`, both sides and the image
     /// information, until the feeder is empty; then `D6` on the same connection.
-    private func scanJob(_ stream: any VENSStream, longPage: Bool,
+    private func scanJob(_ stream: any VENSStream, _ parameters: VENS.ScanParameters,
                          _ emit: (WiFiScanner.Page) -> Void) async throws {
         scanning = true
         stopRequested = false
@@ -782,8 +802,6 @@ public actor IX1500Scanner {
             scanning = false
             stopRequested = false
         }
-        var parameters = configuration.parameters
-        if longPage { parameters.pageSize = .longPage }
         try await expectGood("StartJob", stream, SSNR.startJob, output: [UInt8](repeating: 0, count: 8),
                              inputLength: 8)
         _ = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
