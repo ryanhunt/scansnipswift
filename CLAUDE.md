@@ -304,6 +304,10 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   job pushed the third out unscanned; the panel then stayed on its scanning screen until a later scan ended cleanly.
   `USBScanner` takes byte 2 bit 7 as paper on the iX1500 and feeds once more before ending (3/80/03 means none). On a
   Mac the same stack had come through, by timing: test stacks of three or more on each host.
+  **Stopping early drags in the next sheet** (Mac, 2026-12-09): halt and cancel eject the picked sheet, as on the
+  iX500, but drag the next part-way in (a jam on the panel, byte 2 bit 7 still set). Discharge (`31 00`) alone moved
+  nothing; load (`31 01`) then discharge ejects it and drags in the next. `USBScanner` repeats that until byte 2
+  clears, so a stop empties the feeder unscanned. It looked like a jam until the sheets were labelled: label them.
 - **iX1500: the scanner keeps only the chosen panel user's profiles** (2026-12-06). Choosing another user on the
   panel empties the list until that user's host writes its profiles, which needs the pairing registration (`0x11`
   flag 5, `0x0110`, flag 0; a plain write is refused). A tile written once is gone after the next switch; it looked
@@ -335,7 +339,6 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   until power-cycled. Not checked on the iX500.
 - **iX1500: a plugged-in USB cable hides the one-button screen** (2026-12-09): the Wi-Fi registration is accepted but
   the panel stays on "The device is not responding" (`C2` byte 16 `80`) and Scan never arrives; unplug the cable.
-  Over USB, ending a scan early (`maximumSheets`) with more paper in left the picked sheet half-fed (the iX500 ejects it).
 - **iX1500: long pages jam at the automatic size** (2026-12-06): a receipt over 373 mm stopped with sense 3/80/01, not
   cut as on the iX500, so `IX1500Scanner` always asks for `.longPage`. Its JPEGs then have the whole window's height
   (grey below) only for a long sheet; the image information after each sheet (the iX500's USB page size layout) gives

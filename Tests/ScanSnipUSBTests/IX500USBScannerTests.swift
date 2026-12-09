@@ -100,6 +100,7 @@ import ScanSnipScanner
         let cdbs = await device.cdbs
         #expect(cdbs.filter { $0 == FujitsuUSB.Command.feed }.count == 1)
         #expect(Array(cdbs.suffix(2)) == [FujitsuUSB.Command.halt, FujitsuUSB.Command.cancel])
+        #expect(!cdbs.contains(FujitsuUSB.Command.discharge))
         #expect(await device.ejected == 1)
     }
 
@@ -205,7 +206,7 @@ extension IX500USBScannerTests {
 extension IX500USBScannerTests {
     private func iX1500Pages(showsPickedSheet: Bool) async throws -> ([USBScanner.Page], SimulatedIX500) {
         let device = SimulatedIX500(sheets: [30, 20, 10], product: "ScanSnap iX1500", revision: "AB00")
-        await device.setPicking(lastSheetEarly: true, showsPickedSheet: showsPickedSheet)
+        await device.setPicking(nextSheet: true, showsPickedSheet: showsPickedSheet)
         let pages = try await pages(USBScanner(channel: device, configuration: configuration()))
         return (pages, device)
     }
@@ -228,9 +229,81 @@ extension IX500USBScannerTests {
         #expect(Array(opcodes.suffix(3)) == [0x31, 0x03, 0xC2])
     }
 
+    /// `maximumSheets` 1 on an iX1500 (firmware AB00, 2026-12-09): after the first sheet the status read `00 00 80 00`,
+    /// the second sheet picked. Halt and cancel ejected it but dragged the third part-way in; load then discharge
+    /// ejected that one and dragged in the fourth, and so on.
+    private func iX1500StoppedAfterOneSheet(_ sheets: [Int]) async throws -> ([USBScanner.Page], SimulatedIX500) {
+        let device = SimulatedIX500(sheets: sheets, product: "ScanSnap iX1500", revision: "AB00")
+        await device.setPicking(nextSheet: true, showsPickedSheet: true)
+        var configuration = configuration()
+        configuration.maximumSheets = 1
+        let pages = try await pages(USBScanner(channel: device, configuration: configuration))
+        return (pages, device)
+    }
+
+    private static let loadAndDischarge = [FujitsuUSB.Command.hardwareStatus, FujitsuUSB.Command.feed,
+                                           FujitsuUSB.Command.discharge]
+
+    /// The commands after the cancel that ends the job; none without a cancel.
+    private func afterCancel(_ device: SimulatedIX500) async -> [[UInt8]] {
+        let cdbs = await device.cdbs
+        guard let cancel = cdbs.lastIndex(of: FujitsuUSB.Command.cancel) else { return [] }
+        return Array(cdbs[(cancel + 1)...])
+    }
+
+    @Test func anIX1500StoppedEarlyEjectsEverySheetLeft() async throws {
+        let (pages, device) = try await iX1500StoppedAfterOneSheet([30, 20, 10, 10, 10])
+        #expect(pages.map(\.height) == [30, 30])
+        // Halt and cancel eject the second; each load and discharge ejects one more; a status read finds none left.
+        let cdbs = await device.cdbs
+        #expect(cdbs.filter { $0 == FujitsuUSB.Command.halt }.count == 1)
+        #expect(await afterCancel(device) == Array(repeating: Self.loadAndDischarge, count: 3).flatMap { $0 }
+                + [FujitsuUSB.Command.hardwareStatus])
+        #expect(await !device.jammed)
+        #expect(await device.ejected == 4)
+        #expect(await device.sheetsLeft == 0)
+    }
+
+    @Test func anIX1500StoppedEarlyWithThreeSheets() async throws {
+        let (pages, device) = try await iX1500StoppedAfterOneSheet([30, 20, 10])
+        #expect(pages.count == 2)
+        #expect(await afterCancel(device) == Self.loadAndDischarge + [FujitsuUSB.Command.hardwareStatus])
+        #expect(await !device.jammed)
+        #expect(await device.sheetsLeft == 0)
+    }
+
+    @Test func anIX1500StoppedEarlyEjectsAPickedLastSheet() async throws {
+        // The feeder reads empty with the second sheet picked: no feed to end the job, which would pull it through;
+        // halt and cancel eject it with nothing behind it to drag in.
+        let (pages, device) = try await iX1500StoppedAfterOneSheet([30, 20])
+        #expect(pages.count == 2)
+        #expect(await device.cdbs.filter { $0 == FujitsuUSB.Command.feed }.count == 1)
+        #expect(await afterCancel(device) == [FujitsuUSB.Command.hardwareStatus])
+        #expect(await !device.jammed)
+        #expect(await device.ejected == 1)
+    }
+
+    @Test func anIX1500EndedByAnErrorEjectsTheSheetsLeft() async throws {
+        let device = SimulatedIX500(sheets: [30, 20, 10], product: "ScanSnap iX1500", revision: "AB00")
+        await device.setPicking(nextSheet: true, showsPickedSheet: true)
+        await device.setFaults(shortPageSize: true)
+        await #expect(throws: ScannerError.commandFailed("READ page size", nil)) {
+            _ = try await pages(USBScanner(channel: device, configuration: configuration()))
+        }
+        #expect(await afterCancel(device) == Self.loadAndDischarge + [FujitsuUSB.Command.hardwareStatus])
+        #expect(await !device.jammed)
+        #expect(await device.sheetsLeft == 0)
+    }
+
+    @Test func anIX1500WithNothingPickedSendsNoDischarge() async throws {
+        let (pages, device) = try await iX1500StoppedAfterOneSheet([30])
+        #expect(pages.count == 2)
+        #expect(await !device.cdbs.contains(FujitsuUSB.Command.discharge))
+    }
+
     @Test func anIX500EndsWhenItsFeederReadsEmpty() async throws {
         let device = SimulatedIX500(sheets: [30, 20, 10])
-        await device.setPicking(lastSheetEarly: true, showsPickedSheet: true)
+        await device.setPicking(nextSheet: true, showsPickedSheet: true)
         let pages = try await pages(USBScanner(channel: device, configuration: configuration()))
         // The iX500 is left as checked on hardware: the feeder bit alone decides.
         #expect(pages.count == 4)

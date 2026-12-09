@@ -558,14 +558,27 @@ beside the paper); Home crops on the computer. The scanner can crop itself:
   (`0xE00002D6`), and so did every command after it, a new IOUSBHost session included, until the scanner was turned
   off and on.
 
-## Stopping early over USB leaves a picked sheet half-fed (2026-12-09)
+## Stopping early over USB: each sheet ejected drags in the next (2026-12-09)
 
-`USBScanner` with `maximumSheets` 1 (`scansnip usb scan --sheets 1`) and more sheets in the feeder: after the first
-sheet the hardware status read `00 00 80 00` (byte 2 bit 7, the next sheet already picked), and the early end, OBJECT
-POSITION halt (`31 04`) then `F1 04`, left that sheet stuck part-way in; the panel showed it stuck until the cover was
-opened. The same end ejects the picked sheet on the iX500 (2026-11-30). Not tried: OBJECT POSITION with action 0, which
-SANE's `fujitsu-scsi.h` names discharge (eject); or feeding the picked sheet through and dropping its images. Until one
-is checked on hardware, an app should load only the sheets it means to scan on an iX1500 over USB.
+`USBScanner` with `maximumSheets` 1 (`scansnip usb scan --sheets 1`) and five marked sheets in the feeder, from a Mac,
+firmware `AB00`. After the first sheet the hardware status read `00 00 80 00`: the second sheet already picked
+(byte 2 bit 7), more paper behind it. The early end used to send OBJECT POSITION halt (`31 04`, answered at once)
+and `F1 04` cancel (0.75 s), as for the iX500. That ejected the second sheet cleanly, as on the iX500, but dragged
+the third part-way in: the panel showed a jam and the status stayed `00 00 80 00`.
+
+- OBJECT POSITION discharge (`31 00`, action 0, named so in SANE's `fujitsu-scsi.h`) sent before the halt answered
+  at once and moved nothing: no sheet had been loaded.
+- Load (`31 01`, answered in 0.02 s, nothing seen to move) then discharge (0.98 s) ejected the dragged third sheet
+  and dragged the fourth in, the status again `00 00 80 00`. Load then discharge again ejected the fourth (0.9 s);
+  the fifth had been taken out by hand, and the status read `00 00 00 80`, nothing in the path and the feeder empty.
+- So byte 2 bit 7 tracks a sheet in the paper path, and a dragged sheet still covers the feeder sensor (byte 3 bit
+  7 clear with only that sheet left).
+
+`USBScanner` now follows halt and cancel with load then discharge while byte 2 bit 7 is set (at most 60 times): every
+sheet left in the feeder comes out unscanned, about a second each, and none is left half fed. Checked with four
+labelled sheets and `--sheets 1` (2026-12-10): sheet 1 scanned, then halt, cancel and two rounds of load and discharge
+(0.97 s and 0.90 s), sheets 2 to 4 out cleanly with no jam, and the status read `00 00 00 80`. No way is known to keep the rest in the feeder, as the
+iX500 does. What ScanSnap Home sends to stop partway is not known.
 
 ## A USB cable keeps the one-button screen away (2026-12-09)
 
