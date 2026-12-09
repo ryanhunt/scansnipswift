@@ -193,6 +193,10 @@ public actor USBScanner {
     private var endedCloudWait = false
     /// Whether this scan uses the iX500's duplex JPEG sequence.
     private var duplexJPEG = false
+    /// Whether this scan uses the S1500's sequence (`ScanSnapModel.USBSequence.s1500`): the S1500, S510 and S500.
+    private var s1500Sequence = false
+    /// The colour layout the S1500-family scanner accepted, once found (`FujitsuUSB.S1500.ColorLayout`).
+    private var s1500Layout: FujitsuUSB.S1500.ColorLayout?
     /// Whether the scanner picks the next sheet while reading one, so its feeder can read empty with a sheet still to
     /// scan (the iX1500 over USB, 2026-12-06).
     private var picksAhead = false
@@ -255,7 +259,9 @@ public actor USBScanner {
     private func identify() async throws -> Info {
         let inquiry = try await command("INQUIRY", FujitsuUSB.Command.inquiry, inputLength: 0x60)
         let limits = try? await command("INQUIRY limits", FujitsuUSB.Command.inquiryLimits, inputLength: 0x90)
-        let status = try await command("hardware status", FujitsuUSB.Command.hardwareStatus, inputLength: 0x20)
+        let model = configuration.model
+            ?? ScanSnapModel.matching(inquiryProduct: VENS.Inquiry(data: inquiry)?.product ?? "")
+        let status = try await hardwareStatus(s1500: model?.usbSequence == .s1500)
         return Info(inquiry: VENS.Inquiry(data: inquiry), hardwareStatus: status,
                     limits: limits.flatMap(FujitsuUSB.VitalProductData.init(data:)))
     }
@@ -825,6 +831,7 @@ public actor USBScanner {
             try await wake()
             let model = try await usbModel()
             duplexJPEG = Self.takesDuplexJPEG(model)
+            s1500Sequence = model?.usbSequence == .s1500
             picksAhead = model?.picksNextSheetEarly == true
             try await endCloudWaiting()
             try await scanSheets(firstSheetTimeout: configuration.firstSheetTimeout,
@@ -845,6 +852,10 @@ public actor USBScanner {
     /// `longPage` is for the iX500 only.
     private func scanSheets(firstSheetTimeout: Duration, nextSheetTimeout: Duration, longPage: Bool,
                             _ yield: (Page) -> Void) async throws {
+        if s1500Sequence {
+            try await scanS1500Sheets(firstSheetTimeout: firstSheetTimeout, nextSheetTimeout: nextSheetTimeout, yield)
+            return
+        }
         if duplexJPEG {
             try await scanDuplexSheets(firstSheetTimeout: firstSheetTimeout, nextSheetTimeout: nextSheetTimeout,
                                        longPage: longPage, yield)
@@ -939,6 +950,7 @@ public actor USBScanner {
                 throw CancellationError()  // it ends only by throwing; never fall through to the button loop below
             }
             duplexJPEG = try await scansDuplexJPEG()
+            s1500Sequence = try await usbModel()?.usbSequence == .s1500
             picksAhead = false
             try await endCloudWaiting()
             continuation.yield(.standingBy)
@@ -988,7 +1000,7 @@ public actor USBScanner {
     /// One hardware status read: reports it when it changed, and gives the Scan button's state.
     private func pollButton(_ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws
         -> VENS.ScanButton {
-        let status = try await command("hardware status", FujitsuUSB.Command.hardwareStatus, inputLength: 0x20)
+        let status = try await hardwareStatus()
         let head = Array(status.prefix(8))
         if head != lastStatus {
             lastStatus = head
@@ -1451,7 +1463,7 @@ public actor USBScanner {
     /// does on finding it: `END WAITING SCAN`, then the four MODE SELECT pages that actually end it. Otherwise
     /// every feed would answer 3/80/33.
     private func endCloudWaiting() async throws {
-        let status = try await command("hardware status", FujitsuUSB.Command.hardwareStatus, inputLength: 0x20)
+        let status = try await hardwareStatus()
         guard FujitsuUSB.isWaitingToScan(hardwareStatus: status) else { return }
         let data = FujitsuUSB.endWaitingScan
         try await command("END WAITING SCAN", FujitsuUSB.Command.sendDiagnostic(length: data.count), output: data)
@@ -1483,10 +1495,7 @@ public actor USBScanner {
             model = given
         } else {
             let inquiry = try await command("INQUIRY", FujitsuUSB.Command.inquiry, inputLength: 0x60)
-            let product = VENS.Inquiry(data: inquiry)?.product ?? ""
-            // "ScanSnap iX500"; the iX500 EE's product name is not known, so another name with iX500 in it is taken
-            // for one.
-            model = ScanSnapModel.matching(name: product) ?? (product.contains("iX500") ? .iX500EE : nil)
+            model = ScanSnapModel.matching(inquiryProduct: VENS.Inquiry(data: inquiry)?.product ?? "")
         }
         guard let model else { return nil }
         guard model.supportsUSB else {
@@ -1531,7 +1540,7 @@ public actor USBScanner {
         let clock = ContinuousClock()
         let deadline = clock.now + timeout
         while true {
-            let status = try await command("hardware status", FujitsuUSB.Command.hardwareStatus, inputLength: 0x20)
+            let status = try await hardwareStatus()
             let head = Array(status.prefix(8))
             if head != lastStatus {
                 lastStatus = head
@@ -1542,7 +1551,7 @@ public actor USBScanner {
             // The iX1500 sets byte 2 bit 7 for a sheet it has already picked from the feeder, which then reads empty
             // (2026-12-06, on an iPad: `00 00 80 80` while reading the second of three sheets). The iX500 leaves it clear.
             let picked = picksAhead && status.count > 2 && status[2] & 0x80 != 0
-            let ready = duplexJPEG ? VENS.hopperHasPaper(status) == true || picked
+            let ready = duplexJPEG || s1500Sequence ? VENS.hopperHasPaper(status) == true || picked
                 : status.count > 2 && status[2] & 0x80 != 0
             if ready {
                 report(.sheetLoaded)
@@ -1661,9 +1670,12 @@ public actor USBScanner {
         report(.finishing)
         let short = Duration.seconds(3)
         var paperLeft = false
-        if cleanly, let status = try? await channel.run(FujitsuUSB.Command.hardwareStatus, output: [], inputLength: 0x20,
+        let statusCommand = s1500Sequence ? FujitsuUSB.S1500.hardwareStatus : FujitsuUSB.Command.hardwareStatus
+        if cleanly, let status = try? await channel.run(statusCommand, output: [],
+                                                         inputLength: s1500Sequence ? FujitsuUSB.S1500.hardwareStatusLength : 0x20,
                                                          timeout: short) {
-            paperLeft = duplexJPEG ? VENS.hopperHasPaper(status.data) == true : VENS.iX100SheetReady(status.data) == true
+            paperLeft = duplexJPEG || s1500Sequence ? VENS.hopperHasPaper(status.data) == true
+                : VENS.iX100SheetReady(status.data) == true
         }
         // A sheet put in between this read and the ending feed would still be half fed: one round trip's window.
         let endedByFeed = jobEndedByFeed
@@ -1681,6 +1693,8 @@ public actor USBScanner {
             // sending nothing that moves paper did the same).
             _ = try? await channel.run(FujitsuUSB.Command.halt, output: [], inputLength: 0, timeout: short)
             _ = try? await channel.run(FujitsuUSB.Command.cancel, output: [], inputLength: 0, timeout: short)
+            // Scan's S1500 driver sends nothing after the cancel.
+            if s1500Sequence { return }
         }
         // ScanSnap Home sends the iX500 no buffering page at the end.
         guard !duplexJPEG else { return }
@@ -1829,7 +1843,223 @@ public actor USBScanner {
         }
     }
 
+    // MARK: The S1500, S510 and S500: raw colour or grey, the sides in turns
+
+    /// Scans sheets while the feeder holds paper, as Scan's S1500 driver does (`FujitsuUSB.S1500`): the setup once
+    /// (feeder, mode pages, the window for each side, the gamma table, the lamp), then for each sheet a feed, a wait
+    /// until ready, SCAN for the sides, each side's pixel size, and reads of the sides in turns until each ends. Only
+    /// the front when `includeBacks` is false.
+    private func scanS1500Sheets(firstSheetTimeout: Duration, nextSheetTimeout: Duration,
+                                 _ yield: (Page) -> Void) async throws {
+        let sides: [FujitsuUSB.Side] = configuration.includeBacks ? [.front, .back] : [.front]
+        let grayFromScanner = configuration.colorMode != .color && configuration.grayFromScanner
+        let window = FujitsuUSB.Window(resolution: configuration.resolution,
+                                       composition: grayFromScanner ? .gray : .color)
+        var layout = FujitsuUSB.S1500.ColorLayout.rgbPixels
+        var sheet = 0, index = 0
+        while !stopRequested, sheet < configuration.maximumSheets ?? .max {
+            let timeout = sheet == 0 ? firstSheetTimeout : nextSheetTimeout
+            if try await !waitForSheet(timeout: timeout) {
+                if sheet == 0 && !stopRequested { throw ScannerError.noSheet }
+                break
+            }
+            jobStarted = true
+            if sheet == 0 {
+                try await command("select feeder", FujitsuUSB.Command.selectFeeder)
+                for page in FujitsuUSB.S1500.modePages {
+                    do {
+                        try await command("MODE SELECT", FujitsuUSB.Command.modeSelect(length: page.count), output: page)
+                    } catch ScannerError.commandFailed where FujitsuUSB.S1500.optionalModePages.contains(page[4]) {
+                        // The S510M refused the buffering page (Scan's S510 profile); SANE goes on too.
+                    }
+                }
+                layout = try await setS1500Window(window, sides: sides)
+                let gamma = FujitsuUSB.S1500.gamma
+                try await command("SEND gamma", FujitsuUSB.Command.sendGamma(length: gamma.count), output: gamma)
+                try await lampOn()
+            }
+            report(.reading(page: index))
+            do {
+                try await command("feed", FujitsuUSB.Command.feed, timeout: configuration.readTimeout)
+            } catch ScannerError.paper(let sense) where sense.paperProblem == .feederEmpty {
+                // The sheet was taken away after the sensor saw it: the job's end.
+                if sheet == 0 { throw ScannerError.paper(sense) }
+                jobEndedByFeed = true
+                break
+            }
+            try await waitUntilReady()
+            let scan = FujitsuUSB.S1500.scan(sides)
+            try await command("SCAN", scan.cdb, output: scan.data)
+            var sizes: [FujitsuUSB.Side: FujitsuUSB.PixelSize] = [:]
+            for side in sides {
+                let data = try await command("READ pixel size", FujitsuUSB.S1500.readPixelSize(side: side),
+                                             inputLength: 0x20)
+                guard let size = FujitsuUSB.PixelSize(data: data), size.width > 0 else {
+                    throw ScannerError.commandFailed("READ pixel size", nil)
+                }
+                sizes[side] = size
+            }
+            let images = try await readS1500Sides(sizes, bytesPerPixel: window.composition.bytesPerPixel,
+                                                  maximumLines: window.maximumLines)
+            for side in sides {
+                let width = sizes[side]?.width ?? 0
+                guard let page = makeS1500Page(images[side] ?? [], width: width, composition: window.composition,
+                                               layout: layout, side: side, sheet: sheet, index: index) else {
+                    blankPagesSkipped += 1
+                    report(.blankSheetSkipped)
+                    continue
+                }
+                report(.pageRead(page: index, lines: page.height))
+                yield(page)
+                index += 1
+            }
+            sheet += 1
+        }
+    }
+
+    /// SET WINDOW for `sides`. For colour, tries each layout (`FujitsuUSB.S1500.ColorLayout`) until the scanner takes
+    /// one, as SANE does, starting with the one it took before; returns it. The S1500 takes the first, RGB pixels.
+    private func setS1500Window(_ window: FujitsuUSB.Window,
+                                sides: [FujitsuUSB.Side]) async throws -> FujitsuUSB.S1500.ColorLayout {
+        guard window.composition == .color else {
+            let data = FujitsuUSB.S1500.windowData(window, sides: sides)
+            try await command("SET WINDOW", FujitsuUSB.Command.setWindow(length: data.count), output: data)
+            return .rgbPixels
+        }
+        let known = s1500Layout.map { [$0] } ?? []
+        let layouts = known + FujitsuUSB.S1500.ColorLayout.allCases.filter { !known.contains($0) }
+        var lastError: (any Error)?
+        for layout in layouts {
+            let data = FujitsuUSB.S1500.windowData(window, sides: sides, layout: layout)
+            do {
+                try await command("SET WINDOW", FujitsuUSB.Command.setWindow(length: data.count), output: data)
+                s1500Layout = layout
+                return layout
+            } catch ScannerError.commandFailed(let name, let sense) where sense?.key == 5 {
+                // Illegal request: this layout is not one the scanner takes.
+                lastError = ScannerError.commandFailed(name, sense)
+            }
+        }
+        throw lastError ?? ScannerError.commandFailed("SET WINDOW", nil)
+    }
+
+    /// TEST UNIT READY after a feed until the scanner is ready (not "not ready" or busy), as Scan's S1500 driver and
+    /// SANE wait before SCAN.
+    private func waitUntilReady() async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + configuration.readTimeout
+        while true {
+            let result = try await channel.run(FujitsuUSB.Command.testUnitReady, output: [], inputLength: 0,
+                                               timeout: configuration.commandTimeout)
+            if result.status.isGood { return }
+            var notReady = result.status.scsiStatus == FujitsuUSB.StatusPacket.busy
+            if result.status.isCheckCondition {
+                let sense = try await requestSense()
+                if let sense, sense.paperProblem != nil { throw ScannerError.paper(sense) }
+                notReady = sense?.key == 2
+                if !notReady { throw ScannerError.commandFailed("TEST UNIT READY", sense) }
+            }
+            guard notReady, clock.now < deadline else {
+                throw ScannerError.unexpectedStatus("TEST UNIT READY", UInt32(result.status.scsiStatus))
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    /// Reads the sides' image data in turns, until each has ended: before a side's first read the read-image control
+    /// for it, then reads of whole lines up to 32 KiB, as Scan's driver does. A side ends once its pixel size's lines
+    /// are read (the window's `maximumLines` when it gives none), or earlier with CHECK CONDITION and end of medium (with incorrect length, the information field is
+    /// how many bytes asked for were not image); one with nothing ready answers 3/80/13.
+    private func readS1500Sides(_ sizes: [FujitsuUSB.Side: FujitsuUSB.PixelSize], bytesPerPixel: Int,
+                                maximumLines: Int) async throws -> [FujitsuUSB.Side: [UInt8]] {
+        let sides = FujitsuUSB.Side.allCases.filter { sizes[$0] != nil }
+        var data: [FujitsuUSB.Side: [UInt8]] = [:]
+        var ended: Set<FujitsuUSB.Side> = []
+        var started: Set<FujitsuUSB.Side> = []
+        let clock = ContinuousClock()
+        var lastData = clock.now
+        while ended.count < sides.count {
+            try Task.checkCancellation()
+            var progressed = false
+            for side in sides where !ended.contains(side) {
+                let bytesPerLine = (sizes[side]?.width ?? 0) * bytesPerPixel
+                let lines = sizes[side]?.lines ?? 0
+                let total = bytesPerLine * (lines > 0 ? lines : maximumLines)
+                let remaining = total - data[side, default: []].count
+                guard remaining > 0 else {
+                    ended.insert(side)
+                    continue
+                }
+                let length = FujitsuUSB.S1500.readLength(bytesPerLine: bytesPerLine, remaining: remaining)
+                if !started.contains(side) {
+                    try await command("read image control",
+                                      FujitsuUSB.S1500.readImageControl(side: side, length: length))
+                    started.insert(side)
+                }
+                let result = try await channel.run(FujitsuUSB.Command.readImage(side: side, length: length), output: [],
+                                                   inputLength: length, timeout: configuration.readTimeout)
+                if result.status.isGood {
+                    data[side, default: []] += result.data
+                    if !result.data.isEmpty { progressed = true }
+                    if data[side, default: []].count >= total { ended.insert(side) }
+                    continue
+                }
+                guard result.status.isCheckCondition else {
+                    throw ScannerError.unexpectedStatus("READ", UInt32(result.status.scsiStatus))
+                }
+                guard let sense = try await requestSense() else { throw ScannerError.commandFailed("READ", nil) }
+                if sense.key == 3, sense.additionalCode == 0x80, sense.additionalQualifier == 0x13 { continue }
+                guard sense.endOfMedium else {
+                    throw sense.paperProblem != nil ? ScannerError.paper(sense) : ScannerError.commandFailed("READ", sense)
+                }
+                let real = sense.incorrectLength ? max(0, length - Int(sense.information)) : result.data.count
+                data[side, default: []] += result.data.prefix(real)
+                ended.insert(side)
+                progressed = true
+            }
+            if progressed {
+                lastData = clock.now
+            } else {
+                if clock.now - lastData > configuration.readTimeout { throw ScannerError.timedOut("READ") }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        return data
+    }
+
+    /// A page from one side's samples (whole lines of `width` pixels, inverted, colour in `layout`); nil for a side
+    /// with no image.
+    private func makeS1500Page(_ image: [UInt8], width: Int, composition: FujitsuUSB.Composition,
+                               layout: FujitsuUSB.S1500.ColorLayout, side: FujitsuUSB.Side, sheet: Int,
+                               index: Int) -> Page? {
+        let bytesPerLine = width * composition.bytesPerPixel
+        guard bytesPerLine > 0 else { return nil }
+        let lines = image.count / bytesPerLine
+        guard lines > 0 else { return nil }
+        var samples = FujitsuUSB.pixelsFromSamples(Array(image.prefix(lines * bytesPerLine)))
+        if composition == .color { samples = layout.rgbPixels(samples, width: width) }
+        func gray() -> [UInt8] { composition == .gray ? samples : PixelConversion.gray(fromRGB: samples) }
+        let (format, pixels): (PixelFormat, [UInt8]) = switch configuration.colorMode {
+        case .color: (.rgb8, samples)
+        case .gray: (.gray8, gray())
+        case .blackAndWhite(let threshold):
+            (.blackAndWhite1, PixelConversion.blackAndWhite(fromGray: gray(), width: width, threshold: threshold))
+        }
+        return Page(index: index, width: width, height: lines, resolution: configuration.resolution, format: format,
+                    data: Data(pixels), side: side, sheet: sheet)
+    }
+
     // MARK: Commands
+
+    /// The hardware status: 12 bytes from an S1500-family scanner (`s1500`, by default the scan's model), 32 from
+    /// the others.
+    private func hardwareStatus(s1500: Bool? = nil) async throws -> [UInt8] {
+        if s1500 ?? s1500Sequence {
+            return try await command("hardware status", FujitsuUSB.S1500.hardwareStatus,
+                                     inputLength: FujitsuUSB.S1500.hardwareStatusLength)
+        }
+        return try await command("hardware status", FujitsuUSB.Command.hardwareStatus, inputLength: 0x20)
+    }
 
     /// Runs one command. CHECK CONDITION becomes `ScannerError.paper` or `.commandFailed` with the sense data.
     @discardableResult

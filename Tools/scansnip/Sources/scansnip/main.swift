@@ -135,11 +135,11 @@ let usage = """
     usb scan takes --metadata too (PNG pages get it as they are encoded, JPEG pages without re-encoding); the
     scanners give no serial number over USB, so --metadata-serial adds nothing there.
 
-    usb commands take --model ix100|ix500 or --location <location> (the port, as usb lists it) to pick a
+    usb commands take --model <model> (ix100, ix500, ix1500, s1500 ...) or --location <location> (the port, as usb lists it) to pick a
     scanner; one of them is required when more than one ScanSnap could match. The scanners give no USB serial number.
 
-    Put a sheet in when asked. Supports the ScanSnap iX100, and the iX500 (colour JPEGs of both sides; checked at
-    150 dpi). Never prints the serial number or password, except usb wifi --reveal,
+    Put a sheet in when asked. Checked on the ScanSnap iX100, iX500 and iX1500; other models (iX1600, iX1400, iX1300,
+    iX500 EE, S1500, S510, S500) are not yet checked on hardware and print a warning. Never prints the serial number or password, except usb wifi --reveal,
     which prints the passwords; and writes the serial into pages only with --metadata-serial.
     """
 

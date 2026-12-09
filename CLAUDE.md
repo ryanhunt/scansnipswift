@@ -75,9 +75,10 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 |---|---|
 | `Sources/ScanSnipProtocol/VENS*.swift` | iX500 Wi-Fi wire format, no I/O: framing, discovery and notices, registration, SCSI-tunnel commands and scan parameters |
 | `Sources/ScanSnipProtocol/SCSISense.swift` | Sense data and paper problems, shared by USB and Wi-Fi |
-| `Sources/ScanSnipProtocol/ScanSnapModel.swift` | The models this package knows: USB IDs, duplex, touch panel, Wi-Fi protocol (`.vens`, `.ssnr` or `.undocumented`), `usbSequence` (`ScanSnapModel.usb` lists the USB ones), `hardwareCheck` (`checked` lists the three run on hardware; the rest are untested, with `untestedWarning`) |
+| `Sources/ScanSnipProtocol/ScanSnapModel.swift` | The models this package knows: USB IDs, duplex, touch panel, Wi-Fi protocol (`.vens`, `.ssnr` or `.undocumented`), `usbSequence` (`.duplexJPEG`, `.iX100` or `.s1500`; `ScanSnapModel.usb` lists the USB ones), `hardwareCheck` (`checked` lists the three run on hardware; the rest are untested, with `untestedWarning`) |
 | `Sources/ScanSnipProtocol/VENSiX100.swift` | iX100 scan settings, the sheet-loaded bit, joining multi-read pages |
 | `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs, window data (colour or grey) and the limits page (`VitalProductData`) |
+| `Sources/ScanSnipProtocol/FujitsuUSBS1500.swift` | The S1500, S510 and S500's USB scan (`FujitsuUSB.S1500`), from holgerkrupp/Scan's S1500 transcripts: a window per side, the 1024-entry gamma, the read-image control, 32 KiB reads, colour layouts; not checked on hardware |
 | `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
 | `Sources/ScanSnipProtocol/VENSPowerOff.swift` | Automatic power-off: `E6` over Wi-Fi, `GET`/`SET POWOFF TIME ` over USB, the values Home writes |
 | `Sources/ScanSnipProtocol/VENSWiFiTool.swift` | Control command `0x40`: the same setup reads over Wi-Fi (iX100), request and reply framing |

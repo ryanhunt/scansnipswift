@@ -28,6 +28,9 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         case duplexJPEG
         /// The iX100's: one side, colour, grey or black and white, one sheet loaded at a time.
         case iX100
+        /// The S1500's (`FujitsuUSB.S1500`): Fujitsu's SCSI set as SANE sends it, uncompressed colour or grey, the
+        /// front and back read in turns. Also the S510 and S500. None checked on hardware by this package.
+        case s1500
     }
 
     /// Whether the model has been run on hardware.
@@ -238,11 +241,51 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         hardwareCheck: .untested(basis: "Ricoh's specifications")
     )
 
+    /// ScanSnap S1500 and S1500M (2009, one USB ID for both): duplex sheet feeder, USB only. Not yet checked on
+    /// hardware by this package: driven with the S1500's sequence from holgerkrupp/Scan, whose author ran it on an
+    /// S1500. The resolutions are the ones Scan offers it.
+    public static let s1500 = ScanSnapModel(
+        name: "S1500",
+        usbProductIDs: [0x11A2],
+        duplex: true,
+        sheetFeeder: true,
+        wiFi: nil,
+        resolutions: [150, 200, 300, 400, 600],
+        usbSequence: .s1500,
+        hardwareCheck: .untested(basis: "holgerkrupp/Scan's S1500 driver, run on an S1500 by its author; USB ID from SANE")
+    )
+
+    /// ScanSnap S510 (`0x1155`) and S510M (`0x116F`): duplex sheet feeder, USB only. Not yet checked on hardware by
+    /// this package: driven with the S1500's sequence, its colour layout found by trial and the buffering page allowed
+    /// to fail, as Scan's S510 profile does (run on an S510M by Scan's author).
+    public static let s510 = ScanSnapModel(
+        name: "S510",
+        usbProductIDs: [0x1155, 0x116F],
+        duplex: true,
+        sheetFeeder: true,
+        wiFi: nil,
+        usbSequence: .s1500,
+        hardwareCheck: .untested(basis: "holgerkrupp/Scan's S510 profile, run on an S510M by its author; USB IDs from SANE")
+    )
+
+    /// ScanSnap S500 (`0x10FE`) and S500M (`0x1135`): duplex sheet feeder, USB only. Not yet checked on hardware by
+    /// anyone known here: driven with the S1500's sequence, which SANE and Scan both give it.
+    public static let s500 = ScanSnapModel(
+        name: "S500",
+        usbProductIDs: [0x10FE, 0x1135],
+        duplex: true,
+        sheetFeeder: true,
+        wiFi: nil,
+        usbSequence: .s1500,
+        hardwareCheck: .untested(basis: "SANE and holgerkrupp/Scan drive it as the S1500; USB IDs from SANE")
+    )
+
     /// The models checked on hardware.
     public static let checked: [ScanSnapModel] = [.iX500, .iX100, .iX1500]
 
     /// Every model this package knows: the checked ones first, then those not yet checked on hardware.
-    public static let all: [ScanSnapModel] = checked + [.iX500EE, .iX1600, .iX1400, .iX1300, .iX2400, .iX2500]
+    public static let all: [ScanSnapModel] = checked
+        + [.iX500EE, .iX1600, .iX1400, .iX1300, .s1500, .s510, .s500, .iX2400, .iX2500]
 
     /// The models this package drives over USB (`supportsUSB`), untested ones included.
     public static let usb: [ScanSnapModel] = all.filter(\.supportsUSB)
@@ -260,6 +303,18 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         guard !words.isEmpty else { return nil }
         let wanted = words.joined(separator: " ")
         return all.first { $0.name.lowercased() == wanted }
+    }
+
+    /// The model behind an INQUIRY product name: an exact name first (`matching(name:)`), then, as SANE matches these
+    /// models, a name holding "S1500", "S510" or "S500" (the M models' names are not known here), and one holding
+    /// "iX500" for the iX500 EE, whose name is not known either.
+    public static func matching(inquiryProduct product: String) -> ScanSnapModel? {
+        if let exact = matching(name: product) { return exact }
+        for (part, model) in [("S1500", s1500), ("S510", s510), ("S500", s500), ("iX500", iX500EE)]
+            where product.contains(part) {
+            return model
+        }
+        return nil
     }
 
     /// The model behind a Wi-Fi discovery reply's model field, for example `"ScanSnap iX500  "`.

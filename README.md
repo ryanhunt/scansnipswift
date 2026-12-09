@@ -46,6 +46,10 @@ with the packages. A scan can fail, jam or feed incorrectly. Test with blank she
 | iX1400 | iX1500 | No | Yes |
 | iX1300 | iX500 | No (protocol unknown) | Yes, feeder only |
 | iX500 EE | iX500 | No | Yes |
+| S1500, S510, S500 | S1500 (from Scan, see below) | No | Yes |
+
+The S1500, S510 and S500 use the S1500 commands of [holgerkrupp/Scan](https://github.com/holgerkrupp/Scan). Its
+author tested them on an S1500 and an S510M. They give raw colour or grey, not JPEG.
 
 For these models:
 

@@ -238,7 +238,7 @@ In rough order of what an app needs most.
 ## Other models
 
 Not yet checked on hardware: each needs an owner to test it before the package claims support. Since 2026-12-06
-the package drives the first four from public information only, with warnings (`ScanSnapModel.hardwareCheck`
+the package drives the first four from public information only (and the S1500, S510 and S500 since 2026-12-09), with warnings (`ScanSnapModel.hardwareCheck`
 `.untested`, `untestedWarning`; docs/DEVELOPER-GUIDE.md, "Models not yet checked on hardware"), and recognises the iX2400 and iX2500
 without driving them. USB IDs are vendor `04C5` unless noted, from SANE's model list and holgerkrupp/Scan; the
 families from those and from the names in ScanSnap Manager 7.2.70's files.
@@ -249,7 +249,8 @@ families from those and from the names in ScanSnap Manager 7.2.70's files.
 | iX1600 | `1632` | Fujitsu SCSI | likely `ssNR`, as the iX1500: Ricoh's manuals set up its Wi-Fi with the iX1500's, and ScanSnap Manager treats them alike | Driven as the iX1500 over USB and Wi-Fi; checking both on one: the closest model, and the best next one to test |
 | iX1400 | `1630` | Fujitsu SCSI | none (no Wi-Fi, no panel) | Driven with the iX500's USB path; its Scan button over USB (no panel) may poll as the iX500's, not yet allowed |
 | iX1300 | `162C` | Fujitsu SCSI | unknown dialect, likely the iX100's branch: Ricoh's manuals set up its Wi-Fi with the iX100's, and it has no panel | Driven with the iX500's USB path (feeder only); not over Wi-Fi. A capture from an owner: its scan settings and its two paper paths (U-turn feeder, Return slot) are new |
-| S1500, S500/S510, fi-5110EOX | `11A2`, `10FE`/`1155`, `1096` | Fujitsu SCSI | none | The USB path; low priority |
+| S1500, S510, S500 | `11A2`, `1155`/`116F`, `10FE`/`1135` | Fujitsu SCSI, SANE's sequence | none | Driven since 2026-12-09 with holgerkrupp/Scan's S1500 sequence (`USBSequence.s1500`; its author ran it on an S1500 and an S510M): uncompressed colour or grey, both sides in turns. A scan on one |
+| fi-5110EOX | `1096`, `10E6`, `10F2` | Fujitsu SCSI | none | Not driven: SANE centres its window itself (`CROP_ABSOLUTE`), not checked anywhere known |
 | S300, S1300, S1300i, S1100 | `1156`, `11ED`, `128D` | a different protocol that needs PFU's firmware uploaded by the computer | none | A separate driver and firmware we cannot ship: out of scope |
 | SV600 | `128E` | a camera with its own commands | none | Out of scope |
 | iX2400, iX2500 | `05CA:03E3` (iX2400, Ricoh's vendor ID) | unknown; USB-C | iX2500 only, unknown: Wi-Fi 6 and Bluetooth 5.2 for setup; the iX2400 is USB only | Recognised, refused (`supportsUSB` false, Wi-Fi `.undocumented`); a new generation: out of scope for now |

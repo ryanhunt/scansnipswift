@@ -37,7 +37,19 @@ blank sheets first, and report what happens.
 | iX1400 (`04C5:1630`) | the iX500's sequence | none (no Wi-Fi) |
 | iX1300 (`04C5:162C`) | the iX500's sequence (feeder only, not the Return slot) | not driven: its dialect is undocumented |
 | iX500 EE (`04C5:13F3`) | the iX500's sequence | matched as the iX500 if it announces itself so |
+| S1500 and S1500M (`04C5:11A2`), S510 (`1155`), S510M (`116F`), S500 (`10FE`), S500M (`1135`) | the S1500's sequence (`USBSequence.s1500`, `FujitsuUSB.S1500`) | none (no Wi-Fi) |
 | iX2400 (`05CA:03E3`), iX2500 | recognised, refused: their USB commands are not known | iX2500 recognised, not driven |
+
+The S1500's sequence follows the command transcripts and model profiles of holgerkrupp/Scan's S1500 driver
+(commit f3ea75a), which its author ran on an S1500 and an S510M; this package has not. It is Fujitsu's SCSI set as
+SANE's `fujitsu` backend sends it: the feeder, four MODE SELECT pages (`3A`, buffering, and `39` may be refused, as by
+the S510M), one window per side (`includeBacks` false asks for the front only), a 1024-entry gamma table, the lamp;
+then per sheet a feed, TEST UNIT READY until ready, SCAN, each side's pixel size, and reads of the sides in turns, each
+side's first after a read-image control (`F1 10`), each up to 32 KiB of whole lines. The pages are raw: `.rgb8` or
+`.gray8` (grey from the scanner unless `grayFromScanner` is false), or `.blackAndWhite1` made from grey; `side` and
+`sheet` are set. On an S510 colour SET WINDOW tries RGB pixels, BGR pixels, then planes, keeping the first it takes,
+as SANE does. The hardware status is 12 bytes (feeder at byte 3 bit 7, as the iX500). Their Scan button (byte 4, as
+the iX500) is polled by `standby` as on the iX500. Resolutions: 150 to 600 dpi (the S1500 also 400).
 
 The clients warn when they drive one: `ScanSnapModel.untestedWarning` and `DiscoveredScanner.untestedWarning` give
 text to show the user, `USBScanner` reports `Progress.untestedModel` once, and both `USBScanner` and
