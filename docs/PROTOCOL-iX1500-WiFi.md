@@ -583,8 +583,12 @@ iX500 does. What ScanSnap Home sends to stop partway is not known.
 After that end the panel stayed on its scanning screen (a spinner and the sheet count), as it had after the iPad's
 lost-sheet scan (2026-12-06) until a later scan ended cleanly. MODE SELECT page `2C` `05`, which Home sends once a job
 is over, cleared it at once (2026-12-10; `C2` byte 16 read `80` before and after). `USBScanner` now sends it at the end
-of a job that ended with halt and cancel on a scanner with a touch panel. A clean end (the last feed answered 3/80/03)
-needs none.
+of a job that ended with halt and cancel on a scanner with a touch panel (checked 2026-12-10, three labelled sheets and
+`--sheets 1`: sheets 2 and 3 out cleanly, the `05` answered in 0.36 s and the panel left its scanning screen). A clean
+end (the last feed answered 3/80/03) needs none.
+
+While another client held the scanner over Wi-Fi, `C2` byte 16 read `e0` and every paper command over USB answered
+3/80/33 (the iX100's "waiting for ScanSnap Cloud" sense); once it let go, byte 16 read `80` and the scan worked.
 
 ## A USB cable keeps the one-button screen away (2026-12-09)
 
