@@ -593,6 +593,8 @@ public enum SSNR {
     /// window (the app adds a grey one, id 1, and byte 7 `C1`, for automatic colour; the iX100's app sends one
     /// window and `80` for colour), and the height is `pageSize`'s, as in the `E9` window (the app's automatic
     /// height is `45A4`, 14.86 in; the app sends no `E9`). Byte 13 is `80` at 600 dpi, as Home sends it.
+    /// Checked from a Mac at 300 dpi, long page (2026-12-09): a slip came back 1720 and 1722 pixels wide of 2608.
+    /// Other resolutions are not yet checked.
     public static func croppingParameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
         precondition(parameters.isValid, "Unsupported: \(parameters.invalidReason ?? "")")
         let dpi = UInt16(parameters.resolution)

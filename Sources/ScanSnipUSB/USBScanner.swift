@@ -51,7 +51,8 @@ public actor USBScanner {
         /// End the scan after this many sheets; nil scans until none is left. On the iX500 a sheet left in the
         /// feeder may already have started to feed: the scan ends with halt and cancel, which ejects it unscanned
         /// (checked 2026-11-30). On the iX100 a sheet already loaded stays loaded, and the next scan reads it
-        /// (checked 2026-11-30).
+        /// (checked 2026-11-30). **On the iX1500 the same halt and cancel left a picked sheet half-fed** (2026-12-09,
+        /// hardware status `00 00 80 00` at the end): the person had to open the cover. Load only the sheets to scan.
         public var maximumSheets: Int?
         /// How long to wait for an ordinary command.
         public var commandTimeout: Duration = .seconds(10)
