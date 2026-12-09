@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 /// sheet's; each side's reads answer 3/80/13 a few times before data, then come in whole 64 KiB reads, and the last
 /// is CHECK CONDITION with end of medium and incorrect length, the information field the bytes that are not image
 /// (all of them on reads after the end); READ of data type 0x80 gives the window's and the sheet's size; halt with
-/// sheets left ejects the one the scanner had started to pick.
+/// sheets left ejects the one the scanner had started to pick. With `setPicking` it picks as the iX1500 does instead.
 actor SimulatedIX500: SCSIChannel {
     /// Each sheet's lines. Every sheet's sides are uniform grey `frontGray` and `backGray`, or noise when `noisy`
     /// (a JPEG that takes many reads).
@@ -26,8 +26,10 @@ actor SimulatedIX500: SCSIChannel {
     private(set) var cdbs: [[UInt8]] = []
     /// The data of each SEND DIAGNOSTIC, MODE SELECT, SET WINDOW and SEND, in order.
     private(set) var dataOut: [[UInt8]] = []
-    /// Sheets halt threw out unscanned.
+    /// Sheets halt or discharge threw out unscanned.
     private(set) var ejected = 0
+    /// Picked sheets a halt left stuck part-way in, as on the iX1500 (2026-12-09); the user has to open the cover.
+    private(set) var halfFed = 0
     /// Each sheet's JPEGs as a client should get them back (with the sheet's real height).
     private(set) var expectedJPEGs: [[FujitsuUSB.Side: [UInt8]]] = []
     private var pendingSense: [UInt8]?
@@ -75,14 +77,17 @@ actor SimulatedIX500: SCSIChannel {
         self.emptyReads = emptyReads
     }
     private var lines = 0
-    /// Picks the last sheet while reading the one before, as the iX1500 did on an iPad (2026-12-06): from then on the
-    /// feeder reads empty, with byte 2 bit 7 set for the picked sheet when `showsPickedSheet`.
-    var picksLastSheetEarly = false
+    /// Picks the next sheet while reading one, as the iX1500 does (on an iPad 2026-12-06, on a Mac 2026-12-09): the
+    /// picked sheet has left the feeder sensor, which reads empty once no other is left, and byte 2 bit 7 marks it
+    /// when `showsPickedSheet`. The next feed scans it. Halt leaves it half fed (2026-12-09); discharge (OBJECT
+    /// POSITION 0) ejects it.
+    var picksNextSheet = false
     var showsPickedSheet = true
-    private var fed = 0
+    /// The first of `sheets` has been picked.
+    private var pickedSheet = false
 
-    func setPicking(lastSheetEarly: Bool, showsPickedSheet: Bool) {
-        picksLastSheetEarly = lastSheetEarly
+    func setPicking(nextSheet: Bool, showsPickedSheet: Bool) {
+        picksNextSheet = nextSheet
         self.showsPickedSheet = showsPickedSheet
     }
 
@@ -102,6 +107,8 @@ actor SimulatedIX500: SCSIChannel {
     }
 
     var opcodes: [UInt8] { cdbs.map { $0[0] } }
+    /// Sheets still in the feeder, a picked one included.
+    var sheetsLeft: Int { sheets.count }
 
     struct Tile: Sendable {
         var id, name, userID: String
@@ -157,11 +164,8 @@ actor SimulatedIX500: SCSIChannel {
                 statusReadsBeforeFailing = max(0, before - 1)
             }
             var status = [UInt8](repeating: 0, count: 0x20)
-            status[3] = sheets.isEmpty ? 0x80 : 0
-            if picksLastSheetEarly, fed > 0, sheets.count == 1 {
-                status[3] = 0x80
-                if showsPickedSheet { status[2] = 0x80 }
-            }
+            status[3] = sheets.count == (pickedSheet ? 1 : 0) ? 0x80 : 0
+            if pickedSheet && showsPickedSheet { status[2] = 0x80 }
             if sheets.isEmpty { sheets += sheetsAfterEmptyRead; sheetsAfterEmptyRead = [] }
             status[4] = buttonReads.isEmpty ? 0 : buttonReads.removeFirst()
             status[5] = 1
@@ -189,8 +193,8 @@ actor SimulatedIX500: SCSIChannel {
             return good([])
         case 0x31 where cdb[1] == 0x01:
             guard !sheets.isEmpty else { return check(SimulatedUSBScanner.sense(key: 3, code: 0x80, qualifier: 0x03)) }
-            fed += 1
             lines = sheets.removeFirst()
+            pickedSheet = picksNextSheet && !sheets.isEmpty
             var expected: [FujitsuUSB.Side: [UInt8]] = [:]
             for side in FujitsuUSB.Side.allCases {
                 let jpeg = Self.jpeg(width: window.widthPixels, height: lines, gray: side == .front ? frontGray : backGray,
@@ -203,8 +207,21 @@ actor SimulatedIX500: SCSIChannel {
             ended = []
             return good([])
         case 0x31 where cdb[1] == 0x04:
-            if !sheets.isEmpty {
+            if picksNextSheet {
+                if pickedSheet {
+                    sheets.removeFirst()
+                    pickedSheet = false
+                    halfFed += 1
+                }
+            } else if !sheets.isEmpty {
                 sheets.removeFirst()
+                ejected += 1
+            }
+            return good([])
+        case 0x31 where cdb[1] == 0x00:
+            if pickedSheet {
+                sheets.removeFirst()
+                pickedSheet = false
                 ejected += 1
             }
             return good([])

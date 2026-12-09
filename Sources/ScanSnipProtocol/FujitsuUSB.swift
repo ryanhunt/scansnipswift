@@ -86,6 +86,9 @@ extension FujitsuUSB {
         public static let feed: [UInt8] = [0x31, 0x01, 0, 0, 0, 0, 0, 0, 0, 0]
         /// OBJECT POSITION, halt: stops and ejects.
         public static let halt: [UInt8] = [0x31, 0x04, 0, 0, 0, 0, 0, 0, 0, 0]
+        /// OBJECT POSITION, discharge (action 0, named so in SANE's `fujitsu-scsi.h`): ejects the sheet in the paper
+        /// path. Sent to the iX1500 for a sheet it has already picked, which halt leaves half fed.
+        public static let discharge: [UInt8] = [0x31, 0x00, 0, 0, 0, 0, 0, 0, 0, 0]
         /// SCAN with a one-byte window list (`[0]`, the front) as its data.
         public static let scan: [UInt8] = [0x1B, 0, 0, 0, 1, 0]
         /// READ of the page's pixel size (data type 0x80), 0x20 bytes back (`PixelSize`).

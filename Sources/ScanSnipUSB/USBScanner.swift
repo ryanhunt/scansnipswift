@@ -1664,17 +1664,21 @@ public actor USBScanner {
 
     /// Ends the job. A clean end feeds once more (answered 3/80/03, no paper) and clears buffering; with paper
     /// left (the iX500's feeder, or a sheet loaded in the iX100), and after an error or cancellation, the scanner
-    /// is halted and the scan cancelled instead. All with short timeouts, since a stuck scanner would otherwise
+    /// is halted and the scan cancelled instead, a sheet the iX1500 has already picked discharged first. All with short timeouts, since a stuck scanner would otherwise
     /// hold each command for the full timeout.
     private func finish(cleanly: Bool) async {
         guard jobStarted else { return }
         jobStarted = false
         report(.finishing)
         let short = Duration.seconds(3)
-        var paperLeft = false
-        if cleanly, let status = try? await channel.run(FujitsuUSB.Command.hardwareStatus, output: [], inputLength: 0x20,
-                                                         timeout: short) {
-            paperLeft = duplexJPEG ? VENS.hopperHasPaper(status.data) == true : VENS.iX100SheetReady(status.data) == true
+        var paperLeft = false, picked = false
+        if cleanly || picksAhead,
+           let status = try? await channel.run(FujitsuUSB.Command.hardwareStatus, output: [], inputLength: 0x20,
+                                               timeout: short) {
+            // Byte 2 bit 7 on a scanner that picks ahead: a sheet already left the feeder (`waitForSheet`).
+            picked = picksAhead && status.data.count > 2 && status.data[2] & 0x80 != 0
+            paperLeft = picked
+                || (duplexJPEG ? VENS.hopperHasPaper(status.data) == true : VENS.iX100SheetReady(status.data) == true)
         }
         // A sheet put in between this read and the ending feed would still be half fed: one round trip's window.
         let endedByFeed = jobEndedByFeed
@@ -1690,6 +1694,11 @@ public actor USBScanner {
             // started to pick (2026-11-30). Halt, then cancel, as Scan's iX500 cancel does. On the iX100 this
             // leaves a loaded sheet where it was, and the next scan reads it (checked 2026-11-30, firmware 0V00;
             // sending nothing that moves paper did the same).
+            // The iX1500 picks the next sheet while reading one, and halt left that sheet stuck part-way in (firmware
+            // AB00, 2026-12-09): discharge it first.
+            if picked {
+                _ = try? await channel.run(FujitsuUSB.Command.discharge, output: [], inputLength: 0, timeout: short)
+            }
             _ = try? await channel.run(FujitsuUSB.Command.halt, output: [], inputLength: 0, timeout: short)
             _ = try? await channel.run(FujitsuUSB.Command.cancel, output: [], inputLength: 0, timeout: short)
         }
