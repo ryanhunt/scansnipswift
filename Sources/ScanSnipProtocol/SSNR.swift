@@ -563,12 +563,57 @@ public enum SSNR {
 
     // MARK: Scan settings
 
-    /// `VENS.Command.setParameters` data for the iX1500: the iX500's block (`VENS.parameterBlock`) with ScanSnap
-    /// Home's iX1500 quality byte (40) for 300 dpi, `0d` where the iX500's is `00`. Other resolutions are sent as
-    /// for the iX500 and are not yet checked on an iX1500.
+    /// `VENS.Command.setParameters` data for the iX1500. For `.automatic` and `.longPage` the scanner crops each side
+    /// to the paper (`croppingParameterBlock`); for a fixed size it is ScanSnap Home's block (`homeParameterBlock`),
+    /// which brings the whole window.
     public static func parameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
+        [.automatic, .longPage].contains(parameters.pageSize)
+            ? croppingParameterBlock(parameters) : homeParameterBlock(parameters)
+    }
+
+    /// ScanSnap Home's `D4` data for the iX1500: the iX500's block (`VENS.parameterBlock`) with Home's iX1500
+    /// quality byte (40) for 300 dpi, `0d` where the iX500's is `00`. Other resolutions are sent as for the iX500.
+    /// The scanner sends the whole window's width, grey backing beside the paper: Home crops on the computer
+    /// (2608 pixels wide at 300 dpi for every sheet, captured 2026-12-06).
+    public static func homeParameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
         var block = VENS.parameterBlock(parameters)
         if parameters.resolution == 300 { block[40] = 0x0D }
         return block
+    }
+
+    /// `D4` data that has the iX1500 crop each side to the paper, as the ScanSnap iOS app asks for it (captured
+    /// 2026-12-06, 200 dpi, automatic size and colour). With the app's block the window was the whole 8.7 in, and
+    /// the JPEGs came back 1166 × 806 and 1174 × 803 pixels for a slip; with Home's block every side is 1741 pixels
+    /// wide at 200 dpi.
+    ///
+    /// The layout is the iX100's (`VENS.iX100ParameterBlock`) with byte 1 = 3 and byte 4 the iX500's double-feed
+    /// detection. It differs from Home's block in byte 5 (1), byte 9 (`C8`), byte 10 (`80` at every resolution),
+    /// and the window descriptor's `82 0B` (Home: `81` and a quality) and `01 01 01` at 22. Which of them makes the
+    /// scanner crop is not known, so they are sent together. Two things differ from the app's block: one colour
+    /// window (the app adds a grey one, id 1, and byte 7 `C1`, for automatic colour; the iX100's app sends one
+    /// window and `80` for colour), and the height is `pageSize`'s, as in the `E9` window (the app's automatic
+    /// height is `45A4`, 14.86 in; the app sends no `E9`). Byte 13 is `80` at 600 dpi, as Home sends it.
+    public static func croppingParameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
+        precondition(parameters.isValid, "Unsupported: \(parameters.invalidReason ?? "")")
+        let dpi = UInt16(parameters.resolution)
+        var block = [UInt8](repeating: 0, count: 32)
+        block[1] = 3
+        block[2] = 1
+        block[3] = 1
+        block[4] = parameters.detectsDoubleFeed ? 0xD0 : 0x00
+        block[5] = 1
+        block[6] = 0xC1
+        block[7] = 0x80
+        block[8] = parameters.removesBlankPages ? 0xE0 : 0x80
+        block[9] = 0xC8
+        block.replaceSubrange(10...12, with: [0x80, 0x80, 0x80])
+        block[13] = dpi == 600 ? 0x80 : 0x00
+        block[31] = 0x30
+
+        let size = parameters.pageSize.size
+        var descriptor: [UInt8] = [0x00, 0x10] + VENS.bigEndian(dpi) + VENS.bigEndian(dpi) + [5, 0x82, 0x0B, 0]
+        descriptor += VENS.bigEndian(size.width) + VENS.bigEndian(size.height) + [4, 0, 0, 0, 1, 1, 1]
+        descriptor += [UInt8](repeating: 0, count: 48 - descriptor.count)
+        return block + descriptor
     }
 }

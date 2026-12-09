@@ -247,9 +247,48 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
 @Suite struct SSNRScanSettingsTests {
     /// ScanSnap Home's `D4` data for a scan from the iX1500's panel (colour, 300 dpi, automatic size), 2026-12-06.
     @Test func parameterBlockMatchesHome() {
-        #expect(SSNR.parameterBlock(VENS.ScanParameters()) == bytes("""
+        #expect(SSNR.homeParameterBlock(VENS.ScanParameters()) == bytes("""
             00030101d000c1808080908080000000000000000000000000000000000000300010012c012c05810d00000028d0000044dc040000000000000000000000000000000000000000000000000000000000
             """))
+    }
+
+    /// The default (colour, 300 dpi, automatic size, double-feed detection) has the scanner crop, worked out by hand
+    /// from the iOS app's block.
+    @Test func croppingBlockByHand() {
+        var expected = [UInt8](repeating: 0, count: 80)
+        expected.replaceSubrange(0..<14, with: [0, 3, 1, 1, 0xD0, 1, 0xC1, 0x80, 0x80, 0xC8, 0x80, 0x80, 0x80, 0])
+        expected[31] = 0x30
+        expected.replaceSubrange(32..<57, with: [0x00, 0x10, 0x01, 0x2C, 0x01, 0x2C, 5, 0x82, 0x0B, 0,
+                                                 0, 0, 0x28, 0xD0, 0, 0, 0x44, 0xDC, 4, 0, 0, 0, 1, 1, 1])
+        #expect(SSNR.croppingParameterBlock(VENS.ScanParameters()) == expected)
+        #expect(SSNR.parameterBlock(VENS.ScanParameters()) == expected)
+    }
+
+    /// The ScanSnap iOS app's `D4` data for the iX1500 (200 dpi, automatic size and colour, 2026-12-06), whose
+    /// JPEGs came back cropped to the slip. Ours differs only in byte 7 and the grey window (automatic colour) and the
+    /// height (the app's `45A4`, ours `44DC` as in `E9`).
+    @Test func croppingBlockFollowsTheApp() {
+        let app = bytes("""
+            00030101d001c1c180c880808000000000000000000000000000000000000030\
+            001000c800c805820b00000028d0000045a4040000000101010000000000000000000000000000000000000000000000\
+            011000c800c802820b00000028d0000045a4040000000101010000000000000000000000000000000000000000000000
+            """)
+        #expect(app.count == 128)
+        let ours = SSNR.croppingParameterBlock(.init(resolution: 200))
+        #expect(ours.count == 80)
+        #expect(ours.indices.filter { ours[$0] != app[$0] } == [7, 48, 49])
+    }
+
+    @Test func croppingForAutomaticAndLongPageOnly() {
+        let long = SSNR.parameterBlock(.init(resolution: 150, pageSize: .longPage, detectsDoubleFeed: false))
+        #expect(Array(long[2...5]) == [1, 1, 0, 1])
+        #expect(Array(long[38...40]) == [5, 0x82, 0x0B])
+        #expect(Array(long[42..<50]) == [0, 0, 0x28, 0xD0, 0, 0, 0x9F, 0x44])
+        #expect(SSNR.parameterBlock(.init(pageSize: .a4)) == SSNR.homeParameterBlock(.init(pageSize: .a4)))
+        #expect(SSNR.parameterBlock(.init(pageSize: .a4))[5] == 0)
+        let fine = SSNR.croppingParameterBlock(.init(resolution: 600, removesBlankPages: false))
+        #expect(Array(fine[8...13]) == [0x80, 0xC8, 0x80, 0x80, 0x80, 0x80])
+        #expect(SSNR.croppingParameterBlock(.init(resolution: 150, removesBlankPages: true))[8] == 0xE0)
     }
 
     /// Home's `E9` data was the iX500's for the same settings.
