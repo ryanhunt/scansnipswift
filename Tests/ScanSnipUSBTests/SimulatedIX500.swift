@@ -28,8 +28,6 @@ actor SimulatedIX500: SCSIChannel {
     private(set) var dataOut: [[UInt8]] = []
     /// Sheets halt or discharge threw out unscanned.
     private(set) var ejected = 0
-    /// Picked sheets a halt left stuck part-way in, as on the iX1500 (2026-12-09); the user has to open the cover.
-    private(set) var halfFed = 0
     /// Each sheet's JPEGs as a client should get them back (with the sheet's real height).
     private(set) var expectedJPEGs: [[FujitsuUSB.Side: [UInt8]]] = []
     private var pendingSense: [UInt8]?
@@ -79,12 +77,16 @@ actor SimulatedIX500: SCSIChannel {
     private var lines = 0
     /// Picks the next sheet while reading one, as the iX1500 does (on an iPad 2026-12-06, on a Mac 2026-12-09): the
     /// picked sheet has left the feeder sensor, which reads empty once no other is left, and byte 2 bit 7 marks it
-    /// when `showsPickedSheet`. The next feed scans it. Halt leaves it half fed (2026-12-09); discharge (OBJECT
-    /// POSITION 0) ejects it.
+    /// when `showsPickedSheet`. The next feed scans it. Halt ejects it but drags the next sheet part-way in (byte 2
+    /// still set, a jam on the panel); a load then does nothing, and discharge (OBJECT POSITION 0) after a load ejects
+    /// that sheet and drags in the next (firmware AB00, 2026-12-09). Discharge without a load did nothing.
     var picksNextSheet = false
     var showsPickedSheet = true
     /// The first of `sheets` has been picked.
     private var pickedSheet = false
+    /// The picked sheet was dragged in by an eject: stuck part-way, the user would have to open the cover.
+    private(set) var jammed = false
+    private var jammedSheetLoaded = false
 
     func setPicking(nextSheet: Bool, showsPickedSheet: Bool) {
         picksNextSheet = nextSheet
@@ -164,7 +166,8 @@ actor SimulatedIX500: SCSIChannel {
                 statusReadsBeforeFailing = max(0, before - 1)
             }
             var status = [UInt8](repeating: 0, count: 0x20)
-            status[3] = sheets.count == (pickedSheet ? 1 : 0) ? 0x80 : 0
+            // A dragged sheet still covers the feeder sensor: the last one alone read `00 00 80 00`.
+            status[3] = sheets.count == (pickedSheet && !jammed ? 1 : 0) ? 0x80 : 0
             if pickedSheet && showsPickedSheet { status[2] = 0x80 }
             if sheets.isEmpty { sheets += sheetsAfterEmptyRead; sheetsAfterEmptyRead = [] }
             status[4] = buttonReads.isEmpty ? 0 : buttonReads.removeFirst()
@@ -191,6 +194,9 @@ actor SimulatedIX500: SCSIChannel {
             windowLengths.append(length)
             window = FujitsuUSB.DuplexJPEGWindow(resolution: resolution, longPage: length > 20000)
             return good([])
+        case 0x31 where cdb[1] == 0x01 && jammed:
+            jammedSheetLoaded = true
+            return good([])
         case 0x31 where cdb[1] == 0x01:
             guard !sheets.isEmpty else { return check(SimulatedUSBScanner.sense(key: 3, code: 0x80, qualifier: 0x03)) }
             lines = sheets.removeFirst()
@@ -208,22 +214,14 @@ actor SimulatedIX500: SCSIChannel {
             return good([])
         case 0x31 where cdb[1] == 0x04:
             if picksNextSheet {
-                if pickedSheet {
-                    sheets.removeFirst()
-                    pickedSheet = false
-                    halfFed += 1
-                }
+                if pickedSheet && !jammed { ejectPickedSheet() }
             } else if !sheets.isEmpty {
                 sheets.removeFirst()
                 ejected += 1
             }
             return good([])
         case 0x31 where cdb[1] == 0x00:
-            if pickedSheet {
-                sheets.removeFirst()
-                pickedSheet = false
-                ejected += 1
-            }
+            if jammed && jammedSheetLoaded { ejectPickedSheet() }
             return good([])
         case 0x28 where cdb[2] == 0x80:
             let size = (shortPageSize ? [window.widthPixels, lines]
@@ -258,6 +256,15 @@ actor SimulatedIX500: SCSIChannel {
     }
 
     func close() async {}
+
+    /// Ejects the picked sheet, dragging the next part-way in.
+    private func ejectPickedSheet() {
+        sheets.removeFirst()
+        ejected += 1
+        pickedSheet = !sheets.isEmpty
+        jammed = pickedSheet
+        jammedSheetLoaded = false
+    }
 
     private func good(_ data: [UInt8]) -> SCSIResult {
         SCSIResult(data: data, status: SimulatedUSBScanner.status(FujitsuUSB.StatusPacket.good))
