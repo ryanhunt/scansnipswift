@@ -580,6 +580,12 @@ labelled sheets and `--sheets 1` (2026-12-10): sheet 1 scanned, then halt, cance
 (0.97 s and 0.90 s), sheets 2 to 4 out cleanly with no jam, and the status read `00 00 00 80`. No way is known to keep the rest in the feeder, as the
 iX500 does. What ScanSnap Home sends to stop partway is not known.
 
+After that end the panel stayed on its scanning screen (a spinner and the sheet count), as it had after the iPad's
+lost-sheet scan (2026-12-06) until a later scan ended cleanly. MODE SELECT page `2C` `05`, which Home sends once a job
+is over, cleared it at once (2026-12-10; `C2` byte 16 read `80` before and after). `USBScanner` now sends it at the end
+of a job that ended with halt and cancel on a scanner with a touch panel. A clean end (the last feed answered 3/80/03)
+needs none.
+
 ## A USB cable keeps the one-button screen away (2026-12-09)
 
 With the iX1500's USB cable plugged into a Mac (no program holding it), a Wi-Fi mode-1 registration was accepted

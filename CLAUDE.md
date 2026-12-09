@@ -301,13 +301,15 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   panel's user: a `0x0110` with `conn_user.select` changed was refused (0.2 s), so only the panel chooses.
 - **iX1500 over USB: it picks the next sheet while reading one** (iPad, 2026-12-06): after the second of three sheets
   the feeder bit read empty with byte 2 bit 7 set (`00 00 80 80`, a sheet already picked), and the feed that ends the
-  job pushed the third out unscanned; the panel then stayed on its scanning screen until a later scan ended cleanly.
+  job pushed the third out unscanned; the panel then stayed on its scanning screen until a later scan ended cleanly
+  (page `2C` `05` clears it, below).
   `USBScanner` takes byte 2 bit 7 as paper on the iX1500 and feeds once more before ending (3/80/03 means none). On a
   Mac the same stack had come through, by timing: test stacks of three or more on each host.
   **Stopping early drags in the next sheet** (Mac, 2026-12-09): halt and cancel eject the picked sheet, as on the
   iX500, but drag the next part-way in (a jam on the panel, byte 2 bit 7 still set). Discharge (`31 00`) alone moved
   nothing; load (`31 01`) then discharge ejects it and drags in the next. `USBScanner` repeats that until byte 2
   clears, so a stop empties the feeder unscanned. It looked like a jam until the sheets were labelled: label them.
+  Such an end left the panel on its scanning screen; MODE SELECT page `2C` `05` (Home's "job over") clears it (2026-12-10).
 - **iX1500: the scanner keeps only the chosen panel user's profiles** (2026-12-06). Choosing another user on the
   panel empties the list until that user's host writes its profiles, which needs the pairing registration (`0x11`
   flag 5, `0x0110`, flag 0; a plain write is refused). A tile written once is gone after the next switch; it looked
