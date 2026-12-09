@@ -125,7 +125,9 @@ On the iX500 each sheet gives two pages, front then back (`page.side`, `page.she
 the backs). Colour pages are JPEG files (`page.format == .jpeg`), compressed by the scanner as for ScanSnap Home;
 grey and black and white are made on the device from them. Pages come out upright over USB. Stopping before the
 feeder is empty (`maximumSheets`, `stopAfterCurrentSheet()`) ejects the next sheet unscanned, since the scanner
-has already started to pick it (checked 2026-11-30).
+has already started to pick it (checked 2026-11-30). On the iX1500 each sheet ejected drags the next part-way in,
+so a stop ejects every sheet left in the feeder, unscanned, about a second each (checked 2026-12-09): load only
+the sheets to scan.
 
 An iX100 in ScanSnap Cloud mode (its Scan button purple) refuses to feed over USB until a computer ends its wait
 for the cloud. `scan` does that first, as ScanSnap Home does (checked on an iX100, 2026-11-29), and puts the
@@ -376,7 +378,7 @@ timeout:)` (10 s at one address); `BroadcastBrowser().browse(timeout:)` (5 s).
 | `grayFromScanner` | true | Ask the scanner for grey (a third of colour's data); the iX500 always sends colour. |
 | `model` | nil | Picks the command sequence; nil reads it from INQUIRY. |
 | `includeBacks` | true | iX500: return each sheet's back after its front. |
-| `maximumSheets` | nil | End after this many sheets (the iX500 ejects one it had started to pick). |
+| `maximumSheets` | nil | End after this many sheets (the iX500 ejects one it had started to pick; the iX1500 ejects every sheet left). |
 | `commandTimeout` | 10 s | An ordinary command. |
 | `readTimeout` | 30 s | One image read (the first waits while the sheet feeds). |
 | `firstSheetTimeout`, `nextSheetTimeout` | 180 s, 10 s | As over Wi-Fi. |
