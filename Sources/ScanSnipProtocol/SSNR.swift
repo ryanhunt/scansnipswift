@@ -563,11 +563,11 @@ public enum SSNR {
 
     // MARK: Scan settings
 
-    /// `VENS.Command.setParameters` data for the iX1500. For `.automatic` and `.longPage` the scanner crops each side
-    /// to the paper (`croppingParameterBlock`); for a fixed size it is ScanSnap Home's block (`homeParameterBlock`),
-    /// which brings the whole window.
+    /// `VENS.Command.setParameters` data for the iX1500. For `.automatic` and `.longPage` with `cropsToPaper` (the
+    /// default) the scanner crops each side to the paper (`croppingParameterBlock`); otherwise it is ScanSnap Home's
+    /// block (`homeParameterBlock`), which brings the whole window.
     public static func parameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
-        [.automatic, .longPage].contains(parameters.pageSize)
+        parameters.cropsToPaper && [.automatic, .longPage].contains(parameters.pageSize)
             ? croppingParameterBlock(parameters) : homeParameterBlock(parameters)
     }
 

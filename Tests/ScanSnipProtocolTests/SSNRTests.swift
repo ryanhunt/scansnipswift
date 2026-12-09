@@ -286,6 +286,11 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         #expect(Array(long[42..<50]) == [0, 0, 0x28, 0xD0, 0, 0, 0x9F, 0x44])
         #expect(SSNR.parameterBlock(.init(pageSize: .a4)) == SSNR.homeParameterBlock(.init(pageSize: .a4)))
         #expect(SSNR.parameterBlock(.init(pageSize: .a4))[5] == 0)
+        for size in [VENS.PageSize.automatic, .longPage] {
+            let whole = VENS.ScanParameters(pageSize: size, cropsToPaper: false)
+            #expect(SSNR.parameterBlock(whole) == SSNR.homeParameterBlock(whole))
+        }
+        #expect(VENS.ScanParameters().cropsToPaper)
         let fine = SSNR.croppingParameterBlock(.init(resolution: 600, removesBlankPages: false))
         #expect(Array(fine[8...13]) == [0x80, 0xC8, 0x80, 0x80, 0x80, 0x80])
         #expect(SSNR.croppingParameterBlock(.init(resolution: 150, removesBlankPages: true))[8] == 0xE0)
