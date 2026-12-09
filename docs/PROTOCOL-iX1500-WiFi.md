@@ -534,6 +534,47 @@ panel user `IX1500Scanner` had added over Wi-Fi (`scansnip usb panel`, then `usb
   user. The chosen user and its tile stayed. The announce and `0x0410` named the user being removed, and both were
   answered.
 
+## Cropping to the paper on the scanner (2026-12-09)
+
+ScanSnap Home's iX1500 blocks bring the whole window's width over Wi-Fi and USB (2608 pixels at 300 dpi, grey backing
+beside the paper); Home crops on the computer. The scanner can crop itself:
+
+- **Over Wi-Fi**, the ScanSnap iOS app's `D4` block (from the app capture above, 200 dpi, automatic size and colour) is
+  the iX100's layout with byte 1 = 3: byte 5 = 1, `C8` at 9, `80` at 10, and each window `.. 05 82 0B 00 ..` with
+  `01 01 01` at 22. Its JPEGs came back 1166 × 806 and 1174 × 803 with a full-width window. Which byte does it is not
+  known; `SSNR.croppingParameterBlock` sends them together with one colour window. Checked from a Mac (one-button
+  mode, 300 dpi, long page, 2026-12-09): a slip came back 1720 × 1215 and 1722 × 1213 from an 863 mm window 2608
+  pixels wide, and the job ended cleanly. The image information then had more than the iX500's layout: `0A30 27D0`
+  (window), `06C0 04C0` (the sheet, 1728 × 1216), then `01 00`, the resolution twice (`012C`), and `06BA 04BD`, the
+  back's JPEG size (1722 × 1213). The front came back rotated 180° from the same sheet's USB scan; whether the block
+  turns on automatic rotation or the sheet was loaded the other way round is not known.
+- **Over USB**, MODE SELECT page `3C` (offsets from the page code, as SANE's `fujitsu-scsi.h` names them; facts only):
+  2 bit 7 automatic width, 3 bit 7 automatic length (Home sets this one), 4 bit 7 deskew, 5 bits 7-6 overscan (`11`
+  on, `10` off). Home sends `00 80 00 C0` (overscan on). With `80 80 80 80` the page-size read gave the sheet's width
+  (`06 C8`, `06 A0`, `06 C0` of `0A 30` at 300 dpi) and each JPEG came back that wide, within a few pixels, front and
+  back, three sheets (firmware AB00). The limits page's hybrid crop and deskew bit (`F0` byte `0x59` bit 3) is clear
+  on this scanner, so it says nothing either way.
+- **Never automatic width with overscan on** (`80 80 00 C0`): the first READ waited 33.6 s and failed
+  (`0xE00002D6`), and so did every command after it, a new IOUSBHost session included, until the scanner was turned
+  off and on.
+
+## Stopping early over USB leaves a picked sheet half-fed (2026-12-09)
+
+`USBScanner` with `maximumSheets` 1 (`scansnip usb scan --sheets 1`) and more sheets in the feeder: after the first
+sheet the hardware status read `00 00 80 00` (byte 2 bit 7, the next sheet already picked), and the early end, OBJECT
+POSITION halt (`31 04`) then `F1 04`, left that sheet stuck part-way in; the panel showed it stuck until the cover was
+opened. The same end ejects the picked sheet on the iX500 (2026-11-30). Not tried: OBJECT POSITION with action 0, which
+SANE's `fujitsu-scsi.h` names discharge (eject); or feeding the picked sheet through and dropping its images. Until one
+is checked on hardware, an app should load only the sheets it means to scan on an iX1500 over USB.
+
+## A USB cable keeps the one-button screen away (2026-12-09)
+
+With the iX1500's USB cable plugged into a Mac (no program holding it), a Wi-Fi mode-1 registration was accepted
+(`01000000`) but the panel stayed on the chosen user's "The device is not responding", `C2` byte 16 `80` instead of
+`c0`, and Scan never reached the registered host (twice). With the cable unplugged the same registration brought the
+one-button screen (`c0`) and the press arrived at once. Repeated `0x12` notices (kind 18) came while the cable was in;
+what they mean is not known.
+
 ## Open questions
 
 1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.

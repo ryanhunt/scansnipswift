@@ -196,7 +196,9 @@ Things worth knowing (details in [docs/PROTOCOL-iX500-WiFi.md](PROTOCOL-iX500-Wi
   16-byte greeting arrives, or the iX100 closes the connection without answering.
 - **Sessions expire.** Send a heartbeat probe (`VENS.heartbeatFlag`) at least every 10 seconds, or the
   scanner drops the session about 40 seconds after registering. `VENS.ControlCommand.release` ends it.
-- **The iX500 always scans colour, both sides.** Grey, single-sided output and cropping are done on the host.
+- **The iX500 always scans colour, both sides.** Grey and single-sided output are done on the host, and so is
+  cropping on the iX500 for now: neither Wi-Fi nor USB has been checked with a crop setting (see "Cropping to the
+  paper" below).
   So is blank-page removal in ScanSnap Home, which sends the same USB commands with it on or off; over Wi-Fi the
   scanner can drop blank sides itself (`ScanParameters.removesBlankPages`, off by default): a receipt's blank back
   is dropped and its front kept (checked 2026-11-30). Pages came upright over Wi-Fi and USB with the sheet loaded top edge first (ScanSnack's
@@ -273,6 +275,22 @@ for try await event in await IX1500Scanner(transport: transport, configuration: 
 `stopAfterCurrentSheet()` ends a scan once the sheet being read is done (both its sides come back and the job is
 ended), for an iOS app about to run out of background time; standing by goes on (checked from an iPhone in the
 background, 2026-12-06).
+
+### Cropping to the paper
+
+By default the iX1500 crops each side to the paper itself, so pages arrive without the grey backing beside them:
+
+| Path | Setting | Checked |
+|---|---|---|
+| Wi-Fi (`IX1500Scanner`) | `VENS.ScanParameters.cropsToPaper`, at `.automatic` and `.longPage` size (`SSNR.parameterBlock`) | a sheet at 300 dpi, long page, one-button mode, 2026-12-09 |
+| USB (`USBScanner`) | `USBScanner.Configuration.cropsToPaper` (`FujitsuUSB.DuplexJPEGWindow.croppingModePages`) | three sheets at 300 dpi, 2026-12-09 |
+
+Turn it off to get the whole window's width, as ScanSnap Home asks for it (Home crops on the computer). A fixed page
+size (A4, Letter and so on) is never cropped. The iX100 crops at its automatic page size over Wi-Fi
+(`VENS.IX100ScanParameters`). The iX500 (Wi-Fi and USB) and the iX100 over USB are not yet checked with a crop setting
+and get Home's whole width whatever `cropsToPaper` says (`ScanSnapModel.cropsToPaperOverUSB`). Over USB, the
+automatic-width bit with Home's overscan left on hung an iX1500 until it was turned off and on; the library never
+sends that.
 
 Every scan asks for a long page (863 mm, `PageSize.longPage`): with the automatic size the iX1500 stops a longer
 sheet, such as a receipt, with a jam rather than cutting it. Holding a tile's Scan for 3 s or more (the button turns

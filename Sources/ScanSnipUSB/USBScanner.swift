@@ -43,10 +43,16 @@ public actor USBScanner {
         /// On a duplex scanner (the iX500 and iX1500), return the back of each sheet too, as a page after the front. It
         /// scans both sides either way; false drops the backs.
         public var includeBacks = true
+        /// Have the scanner crop each side to the paper, leaving out the grey backing beside it. On by default; off,
+        /// a side has the whole window's width, as ScanSnap Home asks for it. Only on models that do it
+        /// (`ScanSnapModel.cropsToPaperOverUSB`: the iX1500); the iX500 and iX100 are not yet checked and are sent
+        /// Home's setup either way.
+        public var cropsToPaper = true
         /// End the scan after this many sheets; nil scans until none is left. On the iX500 a sheet left in the
         /// feeder may already have started to feed: the scan ends with halt and cancel, which ejects it unscanned
         /// (checked 2026-11-30). On the iX100 a sheet already loaded stays loaded, and the next scan reads it
-        /// (checked 2026-11-30).
+        /// (checked 2026-11-30). **On the iX1500 the same halt and cancel left a picked sheet half-fed** (2026-12-09,
+        /// hardware status `00 00 80 00` at the end): the person had to open the cover. Load only the sheets to scan.
         public var maximumSheets: Int?
         /// How long to wait for an ordinary command.
         public var commandTimeout: Duration = .seconds(10)
@@ -196,6 +202,8 @@ public actor USBScanner {
     /// Whether the scanner picks the next sheet while reading one, so its feeder can read empty with a sheet still to
     /// scan (the iX1500 over USB, 2026-12-06).
     private var picksAhead = false
+    /// Whether this scan asks the scanner to crop to the paper: `Configuration.cropsToPaper` on a model that does it.
+    private var cropsOnScanner = false
     /// The job already ended with a feed answered 3/80/03, so `finish` sends no other.
     private var jobEndedByFeed = false
     /// Whether `Progress.untestedModel` has been reported.
@@ -826,6 +834,7 @@ public actor USBScanner {
             let model = try await usbModel()
             duplexJPEG = Self.takesDuplexJPEG(model)
             picksAhead = model?.picksNextSheetEarly == true
+            cropsOnScanner = configuration.cropsToPaper && model?.cropsToPaperOverUSB == true
             try await endCloudWaiting()
             try await scanSheets(firstSheetTimeout: configuration.firstSheetTimeout,
                                  nextSheetTimeout: configuration.nextSheetTimeout, longPage: false) {
@@ -940,6 +949,7 @@ public actor USBScanner {
             }
             duplexJPEG = try await scansDuplexJPEG()
             picksAhead = false
+            cropsOnScanner = false
             try await endCloudWaiting()
             continuation.yield(.standingBy)
             lastStatus = []
@@ -1184,6 +1194,7 @@ public actor USBScanner {
         try checkPanelColors(user)
         duplexJPEG = Self.takesDuplexJPEG(model)
         picksAhead = model.picksNextSheetEarly
+        cropsOnScanner = configuration.cropsToPaper && model.cropsToPaperOverUSB
         let hostID = SSNR.hostID(mac: user.identity.mac)
         do {
             try await connectPanel(user, reconnecting: false, continuation)
@@ -1695,7 +1706,8 @@ public actor USBScanner {
     /// WINDOW, a feed, SCAN for both sides, and reads of both sides until each ends.
     private func scanDuplexSheets(firstSheetTimeout: Duration, nextSheetTimeout: Duration, longPage: Bool,
                                   _ yield: (Page) -> Void) async throws {
-        let window = FujitsuUSB.DuplexJPEGWindow(resolution: configuration.resolution, longPage: longPage)
+        let window = FujitsuUSB.DuplexJPEGWindow(resolution: configuration.resolution, longPage: longPage,
+                                                 cropsToPaper: cropsOnScanner)
         var sheet = 0, index = 0
         while !stopRequested, sheet < configuration.maximumSheets ?? .max {
             let timeout = sheet == 0 ? firstSheetTimeout : nextSheetTimeout
@@ -1713,7 +1725,7 @@ public actor USBScanner {
                 let preRead = window.preReadData
                 try await command("pre-read setup", FujitsuUSB.Command.sendDiagnostic(length: preRead.count), output: preRead)
                 try await command("TEST UNIT READY", FujitsuUSB.Command.testUnitReady)
-                for page in FujitsuUSB.DuplexJPEGWindow.modePages {
+                for page in window.modePagesToSend {
                     try await command("MODE SELECT", FujitsuUSB.Command.modeSelect(length: page.count), output: page)
                 }
             }

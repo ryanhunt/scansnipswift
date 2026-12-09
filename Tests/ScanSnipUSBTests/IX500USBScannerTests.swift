@@ -172,6 +172,34 @@ extension IX500USBScannerTests {
     }
 }
 
+/// The iX1500 crops each side to the paper over USB when page `3C` asks for it (2026-12-09); the iX500 is sent Home's
+/// pages until it is checked.
+extension IX500USBScannerTests {
+    private func modePagesSent(product: String, model: ScanSnapModel?, crops: Bool? = nil) async throws -> [[UInt8]] {
+        let device = SimulatedIX500(sheets: [10], product: product, revision: "AB00")
+        var configuration = configuration()
+        configuration.model = model
+        if let crops { configuration.cropsToPaper = crops }
+        _ = try await pages(USBScanner(channel: device, configuration: configuration))
+        return await device.dataOut.filter { $0.count >= 6 && $0[0..<4] == [0, 0, 0, 0] && (0x34...0x3C).contains($0[4]) }
+    }
+
+    @Test func anIX1500CropsByDefault() async throws {
+        #expect(USBScanner.Configuration().cropsToPaper)
+        #expect(try await modePagesSent(product: "ScanSnap iX1500", model: .iX1500) == FujitsuUSB.DuplexJPEGWindow.croppingModePages)
+        #expect(try await modePagesSent(product: "ScanSnap iX1500", model: nil) == FujitsuUSB.DuplexJPEGWindow.croppingModePages)
+    }
+
+    @Test func cropsToPaperOffSendsHomesPages() async throws {
+        #expect(try await modePagesSent(product: "ScanSnap iX1500", model: .iX1500, crops: false)
+            == FujitsuUSB.DuplexJPEGWindow.modePages)
+    }
+
+    @Test func anIX500IsSentHomesPages() async throws {
+        #expect(try await modePagesSent(product: "ScanSnap iX500", model: .iX500) == FujitsuUSB.DuplexJPEGWindow.modePages)
+    }
+}
+
 /// The iX1500 picks the next sheet while reading one, so its feeder reads empty with a sheet still to scan: on an iPad
 /// (2026-12-06) the third of three sheets was pushed out unscanned by the feed that ended the job.
 extension IX500USBScannerTests {
