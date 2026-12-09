@@ -79,6 +79,29 @@ import Testing
         ])
     }
 
+    /// Page `3C` with automatic width, automatic length, deskew and overscan off (SANE's offsets, from the page code);
+    /// the other five pages are Home's.
+    @Test func croppingModePages() {
+        let cropping = FujitsuUSB.DuplexJPEGWindow.croppingModePages
+        #expect(cropping[0] == hex("00 00 00 00 3c 06 80 80 80 80 00 00"))
+        #expect(Array(cropping.dropFirst()) == Array(FujitsuUSB.DuplexJPEGWindow.modePages.dropFirst()))
+        #expect(FujitsuUSB.DuplexJPEGWindow(resolution: 300, cropsToPaper: true).modePagesToSend == cropping)
+        #expect(FujitsuUSB.DuplexJPEGWindow(resolution: 300).modePagesToSend == FujitsuUSB.DuplexJPEGWindow.modePages)
+        // Automatic width with overscan on hung an iX1500: wherever width is on, overscan (byte 5 bits 7-6, at 9 here)
+        // must be off (10).
+        for pages in [cropping, FujitsuUSB.DuplexJPEGWindow.modePages] {
+            let auto = pages[0]
+            #expect(auto[4] == 0x3C)
+            if auto[6] & 0x80 != 0 { #expect(auto[9] >> 6 == 0b10) }
+        }
+    }
+
+    @Test func onlyTheIX1500CropsOverUSB() {
+        #expect(ScanSnapModel.iX1500.cropsToPaperOverUSB)
+        #expect(!ScanSnapModel.iX500.cropsToPaperOverUSB)
+        #expect(!ScanSnapModel.iX100.cropsToPaperOverUSB)
+    }
+
     @Test func commands() {
         #expect(FujitsuUSB.Command.readImage(side: .back, length: 0x10000) == hex("28 00 00 00 00 80 01 00 00 00"))
         #expect(FujitsuUSB.Command.readImage(side: .front, length: 0xFFEE) == hex("28 00 00 00 00 00 00 ff ee 00"))

@@ -40,13 +40,18 @@ extension FujitsuUSB {
         /// A window up to 863 mm long instead of 14.86 in, for a long page (the Scan button held). The scanner
         /// still ends each side at the sheet's real length.
         public let longPage: Bool
+        /// Whether the scanner crops each side to the paper (`croppingModePages`) instead of sending the whole
+        /// window's width (`modePages`, Home's). Off by default here, as Home sends it; `USBScanner` turns it on for
+        /// models with `ScanSnapModel.cropsToPaperOverUSB`.
+        public let cropsToPaper: Bool
 
         /// `quality` defaults to `fine` up to 300 dpi and `standard` at 600 dpi.
-        public init(resolution: Int, quality: Quality? = nil, longPage: Bool = false) {
+        public init(resolution: Int, quality: Quality? = nil, longPage: Bool = false, cropsToPaper: Bool = false) {
             precondition([150, 200, 300, 600].contains(resolution), "Resolution is 150, 200, 300 or 600")
             self.resolution = resolution
             self.quality = quality ?? (resolution >= 600 ? .standard : .fine)
             self.longPage = longPage
+            self.cropsToPaper = cropsToPaper
         }
 
         /// Pixels across: the widest window at this resolution, rounded down to a multiple of 8 (5224 at 600 dpi,
@@ -76,6 +81,20 @@ extension FujitsuUSB {
             Window.modePage(0x34, [0, 0, 0, 0, 0, 0]),
             Window.modePage(0x35, [0x01, 0x81, 0, 0, 0, 0]),
         ]
+
+        /// Home's pages with page `3C` asking the scanner to crop each side to the paper: automatic width (byte 2
+        /// bit 7), automatic length (byte 3 bit 7), deskew (byte 4 bit 7) and overscan off (byte 5 bits 7-6 `10`;
+        /// Home's `11` is on). Offsets count from the page code, as SANE's `fujitsu-scsi.h` names these fields (facts
+        /// only; its automatic-length bit is the one Home sets). On an iX1500 (firmware AB00, 2026-12-09) the
+        /// page size read then gave the sheet's width (1736 and 1696 of a 2608-pixel window at 300 dpi) and each JPEG
+        /// came back that wide, with no backing beside the paper, twice. **Automatic width with overscan left on
+        /// hung the scanner**: the first READ timed out after 33 s and every command after it failed until the
+        /// scanner was turned off and on. Never send one without the other.
+        public static let croppingModePages: [[UInt8]] =
+            [Window.modePage(0x3C, [0x80, 0x80, 0x80, 0x80, 0, 0])] + modePages.dropFirst()
+
+        /// The MODE SELECT data this window sends: `croppingModePages` or `modePages`.
+        public var modePagesToSend: [[UInt8]] { cropsToPaper ? Self.croppingModePages : Self.modePages }
 
         /// SET WINDOW's data: an 8-byte header (descriptor length 64 at byte 7), then a 64-byte descriptor for each
         /// side, identifier 0 and then 0x80. Each has the resolution at 2 and 4, the width at 0x0E and the length
