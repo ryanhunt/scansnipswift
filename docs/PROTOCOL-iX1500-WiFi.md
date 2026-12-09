@@ -577,7 +577,7 @@ the third part-way in: the panel showed a jam and the status stayed `00 00 80 00
 `USBScanner` now follows halt and cancel with load then discharge while byte 2 bit 7 is set (at most 60 times): every
 sheet left in the feeder comes out unscanned, about a second each, and none is left half fed. Checked with four
 labelled sheets and `--sheets 1` (2026-12-10): sheet 1 scanned, then halt, cancel and two rounds of load and discharge
-(0.97 s and 0.90 s), and the status read `00 00 00 80`. No way is known to keep the rest in the feeder, as the
+(0.97 s and 0.90 s), sheets 2 to 4 out cleanly with no jam, and the status read `00 00 00 80`. No way is known to keep the rest in the feeder, as the
 iX500 does. What ScanSnap Home sends to stop partway is not known.
 
 ## A USB cable keeps the one-button screen away (2026-12-09)
