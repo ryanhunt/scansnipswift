@@ -142,7 +142,11 @@ actor SimulatedS1500: SCSIChannel {
     private func samples(_ rgb: [UInt8], lines: Int) -> [UInt8] {
         let inverted = rgb.map { 255 - $0 }
         guard composition == .color else {
-            let gray = UInt8((Int(rgb[0]) * 299 + Int(rgb[1]) * 587 + Int(rgb[2]) * 114) / 1000)
+            // Split up: as one expression it timed out the type checker on CI.
+            let red: Int = Int(rgb[0]) * 299
+            let green: Int = Int(rgb[1]) * 587
+            let blue: Int = Int(rgb[2]) * 114
+            let gray = UInt8((red + green + blue) / 1000)
             return [UInt8](repeating: 255 - gray, count: windowWidth * lines)
         }
         var line: [UInt8]
