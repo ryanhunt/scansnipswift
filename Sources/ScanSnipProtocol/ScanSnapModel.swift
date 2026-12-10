@@ -73,6 +73,10 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
     /// a sheet still to scan (hardware status byte 2 bit 7 then marks the picked sheet). Seen on the iX1500
     /// (2026-12-06); assumed for its untested siblings.
     public let picksNextSheetEarly: Bool
+    /// Whether the scanner crops each side to the paper over USB when asked (`FujitsuUSB.DuplexJPEGWindow.cropsToPaper`,
+    /// `USBScanner.Configuration.cropsToPaper`). Only models where it was seen on hardware: the iX1500 (2026-12-09).
+    /// Elsewhere `USBScanner` sends ScanSnap Home's setup, which brings the whole window's width.
+    public let cropsToPaperOverUSB: Bool
     /// Whether the maintainers have run it on hardware.
     public let hardwareCheck: HardwareCheck
 
@@ -95,7 +99,7 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
     init(name: String, vendorID: UInt16 = usbVendorID, usbProductIDs: [UInt16], duplex: Bool, sheetFeeder: Bool,
          touchPanel: Bool = false, wiFi: WiFiProtocol?, resolutions: [Int] = [150, 200, 300, 600],
          rollerSetReplacementSheets: Int? = nil, usbSequence: USBSequence?, picksNextSheetEarly: Bool = false,
-         hardwareCheck: HardwareCheck) {
+         cropsToPaperOverUSB: Bool = false, hardwareCheck: HardwareCheck) {
         self.name = name
         self.vendorID = vendorID
         self.usbProductIDs = usbProductIDs
@@ -107,6 +111,7 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         self.rollerSetReplacementSheets = rollerSetReplacementSheets
         self.usbSequence = usbSequence
         self.picksNextSheetEarly = picksNextSheetEarly
+        self.cropsToPaperOverUSB = cropsToPaperOverUSB
         self.hardwareCheck = hardwareCheck
     }
 
@@ -154,6 +159,7 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         wiFi: .ssnr,
         usbSequence: .duplexJPEG,
         picksNextSheetEarly: true,
+        cropsToPaperOverUSB: true,
         hardwareCheck: .checked
     )
 

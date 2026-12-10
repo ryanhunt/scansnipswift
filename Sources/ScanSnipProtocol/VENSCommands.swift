@@ -107,7 +107,7 @@ extension VENS {
 
     /// Page sizes in 1/1200 inch, as ScanSnap Home sends them.
     public enum PageSize: Sendable, Hashable, CaseIterable {
-        /// Detect the page size (the scanner scans the whole area; crop on the host).
+        /// Detect the page's length. Whether the width is cropped to the paper too: `ScanParameters.cropsToPaper`.
         case automatic
         case a4, letter, legal, b5, a5, b6
         /// Detect the page size on a page up to 863 mm long (34 in), the iX500's long-page mode, which ScanSnap
@@ -148,13 +148,19 @@ extension VENS {
         /// 2026-11-30) 0xE0 dropped both sides of a blank slip that 0x80 returned. Wi-Fi only: USB has no such
         /// setting that Home uses.
         public var removesBlankPages: Bool
+        /// Whether the scanner crops each side to the paper at `.automatic` and `.longPage` size, leaving out the grey
+        /// backing beside it. On by default. Off, a side has the whole window's width, as ScanSnap Home asks for it.
+        /// The iX1500 does it (`SSNR.parameterBlock`); the iX500 over Wi-Fi does not yet, so it has no effect there.
+        /// A fixed page size is never cropped.
+        public var cropsToPaper: Bool
 
         public init(resolution: Int = 300, pageSize: PageSize = .automatic, detectsDoubleFeed: Bool = true,
-                    removesBlankPages: Bool = false) {
+                    removesBlankPages: Bool = false, cropsToPaper: Bool = true) {
             self.resolution = resolution
             self.pageSize = pageSize
             self.detectsDoubleFeed = detectsDoubleFeed
             self.removesBlankPages = removesBlankPages
+            self.cropsToPaper = cropsToPaper
         }
 
         /// A resolution the iX500 takes, and not blank-page removal at 600 dpi: with byte 8 `E0` at 600 dpi the

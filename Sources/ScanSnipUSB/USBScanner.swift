@@ -43,10 +43,16 @@ public actor USBScanner {
         /// On a duplex scanner (the iX500 and iX1500), return the back of each sheet too, as a page after the front. It
         /// scans both sides either way; false drops the backs.
         public var includeBacks = true
+        /// Have the scanner crop each side to the paper, leaving out the grey backing beside it. On by default; off,
+        /// a side has the whole window's width, as ScanSnap Home asks for it. Only on models that do it
+        /// (`ScanSnapModel.cropsToPaperOverUSB`: the iX1500); the iX500 and iX100 are not yet checked and are sent
+        /// Home's setup either way.
+        public var cropsToPaper = true
         /// End the scan after this many sheets; nil scans until none is left. On the iX500 a sheet left in the
         /// feeder may already have started to feed: the scan ends with halt and cancel, which ejects it unscanned
-        /// (checked 2026-11-30). On the iX100 a sheet already loaded stays loaded, and the next scan reads it
-        /// (checked 2026-11-30).
+        /// (checked 2026-11-30). On the iX1500 each sheet ejected drags the next part-way in, so every sheet left in
+        /// the feeder is ejected unscanned, about a second each (checked 2026-12-09). On the iX100 a sheet already
+        /// loaded stays loaded, and the next scan reads it (checked 2026-11-30).
         public var maximumSheets: Int?
         /// How long to wait for an ordinary command.
         public var commandTimeout: Duration = .seconds(10)
@@ -200,6 +206,10 @@ public actor USBScanner {
     /// Whether the scanner picks the next sheet while reading one, so its feeder can read empty with a sheet still to
     /// scan (the iX1500 over USB, 2026-12-06).
     private var picksAhead = false
+    /// Whether the scanner has a touch panel (the iX1500), which shows a scanning screen until told the job is over.
+    private var hasTouchPanel = false
+    /// Whether this scan asks the scanner to crop to the paper: `Configuration.cropsToPaper` on a model that does it.
+    private var cropsOnScanner = false
     /// The job already ended with a feed answered 3/80/03, so `finish` sends no other.
     private var jobEndedByFeed = false
     /// Whether `Progress.untestedModel` has been reported.
@@ -833,6 +843,8 @@ public actor USBScanner {
             duplexJPEG = Self.takesDuplexJPEG(model)
             s1500Sequence = model?.usbSequence == .s1500
             picksAhead = model?.picksNextSheetEarly == true
+            hasTouchPanel = model?.touchPanel == true
+            cropsOnScanner = configuration.cropsToPaper && model?.cropsToPaperOverUSB == true
             try await endCloudWaiting()
             try await scanSheets(firstSheetTimeout: configuration.firstSheetTimeout,
                                  nextSheetTimeout: configuration.nextSheetTimeout, longPage: false) {
@@ -952,6 +964,8 @@ public actor USBScanner {
             duplexJPEG = try await scansDuplexJPEG()
             s1500Sequence = try await usbModel()?.usbSequence == .s1500
             picksAhead = false
+            hasTouchPanel = false
+            cropsOnScanner = false
             try await endCloudWaiting()
             continuation.yield(.standingBy)
             lastStatus = []
@@ -1196,6 +1210,8 @@ public actor USBScanner {
         try checkPanelColors(user)
         duplexJPEG = Self.takesDuplexJPEG(model)
         picksAhead = model.picksNextSheetEarly
+        hasTouchPanel = model.touchPanel
+        cropsOnScanner = configuration.cropsToPaper && model.cropsToPaperOverUSB
         let hostID = SSNR.hostID(mac: user.identity.mac)
         do {
             try await connectPanel(user, reconnecting: false, continuation)
@@ -1662,8 +1678,9 @@ public actor USBScanner {
 
     /// Ends the job. A clean end feeds once more (answered 3/80/03, no paper) and clears buffering; with paper
     /// left (the iX500's feeder, or a sheet loaded in the iX100), and after an error or cancellation, the scanner
-    /// is halted and the scan cancelled instead. All with short timeouts, since a stuck scanner would otherwise
-    /// hold each command for the full timeout.
+    /// is halted and the scan cancelled instead; on the iX1500 the sheets that drags in are then discharged
+    /// (`dischargeDraggedSheets`), and its panel told the job is over. All with short timeouts, since a stuck scanner would otherwise hold each command for
+    /// the full timeout.
     private func finish(cleanly: Bool) async {
         guard jobStarted else { return }
         jobStarted = false
@@ -1674,8 +1691,10 @@ public actor USBScanner {
         if cleanly, let status = try? await channel.run(statusCommand, output: [],
                                                          inputLength: s1500Sequence ? FujitsuUSB.S1500.hardwareStatusLength : 0x20,
                                                          timeout: short) {
-            paperLeft = duplexJPEG || s1500Sequence ? VENS.hopperHasPaper(status.data) == true
-                : VENS.iX100SheetReady(status.data) == true
+            // A sheet the iX1500 has picked counts as paper left: the ending feed would pull it through unscanned.
+            paperLeft = sheetPicked(status.data)
+                || (duplexJPEG || s1500Sequence ? VENS.hopperHasPaper(status.data) == true
+                    : VENS.iX100SheetReady(status.data) == true)
         }
         // A sheet put in between this read and the ending feed would still be half fed: one round trip's window.
         let endedByFeed = jobEndedByFeed
@@ -1695,6 +1714,15 @@ public actor USBScanner {
             _ = try? await channel.run(FujitsuUSB.Command.cancel, output: [], inputLength: 0, timeout: short)
             // Scan's S1500 driver sends nothing after the cancel.
             if s1500Sequence { return }
+            if picksAhead { await dischargeDraggedSheets(timeout: short) }
+            // The iX1500's panel stayed on its scanning screen (a spinner and the sheet count) after a job ended this
+            // way, until a later scan ended cleanly; MODE SELECT page `2C` `05`, which ScanSnap Home sends once a job
+            // is over, cleared it at once (firmware AB00, 2026-12-10).
+            if hasTouchPanel {
+                let page = FujitsuUSB.panelModePage(.jobEnded)
+                _ = try? await channel.run(FujitsuUSB.Command.modeSelect(length: page.count), output: page, inputLength: 0,
+                                           timeout: short)
+            }
         }
         // ScanSnap Home sends the iX500 no buffering page at the end.
         guard !duplexJPEG else { return }
@@ -1703,13 +1731,44 @@ public actor USBScanner {
                                    timeout: short)
     }
 
+    /// Hardware status byte 2 bit 7 on a scanner that picks ahead: a sheet has left the feeder for the paper path
+    /// (`waitForSheet`).
+    private func sheetPicked(_ status: [UInt8]) -> Bool {
+        picksAhead && status.count > 2 && status[2] & 0x80 != 0
+    }
+
+    /// The iX1500 (firmware AB00, 2026-12-09): halt and cancel eject the sheet it had picked, but drag the next one
+    /// part-way in (byte 2 bit 7 set, the panel showing a jam), and so does every sheet ejected after it. OBJECT
+    /// POSITION load then discharge ejects that sheet (about 0.9 s) and drags in the next, so this repeats until byte 2
+    /// clears: every sheet left in the feeder comes out unscanned. Discharge alone did nothing to a dragged sheet.
+    private func dischargeDraggedSheets(timeout: Duration) async {
+        for _ in 0..<Self.maximumSheetsDischarged {
+            guard let status = try? await channel.run(FujitsuUSB.Command.hardwareStatus, output: [], inputLength: 0x20,
+                                                      timeout: timeout),
+                  sheetPicked(status.data) else { return }
+            guard let load = try? await channel.run(FujitsuUSB.Command.feed, output: [], inputLength: 0,
+                                                    timeout: timeout),
+                  load.status.isGood,
+                  let discharge = try? await channel.run(FujitsuUSB.Command.discharge, output: [], inputLength: 0,
+                                                         timeout: timeout),
+                  discharge.status.isGood else {
+                _ = try? await requestSense()
+                return
+            }
+        }
+    }
+
+    /// More than the iX1500's feeder holds (50 sheets), so a scanner that never clears byte 2 is not asked forever.
+    static let maximumSheetsDischarged = 60
+
     // MARK: The iX500: both sides, JPEG
 
     /// Scans sheets while the feeder holds paper, as ScanSnap Home does: the setup once, then for each sheet SET
     /// WINDOW, a feed, SCAN for both sides, and reads of both sides until each ends.
     private func scanDuplexSheets(firstSheetTimeout: Duration, nextSheetTimeout: Duration, longPage: Bool,
                                   _ yield: (Page) -> Void) async throws {
-        let window = FujitsuUSB.DuplexJPEGWindow(resolution: configuration.resolution, longPage: longPage)
+        let window = FujitsuUSB.DuplexJPEGWindow(resolution: configuration.resolution, longPage: longPage,
+                                                 cropsToPaper: cropsOnScanner)
         var sheet = 0, index = 0
         while !stopRequested, sheet < configuration.maximumSheets ?? .max {
             let timeout = sheet == 0 ? firstSheetTimeout : nextSheetTimeout
@@ -1727,7 +1786,7 @@ public actor USBScanner {
                 let preRead = window.preReadData
                 try await command("pre-read setup", FujitsuUSB.Command.sendDiagnostic(length: preRead.count), output: preRead)
                 try await command("TEST UNIT READY", FujitsuUSB.Command.testUnitReady)
-                for page in FujitsuUSB.DuplexJPEGWindow.modePages {
+                for page in window.modePagesToSend {
                     try await command("MODE SELECT", FujitsuUSB.Command.modeSelect(length: page.count), output: page)
                 }
             }
