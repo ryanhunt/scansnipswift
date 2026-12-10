@@ -51,6 +51,16 @@ import ScanSnipScanner
         { events in events.filter { if case .scanEnded = $0 { true } else { false } }.count == count }
     }
 
+    /// An S1500 (not checked on hardware): byte 4 of its 12-byte status, as Scan's profile reads it.
+    @Test func aPressScansAnS1500() async throws {
+        let device = SimulatedS1500(sheets: [.init(6)])
+        await device.pressButton([0, 0x01, 0])
+        let scanner = USBScanner(channel: device, configuration: configuration())
+        let events = try await standby(scanner, until: ended(1))
+        #expect(events.compactMap(name) == ["standing by", "pressed", "scan", "page 0 front", "page 0 back", "ended"])
+        #expect(await device.statusLengths.allSatisfy { $0 == 12 })
+    }
+
     @Test func aPressScansTheFeeder() async throws {
         let device = SimulatedIX500(sheets: [40, 30])
         await device.pressButton([0, 0, 0x01, 0])

@@ -181,6 +181,166 @@
 				<string>ScanSnipUSBUserClient</string>
 			</dict>
 		</dict>
+		<key>ScanSnapS1500</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleIdentifierKernel</key>
+			<string>com.apple.kpi.iokit</string>
+			<key>IOClass</key>
+			<string>IOUserService</string>
+			<key>IOProviderClass</key>
+			<string>IOUSBHostInterface</string>
+			<key>IOUserClass</key>
+			<string>ScanSnipUSBDriver</string>
+			<key>IOUserServerName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<!-- the S1500 and S1500M: 0x04C5 = 1221, 0x11A2 = 4514, from SANE's list. Not yet checked on hardware: one
+			     interface 0 in configuration 1 is assumed, as on the iX500, iX100 and iX1500. -->
+			<key>idVendor</key>
+			<integer>1221</integer>
+			<key>idProduct</key>
+			<integer>4514</integer>
+			<key>bConfigurationValue</key>
+			<integer>1</integer>
+			<key>bInterfaceNumber</key>
+			<integer>0</integer>
+			<key>UserClientProperties</key>
+			<dict>
+				<key>IOClass</key>
+				<string>IOUserUserClient</string>
+				<key>IOUserClass</key>
+				<string>ScanSnipUSBUserClient</string>
+			</dict>
+		</dict>
+		<key>ScanSnapS500</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleIdentifierKernel</key>
+			<string>com.apple.kpi.iokit</string>
+			<key>IOClass</key>
+			<string>IOUserService</string>
+			<key>IOProviderClass</key>
+			<string>IOUSBHostInterface</string>
+			<key>IOUserClass</key>
+			<string>ScanSnipUSBDriver</string>
+			<key>IOUserServerName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<!-- the S500: 0x04C5 = 1221, 0x10FE = 4350, from SANE's list. Not yet checked on hardware: one
+			     interface 0 in configuration 1 is assumed, as on the iX500, iX100 and iX1500. -->
+			<key>idVendor</key>
+			<integer>1221</integer>
+			<key>idProduct</key>
+			<integer>4350</integer>
+			<key>bConfigurationValue</key>
+			<integer>1</integer>
+			<key>bInterfaceNumber</key>
+			<integer>0</integer>
+			<key>UserClientProperties</key>
+			<dict>
+				<key>IOClass</key>
+				<string>IOUserUserClient</string>
+				<key>IOUserClass</key>
+				<string>ScanSnipUSBUserClient</string>
+			</dict>
+		</dict>
+		<key>ScanSnapS500M</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleIdentifierKernel</key>
+			<string>com.apple.kpi.iokit</string>
+			<key>IOClass</key>
+			<string>IOUserService</string>
+			<key>IOProviderClass</key>
+			<string>IOUSBHostInterface</string>
+			<key>IOUserClass</key>
+			<string>ScanSnipUSBDriver</string>
+			<key>IOUserServerName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<!-- the S500M: 0x04C5 = 1221, 0x1135 = 4405, from SANE's list. Not yet checked on hardware: one
+			     interface 0 in configuration 1 is assumed, as on the iX500, iX100 and iX1500. -->
+			<key>idVendor</key>
+			<integer>1221</integer>
+			<key>idProduct</key>
+			<integer>4405</integer>
+			<key>bConfigurationValue</key>
+			<integer>1</integer>
+			<key>bInterfaceNumber</key>
+			<integer>0</integer>
+			<key>UserClientProperties</key>
+			<dict>
+				<key>IOClass</key>
+				<string>IOUserUserClient</string>
+				<key>IOUserClass</key>
+				<string>ScanSnipUSBUserClient</string>
+			</dict>
+		</dict>
+		<key>ScanSnapS510</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleIdentifierKernel</key>
+			<string>com.apple.kpi.iokit</string>
+			<key>IOClass</key>
+			<string>IOUserService</string>
+			<key>IOProviderClass</key>
+			<string>IOUSBHostInterface</string>
+			<key>IOUserClass</key>
+			<string>ScanSnipUSBDriver</string>
+			<key>IOUserServerName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<!-- the S510: 0x04C5 = 1221, 0x1155 = 4437, from SANE's list. Not yet checked on hardware: one
+			     interface 0 in configuration 1 is assumed, as on the iX500, iX100 and iX1500. -->
+			<key>idVendor</key>
+			<integer>1221</integer>
+			<key>idProduct</key>
+			<integer>4437</integer>
+			<key>bConfigurationValue</key>
+			<integer>1</integer>
+			<key>bInterfaceNumber</key>
+			<integer>0</integer>
+			<key>UserClientProperties</key>
+			<dict>
+				<key>IOClass</key>
+				<string>IOUserUserClient</string>
+				<key>IOUserClass</key>
+				<string>ScanSnipUSBUserClient</string>
+			</dict>
+		</dict>
+		<key>ScanSnapS510M</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleIdentifierKernel</key>
+			<string>com.apple.kpi.iokit</string>
+			<key>IOClass</key>
+			<string>IOUserService</string>
+			<key>IOProviderClass</key>
+			<string>IOUSBHostInterface</string>
+			<key>IOUserClass</key>
+			<string>ScanSnipUSBDriver</string>
+			<key>IOUserServerName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<!-- the S510M: 0x04C5 = 1221, 0x116F = 4463, from SANE's list. Not yet checked on hardware: one
+			     interface 0 in configuration 1 is assumed, as on the iX500, iX100 and iX1500. -->
+			<key>idVendor</key>
+			<integer>1221</integer>
+			<key>idProduct</key>
+			<integer>4463</integer>
+			<key>bConfigurationValue</key>
+			<integer>1</integer>
+			<key>bInterfaceNumber</key>
+			<integer>0</integer>
+			<key>UserClientProperties</key>
+			<dict>
+				<key>IOClass</key>
+				<string>IOUserUserClient</string>
+				<key>IOUserClass</key>
+				<string>ScanSnipUSBUserClient</string>
+			</dict>
+		</dict>
 		<key>ScanSnapIX1400</key>
 		<dict>
 			<key>CFBundleIdentifier</key>

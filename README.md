@@ -14,11 +14,11 @@ The packages have no user interface. Your app supplies the interface.
 
 ## Status
 
-This is version 0.2. Until version 1.0, a minor version (for example 0.3) can change the API.
+This is version 0.3. Until version 1.0, a minor version (for example 0.4) can change the API.
 
-The maintainer tests with three scanners: the **iX500**, the **iX100** and the **iX1500**. Only these models are
-supported. The packages also operate some other models from public information. They give a warning when they do
-this.
+The maintainer tests with three scanners: the **iX500**, the **iX100** and the **iX1500**. The packages also
+operate some other models from public information. Nobody has tested these models with the packages. See
+[Other models](#other-models).
 
 ## Supported models
 
@@ -34,6 +34,34 @@ show one Scan button for this device, as the ScanSnap iOS app does.
 
 The [roadmap](docs/ROADMAP.md#where-each-path-stands) shows each path that is tested on hardware, and the date of
 the test.
+
+## Other models
+
+The packages operate these models with the commands of the most similar tested model. Nobody has tested them
+with the packages. A scan can fail, jam or feed incorrectly. Test with blank sheets first.
+
+| Model | Operated as | Wi-Fi | USB on a Mac and an iPad |
+|---|---|---|---|
+| iX1600 | iX1500 | Yes | Yes |
+| iX1400 | iX1500 | No | Yes |
+| iX1300 | iX500 | No (protocol unknown) | Yes, feeder only |
+| iX500 EE | iX500 | No | Yes |
+| S1500, S510, S500 | S1500 (from Scan, see below) | No | Yes |
+
+The S1500, S510 and S500 use the S1500 commands of [holgerkrupp/Scan](https://github.com/holgerkrupp/Scan). Its
+author tested them on an S1500 and an S510M. They give raw colour or grey, not JPEG.
+
+For these models:
+
+- The packages give a warning before the first scan (`untestedWarning`, `USBScanner.Progress.untestedModel`).
+  Show it to the user.
+- The packages do not change the settings of the scanner.
+
+The packages recognise the iX2400 and iX2500, but do not operate them. Their commands are not known. The S1300i,
+S1300, S1100 and S300 need firmware from PFU, which the packages cannot supply.
+
+If you own one of these models, please report what works in a GitHub issue. Do not include the serial number of the
+scanner.
 
 ## Packages
 
