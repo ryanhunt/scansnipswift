@@ -612,7 +612,8 @@ public enum SSNR {
     /// height is `45A4`, 14.86 in; the app sends no `E9`). Byte 13 is `80` at 600 dpi, as Home sends it.
     /// Checked from a Mac at 300 dpi, long page (2026-12-09): a slip came back 1720 and 1722 pixels wide of 2608.
     /// 150 and 200 dpi are not yet checked. Never send it at 600 dpi: the scanner took it at the automatic size, then
-    /// sent no image and stopped answering until turned off and on (2026-12-11); `parameterBlock` sends Home's there.
+    /// sent no image and stopped answering until turned off and on (2026-12-11), also with byte 13 `00` and without `E9`
+    /// as the iOS app sends it (2026-12-12); `parameterBlock` sends Home's there.
     public static func croppingParameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
         precondition(parameters.isValid, "Unsupported: \(parameters.invalidReason ?? "")")
         let dpi = UInt16(parameters.resolution)

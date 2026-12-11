@@ -613,7 +613,8 @@ From a Mac in one-button mode (firmware AB00), one marked sheet each time, `D5`,
 size. PFU's ScanSnap Home help also caps long pages at Excellent quality (600 dpi) at about 360 mm. The cropping
 block's 600 dpi bytes (13 = `80`, as Home's; `82 0B` in the descriptor where Home's 600 dpi block has `81 0A`) were never
 captured: which of them hangs the scanner is not known. `SSNR.wiFiParameters` therefore sends 600 dpi at the automatic
-size with Home's block, and `IX1500Scanner` holds a long page at 300 dpi.
+size with Home's block, and `IX1500Scanner` holds a long page at 300 dpi. Byte 13 and `E9` were then ruled out (next
+sections): the scanner does not crop colour at 600 dpi.
 
 ## 1200 dpi: made by ScanSnap's software, not the scanner (2026-12-12)
 
@@ -621,7 +622,7 @@ PFU's manual for the touch panel ([Displayed Screens on the Touch
 Panel](https://www.pfu.ricoh.com/imaging/downloads/manual/scansnap_help/en/pc/topic/ope_lcd_window.html), the iX1500,
 iX1600 and iX2500 help) lists four fixed image-quality levels: Normal 150 dpi (300 in black and white), Better 200 (400),
 Best 300 (600) and Excellent 600 (1200). 1200 dpi is only Excellent's black-and-white value; the page has no footnote on
-how it is made. The ScanSnap iOS app does not offer it. The scanner does not scan at it (firmware AB00):
+how it is made. The ScanSnap iOS app does not offer it. The scanner does not take it as a resolution (firmware AB00):
 
 - **Limits page** (INQUIRY page `F0`): identical over Wi-Fi and USB. Basic and maximum resolution 600 dpi (`02 58` at 5
   and `0A`), minimum 50 (`00 32` at `0E`), standard resolutions `FF FC` at `12` (60 to 600 dpi; the 800 and 1200 dpi bits
@@ -633,7 +634,38 @@ how it is made. The ScanSnap iOS app does not offer it. The scanner does not sca
 
 ScanSnap Home asks for colour over Wi-Fi and USB and makes grey and black and white on the computer, so its 1200 dpi
 black and white is a 600 dpi scan enlarged there. An app can do the same; the library's resolutions stay 150 to 600.
-A 1200 dpi window over USB was not sent: the limits page rules it out.
+A 1200 dpi window over USB was not sent: the limits page rules it out. A black-and-white window at 600 dpi does bring a
+TIFF labelled 1200 dpi, but a broken one (next section).
+
+## Black and white over Wi-Fi: the scanner doubles the window's resolution (2026-12-12)
+
+The ScanSnap iOS app's black and white at Best ("B&W: 600dpi" in its settings) was captured from an iPhone (one marked
+sheet, about A6 sideways). The app sent `D8`, `D4`, `D5`, `C2`, `E0`, one `28` (front only) and `D6`, no `E9`. Its `D4`:
+
+- Block: `00 01 01 01 D0 01 C1 80 80 C8 80 80 80 00 ...` with `30` at 31: the cropping block (`SSNR.croppingParameterBlock`)
+  but byte 1 = 1 (one side, as the iX100's; ours is 3) and **byte 13 `00`**.
+- Window: `00 40 01 2C 01 2C 00 03 00 00`, the automatic size (`28D0 45A4`), `04`, `01 01 01 01` at 22, `06` at 28: the
+  iX100 app's black-and-white window, at **300 dpi**.
+
+The scanner sent a CCITT G4 TIFF marked **600 dpi**, 3440 × 2412 pixels (5.73 × 4.02 in): twice the window's resolution,
+cropped to the sheet on the scanner, and clean. So in black and white the iX1500 scans at twice the window's resolution,
+which is how the app's Best reaches 600 dpi.
+
+The same window at **600 dpi** from a Mac (no `E9`, as the app) was taken, and both sides came back as TIFFs marked
+**1200 dpi**, 10448 × 5524 and 5528 pixels (8.71 × 4.6 in: the whole width, not cropped; cut to the sheet's length).
+The image information after the sheet said the same (`04B0` twice). Both G4 streams are broken: libtiff found bad code
+words from line 432 of the front and line length mismatches from line 2342 of the back, and the pen mark did not show.
+The scanner went on answering. Not usable: the library does not offer it.
+
+## Colour at 600 dpi does not crop on the scanner (2026-12-12)
+
+After the black-and-white capture, the cropping block at 600 dpi (automatic size, one-button mode, one marked sheet
+each) was tried with the app's **byte 13 `00`**, first with `E9` and then without it, as the app sends it. Both times
+`D4` was taken and the sheet fed, then the first `28` got no answer in 60 s and the scanner answered nothing until it
+was turned off and on, as with byte 13 `80` (2026-12-11). Of the block's 600 dpi guesses only `82 0B` (Home: `81 0A`) is
+untried; with Home's `81` the block is Home's own, which does not crop. The iOS app offers colour up to 300 dpi (Best),
+so no capture can show a colour block that crops at 600. At 600 dpi colour pages come back with the whole width
+(`SSNR.wiFiParameters`); an app crops them.
 
 ## Open questions
 
@@ -653,5 +685,7 @@ A 1200 dpi window over USB was not sent: the limits page rules it out.
    and the discovery reply's bytes 124-143.
 8. Over USB: what the `0x0700` reply (`01 00 00 00`) and `0x0a00` mean, pages `3A`, `2B` and `2F`, and the `f1` CDB. (Whether our own
    `SETUP PROF INFO` calls take the panel and get the tile's Scan: answered, yes; see "Our own code over USB".)
-9. Which byte of the cropping block hangs the iX1500 at 600 dpi over Wi-Fi, and whether a 600 dpi capture of the ScanSnap
-   iOS app shows a block that crops there.
+9. Which byte of the cropping block hangs the iX1500 at 600 dpi over Wi-Fi (answered in part: not byte 13 and not `E9`;
+   the app never sends colour above 300 dpi, so there is no capture to copy).
+10. Whether the cropping block's black-and-white window works for every resolution up to 300 dpi (giving 600), and
+    whether the scanner crops black and white at 600 dpi output when both sides are asked for (byte 1 = 3).
