@@ -292,6 +292,29 @@ for try await event in await IX1500Scanner(transport: transport, configuration: 
 }
 ```
 
+**Black and white made on the scanner.** By default the iX1500 sends colour JPEGs, as ScanSnap Home asks for them.
+Set `colorMode` to `.blackAndWhite` to have the scanner make one-bit CCITT Group 4 TIFFs, cropped to the paper, as the
+ScanSnap iOS app gets them:
+
+```swift
+configuration.parameters = VENS.ScanParameters(resolution: 600, pageSize: .longPage, colorMode: .blackAndWhite)
+// Each .page(page) then has page.format == .tiff.
+```
+
+In black and white, `resolution` is the pages' resolution: 300, 400 or 600 dpi (the panel's Normal, Better and Best).
+The iX1500 returns black and white at twice the window's resolution, so the library sends a window of half of it
+(`ScanParameters.windowResolution`; `SSNR.blackAndWhiteParameterBlock`) and no `E9`, as the app does. A 600 dpi window
+gave broken G4 data marked 1200 dpi, so the library never sends one. Only the automatic size and a long page are
+taken (they are what crops), and `cropsToPaper` has no effect: black and white is always cropped. The TIFFs come as
+the scanner sent them, with no cutting. A hold keeps the resolution. `WiFiScanner` refuses black and white: the iX500
+scans colour only.
+
+What is checked (one-button mode, 2026-12-12): the app's own block at a 300 dpi window gave a clean 600 dpi TIFF,
+cropped to a sheet, front only. The library's block differs in two places, and neither is yet checked on hardware:
+it asks for both sides (byte 1 = 3; the app sends 1), and its automatic height is 373 mm (the app's 377 mm). 300 and
+400 dpi pages and a long page are also not yet checked. Try it with `scansnip ix1500 listen <address> --scan-button
+--black-and-white --identity <file> [--dpi 300|400|600]`.
+
 `stopAfterCurrentSheet()` ends a scan once the sheet being read is done (both its sides come back and the job is
 ended), for an iOS app about to run out of background time; standing by goes on (checked from an iPhone in the
 background, 2026-12-06).
@@ -302,7 +325,7 @@ By default the iX1500 crops each side to the paper itself, so pages arrive witho
 
 | Path | Setting | Checked |
 |---|---|---|
-| Wi-Fi (`IX1500Scanner`) | `VENS.ScanParameters.cropsToPaper`, at `.automatic` and `.longPage` size (`SSNR.parameterBlock`), not at 600 dpi | a sheet at 300 dpi, long page, one-button mode, 2026-12-09 |
+| Wi-Fi (`IX1500Scanner`) | `VENS.ScanParameters.cropsToPaper`, at `.automatic` and `.longPage` size (`SSNR.parameterBlock`), not at 600 dpi colour; black and white always | a sheet at 300 dpi, long page, one-button mode, 2026-12-09 |
 | USB (`USBScanner`) | `USBScanner.Configuration.cropsToPaper` (`FujitsuUSB.DuplexJPEGWindow.croppingModePages`) | three sheets at 300 dpi, 2026-12-09 |
 
 Turn it off to get the whole window's width, as ScanSnap Home asks for it (Home crops on the computer). A fixed page
@@ -312,7 +335,7 @@ and get Home's whole width whatever `cropsToPaper` says (`ScanSnapModel.cropsToP
 automatic-width bit with Home's overscan left on hung an iX1500 until it was turned off and on; the library never
 sends that.
 
-**600 dpi over Wi-Fi** (checked from a Mac, 2026-12-11): the iX1500 refuses a long page there, cropping on or off, and
+**600 dpi colour over Wi-Fi** (checked from a Mac, 2026-12-11): the iX1500 refuses a long page there, cropping on or off, and
 the cropping settings hung it until it was turned off and on. `IX1500Scanner` sends every 600 dpi scan through
 `SSNR.wiFiParameters`: the automatic size (373 mm; a longer sheet jams) and no cropping, so pages keep the grey backing
 beside the paper; crop them in the app. A hold at 600 dpi scans a long page at 300 dpi, and an `onHold` long page at

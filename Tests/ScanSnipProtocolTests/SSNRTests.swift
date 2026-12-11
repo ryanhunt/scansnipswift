@@ -327,6 +327,76 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         }
     }
 
+    /// Black and white at 600 dpi (automatic size, double-feed detection): the cropping block's 32 bytes, then the
+    /// iX100 app's black-and-white window at 300 dpi, worked out by hand from the iOS app's capture (2026-12-12).
+    @Test func blackAndWhiteBlockByHand() {
+        var expected = [UInt8](repeating: 0, count: 80)
+        expected.replaceSubrange(0..<14, with: [0, 3, 1, 1, 0xD0, 1, 0xC1, 0x80, 0x80, 0xC8, 0x80, 0x80, 0x80, 0])
+        expected[31] = 0x30
+        expected.replaceSubrange(32..<61, with: [0x00, 0x40, 0x01, 0x2C, 0x01, 0x2C, 0, 0x03, 0, 0,
+                                                 0, 0, 0x28, 0xD0, 0, 0, 0x44, 0xDC, 4, 0, 0, 0, 1, 1, 1, 1, 0, 0, 6])
+        let best = VENS.ScanParameters(resolution: 600, colorMode: .blackAndWhite)
+        #expect(SSNR.blackAndWhiteParameterBlock(best) == expected)
+        #expect(SSNR.parameterBlock(best) == expected)
+    }
+
+    /// The ScanSnap iOS app's `D4` data for its Best black and white (300 dpi window, automatic size, 2026-12-12),
+    /// whose G4 TIFF came back at 600 dpi, cropped. Ours differs in byte 1 (both sides; the app's 1 reads the front only)
+    /// and the height (the app's `45A4`, ours `44DC`).
+    @Test func blackAndWhiteBlockFollowsTheApp() {
+        let app = bytes("""
+            00010101d001c18080c880808000000000000000000000000000000000000030\
+            0040012c012c00030000000028d0000045a4040000000101010100000600000000000000000000000000000000000000
+            """)
+        #expect(app.count == 80)
+        let ours = SSNR.parameterBlock(.init(resolution: 600, colorMode: .blackAndWhite))
+        #expect(ours.indices.filter { ours[$0] != app[$0] } == [1, 48, 49])
+    }
+
+    /// The window is half the pages' resolution: 150 dpi for 300, 200 for 400, 300 for 600; never 600 (it gave broken
+    /// data marked 1200 dpi, 2026-12-12). A long page keeps its height; byte 8 and 4 follow the settings.
+    @Test func blackAndWhiteSendsHalfTheResolution() {
+        for (pages, window) in [(300, [UInt8(0x00), 0x96]), (400, [0x00, 0xC8]), (600, [0x01, 0x2C])] {
+            let parameters = VENS.ScanParameters(resolution: pages, colorMode: .blackAndWhite)
+            #expect(parameters.isValid)
+            #expect(parameters.windowResolution == pages / 2)
+            let block = SSNR.parameterBlock(parameters)
+            #expect(Array(block[34..<38]) == window + window)
+            #expect(block[13] == 0)
+        }
+        let long = SSNR.parameterBlock(.init(resolution: 400, pageSize: .longPage, detectsDoubleFeed: false,
+                                             removesBlankPages: true, colorMode: .blackAndWhite))
+        #expect(Array(long[42..<50]) == [0, 0, 0x28, 0xD0, 0, 0, 0x9F, 0x44])
+        #expect(long[4] == 0)
+        #expect(long[8] == 0xE0)
+        // cropsToPaper off still crops: black and white has only the app's block.
+        let uncropped = VENS.ScanParameters(resolution: 600, cropsToPaper: false, colorMode: .blackAndWhite)
+        #expect(SSNR.parameterBlock(uncropped) == SSNR.parameterBlock(.init(resolution: 600, colorMode: .blackAndWhite)))
+        #expect(VENS.ScanParameters(resolution: 300).windowResolution == 300)
+    }
+
+    /// 300, 400 and 600 dpi only, at the automatic size or a long page; colour keeps its own resolutions.
+    @Test func blackAndWhiteResolutionsAndSizes() {
+        for dpi in [150, 200, 1200] {
+            #expect(!VENS.ScanParameters(resolution: dpi, colorMode: .blackAndWhite).isValid)
+        }
+        #expect(!VENS.ScanParameters(resolution: 400).isValid)
+        for size in [VENS.PageSize.a4, .letter, .legal, .b5, .a5, .b6] {
+            #expect(!VENS.ScanParameters(resolution: 600, pageSize: size, colorMode: .blackAndWhite).isValid)
+        }
+        #expect(VENS.ScanParameters(resolution: 600, pageSize: .longPage, colorMode: .blackAndWhite).isValid)
+        #expect(VENS.ScanParameters().colorMode == .color)
+    }
+
+    /// Black and white sends no `E9`, as the iOS app; colour does, as Home. `wiFiParameters` leaves a 600 dpi black and
+    /// white alone (its window is 300 dpi): long page and cropping as given.
+    @Test func blackAndWhiteSendsNoPreReadModeAndKeepsALongPage() {
+        let best = VENS.ScanParameters(resolution: 600, pageSize: .longPage, colorMode: .blackAndWhite)
+        #expect(!SSNR.sendsPreReadMode(best))
+        #expect(SSNR.sendsPreReadMode(VENS.ScanParameters()))
+        #expect(SSNR.wiFiParameters(best) == best)
+    }
+
     /// Home's `E9` data was the iX500's for the same settings.
     @Test func windowBlockMatchesHome() {
         #expect(VENS.windowBlock(VENS.ScanParameters()) == bytes("012c012c000028d0000044dc05") + [UInt8](repeating: 0, count: 19))

@@ -566,22 +566,30 @@ public enum SSNR {
     /// `VENS.Command.setParameters` data for the iX1500. For `.automatic` and `.longPage` with `cropsToPaper` (the
     /// default) the scanner crops each side to the paper (`croppingParameterBlock`); otherwise it is ScanSnap Home's
     /// block (`homeParameterBlock`), which brings the whole window. At 600 dpi it is always Home's block: the cropping
-    /// block hung the scanner there (`wiFiParameters`).
+    /// block hung the scanner there (`wiFiParameters`). Black and white is always `blackAndWhiteParameterBlock`.
     public static func parameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
-        parameters.cropsToPaper && parameters.resolution != 600 && [.automatic, .longPage].contains(parameters.pageSize)
+        if parameters.colorMode == .blackAndWhite { return blackAndWhiteParameterBlock(parameters) }
+        return parameters.cropsToPaper && parameters.resolution != 600 && [.automatic, .longPage].contains(parameters.pageSize)
             ? croppingParameterBlock(parameters) : homeParameterBlock(parameters)
+    }
+
+    /// Whether a scan with `parameters` sends `E9` (`VENS.windowBlock`) before `D4`: in colour, as ScanSnap Home does.
+    /// Black and white does not, as the ScanSnap iOS app (2026-12-12): its `E9` would carry a colour window.
+    public static func sendsPreReadMode(_ parameters: VENS.ScanParameters) -> Bool {
+        parameters.colorMode == .color
     }
 
     /// The settings the iX1500 is sent over Wi-Fi for `parameters`. At 600 dpi a `.longPage` becomes `.automatic`
     /// (373 mm), and the scanner does not crop: each side comes back with the whole window's width, grey backing
-    /// beside the paper, cut to the sheet's length. Other resolutions are sent as given.
+    /// beside the paper, cut to the sheet's length. Other resolutions, and black and white (whose window is at most
+    /// 300 dpi), are sent as given.
     ///
     /// Checked from a Mac in one-button mode (firmware AB00, 2026-12-11): at 600 dpi `D4` with the long page was
     /// refused (sense 05/26/00) with cropping on and off; the cropping block at the automatic size was taken, but the
     /// first read never came and the scanner answered nothing until it was turned off and on. Home's block at the
     /// automatic size scanned both sides (5224 pixels wide) in 7.5 s. A sheet longer than 373 mm needs 300 dpi or less.
     public static func wiFiParameters(_ parameters: VENS.ScanParameters) -> VENS.ScanParameters {
-        guard parameters.resolution == 600 else { return parameters }
+        guard parameters.colorMode == .color, parameters.resolution == 600 else { return parameters }
         var sent = parameters
         if sent.pageSize == .longPage { sent.pageSize = .automatic }
         sent.cropsToPaper = false
@@ -592,6 +600,7 @@ public enum SSNR {
     /// quality byte (40) for 300 dpi, `0d` where the iX500's is `00`. Other resolutions are sent as for the iX500.
     /// The scanner sends the whole window's width, grey backing beside the paper: Home crops on the computer
     /// (2608 pixels wide at 300 dpi for every sheet, captured 2026-12-06).
+    /// Colour only.
     public static func homeParameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
         var block = VENS.parameterBlock(parameters)
         if parameters.resolution == 300 { block[40] = 0x0D }
@@ -616,7 +625,39 @@ public enum SSNR {
     /// as the iOS app sends it (2026-12-12); `parameterBlock` sends Home's there.
     public static func croppingParameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
         precondition(parameters.isValid, "Unsupported: \(parameters.invalidReason ?? "")")
+        precondition(parameters.colorMode == .color, "Black and white: blackAndWhiteParameterBlock")
         let dpi = UInt16(parameters.resolution)
+        let size = parameters.pageSize.size
+        var descriptor: [UInt8] = [0x00, 0x10] + VENS.bigEndian(dpi) + VENS.bigEndian(dpi) + [5, 0x82, 0x0B, 0]
+        descriptor += VENS.bigEndian(size.width) + VENS.bigEndian(size.height) + [4, 0, 0, 0, 1, 1, 1]
+        descriptor += [UInt8](repeating: 0, count: 48 - descriptor.count)
+        return croppingBlockHeader(parameters, dpi: dpi) + descriptor
+    }
+
+    /// `D4` data for black and white made and cropped on the iX1500, as the ScanSnap iOS app asks for its Best black
+    /// and white (captured 2026-12-12): the cropping block's 32 bytes (`croppingParameterBlock`, byte 13 `00`), then
+    /// the iX100 app's black-and-white window (`VENS.iX100ParameterBlock`): `00 40`, the window's resolution
+    /// (`ScanParameters.windowResolution`, half the pages'), `00 03 00 00`, width and height, `04`, `01 01 01 01` at 22
+    /// and `06` at 28. Sent with no `E9` (`sendsPreReadMode`). At a 300 dpi window the scanner sent a clean G4 TIFF at
+    /// 600 dpi, cropped to the sheet; a 600 dpi window gave broken G4 data marked 1200 dpi (never sent:
+    /// `ScanParameters.blackAndWhiteResolutions`).
+    ///
+    /// Two things differ from the app's block. Byte 1 is 3 (both sides), where the app sent 1 and read the front only,
+    /// so a sheet's sides are read as in colour (front `2n`, back `2n + 1`). The height is `pageSize`'s, as in the
+    /// colour cropping block (the app's automatic height is `45A4`, ours `44DC`).
+    public static func blackAndWhiteParameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
+        precondition(parameters.isValid, "Unsupported: \(parameters.invalidReason ?? "")")
+        precondition(parameters.colorMode == .blackAndWhite, "Colour: parameterBlock")
+        let dpi = UInt16(parameters.windowResolution)
+        let size = parameters.pageSize.size
+        var descriptor: [UInt8] = [0x00, 0x40] + VENS.bigEndian(dpi) + VENS.bigEndian(dpi) + [0, 0x03, 0, 0]
+        descriptor += VENS.bigEndian(size.width) + VENS.bigEndian(size.height) + [4, 0, 0, 0, 1, 1, 1, 1, 0, 0, 6]
+        descriptor += [UInt8](repeating: 0, count: 48 - descriptor.count)
+        return croppingBlockHeader(parameters, dpi: dpi) + descriptor
+    }
+
+    /// The 32 bytes before the window in the iOS app's blocks, for a window of `dpi`.
+    private static func croppingBlockHeader(_ parameters: VENS.ScanParameters, dpi: UInt16) -> [UInt8] {
         var block = [UInt8](repeating: 0, count: 32)
         block[1] = 3
         block[2] = 1
@@ -630,11 +671,6 @@ public enum SSNR {
         block.replaceSubrange(10...12, with: [0x80, 0x80, 0x80])
         block[13] = dpi == 600 ? 0x80 : 0x00
         block[31] = 0x30
-
-        let size = parameters.pageSize.size
-        var descriptor: [UInt8] = [0x00, 0x10] + VENS.bigEndian(dpi) + VENS.bigEndian(dpi) + [5, 0x82, 0x0B, 0]
-        descriptor += VENS.bigEndian(size.width) + VENS.bigEndian(size.height) + [4, 0, 0, 0, 1, 1, 1]
-        descriptor += [UInt8](repeating: 0, count: 48 - descriptor.count)
-        return block + descriptor
+        return block
     }
 }

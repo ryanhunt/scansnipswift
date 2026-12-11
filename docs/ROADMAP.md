@@ -177,7 +177,8 @@ In rough order of what an app needs most.
    its power-off and Wi-Fi setup over Wi-Fi, which need a capture of ScanSnap Home (the iX500's `E6` read closed the
    connection). Over USB: why Scan turns active for another user while our standby holds the panel (seen on the
    iPad), and what a tap there does; whether the sheet a stop leaves at the feed scans normally
-   next; and a sheet over 863 mm (Home's long-page window is about 3 m).
+   next; and a sheet over 863 mm (Home's long-page window is about 3 m). Over Wi-Fi, black and white made on the
+   scanner (`colorMode` `.blackAndWhite`): 300, 400 and 600 dpi pages, both sides (byte 1 = 3), and a long page.
 2. **Shipping on iOS:**
    - whether a TestFlight or App Store build can broadcast without the multicast entitlement. Apple documents
      that it cannot (Apple DTS: "sending or receiving multicast or broadcast traffic requires the multicast

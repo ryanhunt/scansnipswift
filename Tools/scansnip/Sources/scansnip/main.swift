@@ -34,6 +34,8 @@ let usage = """
              tile options: [--tile-name <name>] [--icon <id>] [--tile-color <id>] | --no-tile
            scansnip ix1500 listen <scanner address> --scan-button --identity <file> [--name <name>] [--dpi 150|200|300|600] [--automatic-size] [--out <dir>] [--front-only] [--trace]
                 (as the ScanSnap iOS app: no panel user or tiles; the panel shows one Scan button while it runs)
+           scansnip ix1500 listen <scanner address> --scan-button --black-and-white --identity <file> [--dpi 300|400|600] [...]
+                (G4 TIFFs made and cropped on the scanner; --dpi is the pages', 600 by default; the window is half)
                                                     iX1500 over Wi-Fi: connect as the touch-panel user
                                                     in <file> (JSON: mac, user_id, host_port; its user and profiles
                                                     must already be on the scanner), and scan when Scan is pressed on
@@ -1281,12 +1283,21 @@ do {
         configuration.includeBacks = !arguments.contains("--front-only")
         if scanButton {
             configuration.mode = .scanButton
+            let blackAndWhite = arguments.contains("--black-and-white")
+            if blackAndWhite {
+                configuration.parameters.colorMode = .blackAndWhite
+                configuration.parameters.resolution = 600
+            }
             if let dpi = option("--dpi", in: arguments) {
-                guard let value = Int(dpi), VENS.ScanParameters.resolutions.contains(value) else {
-                    fail("--dpi takes 150, 200, 300 or 600")
+                let allowed = blackAndWhite ? VENS.ScanParameters.blackAndWhiteResolutions : VENS.ScanParameters.resolutions
+                guard let value = Int(dpi), allowed.contains(value) else {
+                    fail("--dpi takes " + allowed.map(String.init).joined(separator: ", ")
+                         + (blackAndWhite ? " in black and white" : ""))
                 }
                 configuration.parameters.resolution = value
             }
+        } else if arguments.contains("--black-and-white") {
+            fail("--black-and-white needs --scan-button")
         }
         // IX1500Scanner asks for a long page (863 mm); this asks for the automatic size (373 mm), on which a longer
         // sheet jams (test plan 2.6b). At 600 dpi the automatic size is sent anyway (SSNR.wiFiParameters).
