@@ -1242,10 +1242,26 @@ the whole window and the sheet's length is only in the information. The width is
 already as short is left as it came). Checked at 600 dpi (the cut itself is in simulated tests, built from the bytes
 above); the 150 and 200 dpi information has not been read.
 
-Whether the iX500 can crop on the scanner is **still not checked**. Over Wi-Fi the library sends Home's block whatever
-`cropsToPaper` says. The way to find out is a capture of the ScanSnap iOS app scanning a marked sheet with the iX500
-(colour, Best, automatic size; `D4` on TCP 53218, then the JPEG's width). It was tried on 2026-12-12 and not done:
-neither an iPhone 15 Pro Max nor an iPhone XR could find the scanner in the app, though the scanner was free and
-answered discovery from the Mac (it had joined the home network by DHCP, on the Mac's wired subnet; read over USB,
-setup version 02.02). The phones were probably on another subnet or network; that was not confirmed.
+### The iX500 crops on the scanner with the iX1500's iOS-app block (2026-12-12)
 
+The ScanSnap iOS app could not be captured with the iX500 (neither an iPhone 15 Pro Max nor an iPhone XR found the
+scanner in the app, though it was free, answered discovery from the Mac, and had joined the home network by DHCP on
+the Mac's wired subnet; read over USB, setup version 02.02; the phones' network was not confirmed). So the iX1500's
+cropping block (`SSNR.croppingParameterBlock`, from its iOS-app capture) was sent to the iX500 instead, from a Mac
+over Wi-Fi, in place of Home's block (80 bytes, same `D4` layout; no other change; `E9` sent as before). Risky: it
+could have hung the scanner, as the iX1500's did at 600 dpi. It did not.
+
+- **It crops.** Colour, 300 dpi, automatic size, front only, firmware 0U00. A printed receipt came back 922 × 2880 and
+  a blank slip with a pen mark 1731 × 1202, where Home's block gives the window's whole 2608 pixels wide. The window
+  was 2608 × 4400 both times. Nothing hung; the scan took about 5 s after `D4`.
+- **The image information then gives the cropped sheet** (slip): `00 00 0a 30 00 00 11 30 00 00 06 c0 00 00 04 c0
+  01 00 01 2c 01 2c 00 00 06 ba 00 00 04 ba 00 00`: the window 2608 × 4400, the sheet 1728 × 1216 (u32s at 8 and 12),
+  300 dpi, then 1722 × 1210. The JPEG is 1731 × 1202 (deskewed, so not those numbers exactly): its height is below the
+  information's lines, so the cut to the sheet's lines (above) leaves it alone. Over Home's block the sheet's width in
+  the information is the window's.
+- `WiFiScanner` sends the block when `cropsToPaper` (on by default) is set, in colour, at 300 dpi and the automatic
+  size (`VENS.iX500CropsToPaper`, `VENS.iX500ParameterBlock`). Everything else (150, 200 and 600 dpi, a fixed size, a
+  long page) still gets Home's block: those have not been tried on the iX500, and 600 dpi hung the iX1500. Never send
+  it at 600 dpi without a check on hardware.
+- Not checked: 150 and 200 dpi, a long page, several sheets in a job, and standby (a hold is a long page, so Home's
+  block). Whether the iOS app's own iX500 block differs from the iX1500's is not known.

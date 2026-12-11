@@ -321,7 +321,7 @@ background, 2026-12-06).
 
 ### Cropping to the paper
 
-By default the iX1500 crops each side to the paper itself, so pages arrive without the grey backing beside them:
+By default the iX1500 crops each side to the paper itself (the iX500 over Wi-Fi too, at 300 dpi; below), so pages arrive without the grey backing beside them:
 
 | Path | Setting | Checked |
 |---|---|---|
@@ -334,8 +334,10 @@ and white are made from the same scan, so they are the same. At 300 dpi the same
 
 Turn it off to get the whole window's width, as ScanSnap Home asks for it (Home crops on the computer). A fixed page
 size (A4, Letter and so on) is never cropped. The iX100 crops at its automatic page size over Wi-Fi
-(`VENS.IX100ScanParameters`). The iX500 (Wi-Fi and USB) and the iX100 over USB are not yet checked with a crop setting
-and get Home's whole width whatever `cropsToPaper` says (`ScanSnapModel.cropsToPaperOverUSB`). Over USB, the
+(`VENS.IX100ScanParameters`). The iX500 over Wi-Fi crops at 300 dpi and the automatic size (`VENS.iX500ParameterBlock`, the iX1500's iOS-app
+block; checked 2026-12-12 with a slip: 1731 × 1202 of 2608), and gets Home's whole width at other settings. The iX500
+over USB and the iX100 over USB are not yet checked with a crop setting and get Home's whole width whatever
+`cropsToPaper` says (`ScanSnapModel.cropsToPaperOverUSB`). Over USB, the
 automatic-width bit with Home's overscan left on hung an iX1500 until it was turned off and on; the library never
 sends that.
 
