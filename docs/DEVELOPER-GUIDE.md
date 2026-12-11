@@ -339,6 +339,11 @@ and get Home's whole width whatever `cropsToPaper` says (`ScanSnapModel.cropsToP
 automatic-width bit with Home's overscan left on hung an iX1500 until it was turned off and on; the library never
 sends that.
 
+**The iX500's page length over Wi-Fi** (checked from a Mac, 2026-12-12): at 300 dpi the JPEG already has the sheet's
+length (2608 × 1424 for a small slip); at 600 dpi it has the whole 373 mm window (5224 × 8808, grey below a 2768-line
+sheet). `WiFiScanner` reads the image information after each sheet and cuts both sides to the sheet's lines (the
+width stays the window's; the iX500 is not cropped on the scanner by this library). Pages are never lengthened.
+
 **600 dpi colour over Wi-Fi** (checked from a Mac, 2026-12-11): the iX1500 refuses a long page there, cropping on or off, and
 the cropping settings hung it until it was turned off and on. `IX1500Scanner` sends every 600 dpi scan through
 `SSNR.wiFiParameters`: the automatic size (373 mm; a longer sheet jams) and no cropping, so pages keep the grey backing

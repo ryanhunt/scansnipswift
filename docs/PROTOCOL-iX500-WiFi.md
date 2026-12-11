@@ -1219,3 +1219,33 @@ looked for a way to rename the scanner while everything to and from it was captu
 released (`0x12`), registered (`0x11`), read the name (`0x13`) and status (`0x30`), and sent scan-channel commands; no
 control command `0x40` (Wi-Fi setup) at all. So the rename is a USB write (`SETUP NET CMD 0x1002`, above) as far as
 Home goes; whether the iOS app can rename an iX500 or an iX100 over Wi-Fi has not been looked at.
+
+### The JPEG's height: whole window at 600 dpi, the sheet's at 300 dpi (2026-12-12)
+
+Checked from a Mac over Wi-Fi (iX500, firmware 0U00, factory name and password), colour, automatic size, one small
+marked slip each, with the trace on.
+
+The image information read after both sides (`28`, byte 2 `80`, byte 5 `80`, the back's image index at byte 10, 0x20
+bytes back; `VENS.imageInfoCommand`) **is answered over Wi-Fi**, with the layout `FujitsuUSB.PageSize` reads over USB:
+the window's width and lines, then the sheet's width and lines (big-endian u32s at 0, 4, 8, 12), x and y resolution
+as u16s at 18 and 20 (`01 2c 01 2c` at 300 dpi, `02 58 02 58` at 600 dpi), as on the iX1500.
+
+| dpi | information (window, then sheet) | JPEG's own height |
+|---|---|---|
+| 600 | 5224 × 8808, then 5224 × 2768 (`00 00 14 68 00 00 22 68 00 00 14 68 00 00 0a d0`) | 5224 × 8808, the whole 373 mm window (grey below the sheet) |
+| 300 | 2608 × 4400, then 2608 × 1424 (`00 00 0a 30 00 00 11 30 00 00 0a 30 00 00 05 90`) | 2608 × 1424, the sheet's length |
+
+So the old note that the JPEG "already has the sheet's height" holds at 300 dpi only; at 600 dpi the scanner sends
+the whole window and the sheet's length is only in the information. The width is the whole window's at both (5224 and
+2608: Home's block, no cropping). `WiFiScanner` now reads the information after each sheet and cuts both sides with
+`FujitsuUSB.cutting(_:to:)` (the frame header's height set to the sheet's lines; the data is not touched, and a JPEG
+already as short is left as it came). Checked at 600 dpi (the cut itself is in simulated tests, built from the bytes
+above); the 150 and 200 dpi information has not been read.
+
+Whether the iX500 can crop on the scanner is **still not checked**. Over Wi-Fi the library sends Home's block whatever
+`cropsToPaper` says. The way to find out is a capture of the ScanSnap iOS app scanning a marked sheet with the iX500
+(colour, Best, automatic size; `D4` on TCP 53218, then the JPEG's width). It was tried on 2026-12-12 and not done:
+neither an iPhone 15 Pro Max nor an iPhone XR could find the scanner in the app, though the scanner was free and
+answered discovery from the Mac (it had joined the home network by DHCP, on the Mac's wired subnet; read over USB,
+setup version 02.02). The phones were probably on another subnet or network; that was not confirmed.
+

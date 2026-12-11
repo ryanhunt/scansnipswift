@@ -962,17 +962,20 @@ public actor WiFiScanner {
             configuration.onProgress?(.reading(page: index))
             let front = try await readDuplexSide(stream, back: false, imageIndex: imageIndex)
             let back = try await readDuplexSide(stream, back: true, imageIndex: imageIndex + 1)
-            // ScanSnap Home reads the sheet's image information after both sides; its layout is not confirmed and
-            // nothing uses it yet, so its answer is not checked.
-            _ = try await command(stream, VENS.imageInfoCommand(imageIndex: imageIndex + 1), inputLength: 0x20)
+            // The image information after both sides gives the window's size, then the sheet's. At 600 dpi the JPEGs
+            // have the whole window's height (5224 × 8808 for a 2768-line slip); at 300 dpi they already have the
+            // sheet's (iX500, firmware 0U00, 2026-12-12). Each side is cut to the sheet's lines.
+            let info = try await command(stream, VENS.imageInfoCommand(imageIndex: imageIndex + 1), inputLength: 0x20)
+            let lines = info.isGood ? FujitsuUSB.PageSize(data: info.data)?.lines ?? 0 : 0
             for (side, image) in [(FujitsuUSB.Side.front, front), (.back, back)] where side == .front || includeBacks {
                 guard !image.isEmpty else {
                     blankPagesSkipped += 1
                     configuration.onProgress?(.blankSheetSkipped)
                     continue
                 }
-                configuration.onProgress?(.pageRead(page: index, bytes: image.count))
-                emit(Page(index: index, format: .jpeg, data: Data(image), side: side, sheet: sheet))
+                let cut = FujitsuUSB.cutting(image, to: lines)
+                configuration.onProgress?(.pageRead(page: index, bytes: cut.count))
+                emit(Page(index: index, format: .jpeg, data: Data(cut), side: side, sheet: sheet))
                 index += 1
             }
             sheet += 1

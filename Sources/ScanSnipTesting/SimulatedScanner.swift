@@ -77,6 +77,8 @@ public actor SimulatedScanner {
     private(set) var unansweredEndJobs = 0
     /// The image indexes of the reads, in order, "F0" for the front of index 0, "B1" for the back of index 1.
     private(set) var duplexReads: [String] = []
+    /// What the iX500 answers to the image information read after each sheet (0x20 bytes); zeros when nil.
+    var duplexImageInfo: [UInt8]?
     private var isIX500: Bool { model == "ScanSnap iX500" }
     /// How many of the last `duplexSheets` the iX500 has already picked: they have left its feeder sensor, which
     /// reads empty once only those are left, though a feed still scans them (iX500 over Wi-Fi, 2026-12-04).
@@ -134,6 +136,10 @@ public actor SimulatedScanner {
 
     public func setDuplexSheets(_ sheets: [(front: [UInt8], back: [UInt8])]) {
         duplexSheets = sheets
+    }
+
+    func setDuplexImageInfo(_ info: [UInt8]?) {
+        duplexImageInfo = info
     }
 
     func setSheetsPickedAhead(_ count: Int) {
@@ -376,7 +382,7 @@ public actor SimulatedScanner {
             reply(0)
         case 0x28 where isIX500 && cdb[2] == 0x80:
             events.append("info#\(cdb[10])")
-            reply(0, [UInt8](repeating: 0, count: 0x20))
+            reply(0, duplexImageInfo ?? [UInt8](repeating: 0, count: 0x20))
         case 0x28 where isIX500:
             let index = cdb[10]
             let back = cdb[5] == 0x80
