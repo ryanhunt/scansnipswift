@@ -345,6 +345,12 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   came and the scanner answered nothing until power-cycled. Home's block at the automatic size worked. The library
   sends 600 dpi through `SSNR.wiFiParameters` (automatic size, uncropped) and holds a long page at 300 dpi. The first
   refusal looked like the long window alone; only a run with each setting told them apart.
+  Byte 13 `00` and leaving out `E9` (as the iOS app) hung it the same way (2026-12-12): the iX1500 does not crop colour at
+  600 dpi; the app offers colour only up to 300.
+- **iX1500 black and white over Wi-Fi doubles the window's resolution** (2026-12-12): the iOS app's "B&W 600 dpi" sends a
+  300 dpi black-and-white window and gets a clean, cropped G4 TIFF at 600 dpi. A 600 dpi window gave a full-width TIFF
+  marked 1200 dpi with broken G4 data. The limits page (Wi-Fi and USB) says 600 dpi at most; ScanSnap's 1200 dpi
+  black and white is made in software.
 - **iX1500: a plugged-in USB cable hides the one-button screen** (2026-12-09): the Wi-Fi registration is accepted but
   the panel stays on "The device is not responding" (`C2` byte 16 `80`) and Scan never arrives; unplug the cable.
 - **iX1500: long pages jam at the automatic size** (2026-12-06): a receipt over 373 mm stopped with sense 3/80/01, not
