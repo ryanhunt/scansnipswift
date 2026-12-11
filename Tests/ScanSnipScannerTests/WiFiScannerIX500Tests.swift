@@ -202,4 +202,49 @@ import ScanSnipProtocol
         #expect(info.inquiry?.product == "ScanSnap iX500")
         #expect(info.counters?.pages == 206)
     }
+
+    /// A baseline JPEG's start: start of image, then a start-of-frame segment with this height and width.
+    private static func jpeg(width: Int, height: Int) -> [UInt8] {
+        [0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, UInt8(height >> 8), UInt8(height & 0xFF), UInt8(width >> 8),
+         UInt8(width & 0xFF), 0x03, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xD9]
+    }
+
+    /// The information read after a 2768-line slip at 600 dpi, as the iX500 answered it (2026-12-12): the window is
+    /// 0x1468 = 5224 wide and 0x2268 = 8808 long, the sheet 5224 by 0x0AD0 = 2768.
+    private static let info600: [UInt8] = [0, 0, 0x14, 0x68, 0, 0, 0x22, 0x68, 0, 0, 0x14, 0x68, 0, 0, 0x0A, 0xD0,
+                                           0, 0, 0x02, 0x58, 0x02, 0x58, 0, 0, 0x14, 0x68, 0, 0, 0x0A, 0xD4, 0, 0]
+
+    /// At 600 dpi the JPEGs have the whole window's height; both sides are cut to the sheet's lines.
+    @Test func aWindowLongJPEGIsCutToTheSheetsLines() async throws {
+        let window = Self.jpeg(width: 5224, height: 8808)
+        let scanner = await iX500([(window, window), (window, window)])
+        await scanner.setDuplexImageInfo(Self.info600)
+        let client = try await client(scanner)
+        let pages = try await collect(await client.scan(VENS.ScanParameters(resolution: 600)))
+        await client.waitUntilIdle()
+        #expect(pages.count == 4)
+        #expect(pages.allSatisfy { FujitsuUSB.jpegSize([UInt8]($0.data))! == (width: 5224, height: 2768) })
+    }
+
+    /// At 300 dpi the JPEG already has the sheet's height (1424 lines there): it comes as it was read.
+    @Test func aJPEGAlreadyTheSheetsLengthIsLeftAlone() async throws {
+        let sheet = Self.jpeg(width: 2608, height: 1424)
+        let scanner = await iX500([(sheet, sheet)])
+        await scanner.setDuplexImageInfo([0, 0, 0x0A, 0x30, 0, 0, 0x11, 0x30, 0, 0, 0x0A, 0x30, 0, 0, 0x05, 0x90]
+                                         + [UInt8](repeating: 0, count: 16))
+        let client = try await client(scanner)
+        let pages = try await collect(await client.scan(VENS.ScanParameters(resolution: 300)))
+        await client.waitUntilIdle()
+        #expect(pages.map { [UInt8]($0.data) } == [sheet, sheet])
+    }
+
+    /// An information read of zeros (as the simulator gives by default) cuts nothing.
+    @Test func noLinesInTheInformationCutsNothing() async throws {
+        let window = Self.jpeg(width: 5224, height: 8808)
+        let scanner = await iX500([(window, window)])
+        let client = try await client(scanner)
+        let pages = try await collect(await client.scan(VENS.ScanParameters(resolution: 600)))
+        await client.waitUntilIdle()
+        #expect(pages.map { [UInt8]($0.data) } == [window, window])
+    }
 }

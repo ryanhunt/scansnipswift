@@ -889,9 +889,7 @@ public actor IX1500Scanner {
     /// (10192 lines at 300 dpi for an 863 mm window), grey below a 752 mm receipt, where the information gave 8880;
     /// a short sheet's JPEG already had its own height (checked 2026-12-06). Never lengthens a JPEG.
     static func cutting(_ jpeg: [UInt8], to lines: Int) -> [UInt8] {
-        guard lines > 0, let height = FujitsuUSB.jpegSize(jpeg)?.height, height > lines,
-              let cut = FujitsuUSB.settingJPEGHeight(jpeg, to: lines) else { return jpeg }
-        return cut
+        FujitsuUSB.cutting(jpeg, to: lines)
     }
 
     /// One side's image: reads until CHECK CONDITION with end of medium, each read's data after its 2-byte header.

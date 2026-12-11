@@ -182,6 +182,16 @@ extension FujitsuUSB {
         return result
     }
 
+    /// `jpeg` cut to the sheet's `lines` when its frame header says it is longer: the iX500's 600 dpi JPEG over Wi-Fi
+    /// has the whole window's height, grey below the sheet (5224 × 8808 for a 2768-line slip, 2026-12-12), and the iX1500's
+    /// long page the same. A JPEG already as short as the sheet (the iX500 at 300 dpi) is returned as it came, and
+    /// so is one with no frame header or with `lines` of 0: this never lengthens a JPEG.
+    public static func cutting(_ jpeg: [UInt8], to lines: Int) -> [UInt8] {
+        guard lines > 0, let height = jpegSize(jpeg)?.height, height > lines,
+              let cut = settingJPEGHeight(jpeg, to: lines) else { return jpeg }
+        return cut
+    }
+
     /// Where the start-of-frame marker (`FF C0` to `FF CF`, except `C4`, `C8` and `CC`) is, walking the segments
     /// from the start-of-image marker; nil if the scan data starts first or a segment runs past the end.
     static func startOfFrame(_ jpeg: [UInt8]) -> Int? {
