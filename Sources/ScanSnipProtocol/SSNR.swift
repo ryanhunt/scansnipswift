@@ -565,10 +565,27 @@ public enum SSNR {
 
     /// `VENS.Command.setParameters` data for the iX1500. For `.automatic` and `.longPage` with `cropsToPaper` (the
     /// default) the scanner crops each side to the paper (`croppingParameterBlock`); otherwise it is ScanSnap Home's
-    /// block (`homeParameterBlock`), which brings the whole window.
+    /// block (`homeParameterBlock`), which brings the whole window. At 600 dpi it is always Home's block: the cropping
+    /// block hung the scanner there (`wiFiParameters`).
     public static func parameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
-        parameters.cropsToPaper && [.automatic, .longPage].contains(parameters.pageSize)
+        parameters.cropsToPaper && parameters.resolution != 600 && [.automatic, .longPage].contains(parameters.pageSize)
             ? croppingParameterBlock(parameters) : homeParameterBlock(parameters)
+    }
+
+    /// The settings the iX1500 is sent over Wi-Fi for `parameters`. At 600 dpi a `.longPage` becomes `.automatic`
+    /// (373 mm), and the scanner does not crop: each side comes back with the whole window's width, grey backing
+    /// beside the paper, cut to the sheet's length. Other resolutions are sent as given.
+    ///
+    /// Checked from a Mac in one-button mode (firmware AB00, 2026-12-11): at 600 dpi `D4` with the long page was
+    /// refused (sense 05/26/00) with cropping on and off; the cropping block at the automatic size was taken, but the
+    /// first read never came and the scanner answered nothing until it was turned off and on. Home's block at the
+    /// automatic size scanned both sides (5224 pixels wide) in 7.5 s. A sheet longer than 373 mm needs 300 dpi or less.
+    public static func wiFiParameters(_ parameters: VENS.ScanParameters) -> VENS.ScanParameters {
+        guard parameters.resolution == 600 else { return parameters }
+        var sent = parameters
+        if sent.pageSize == .longPage { sent.pageSize = .automatic }
+        sent.cropsToPaper = false
+        return sent
     }
 
     /// ScanSnap Home's `D4` data for the iX1500: the iX500's block (`VENS.parameterBlock`) with Home's iX1500
@@ -594,7 +611,8 @@ public enum SSNR {
     /// window and `80` for colour), and the height is `pageSize`'s, as in the `E9` window (the app's automatic
     /// height is `45A4`, 14.86 in; the app sends no `E9`). Byte 13 is `80` at 600 dpi, as Home sends it.
     /// Checked from a Mac at 300 dpi, long page (2026-12-09): a slip came back 1720 and 1722 pixels wide of 2608.
-    /// Other resolutions are not yet checked.
+    /// 150 and 200 dpi are not yet checked. Never send it at 600 dpi: the scanner took it at the automatic size, then
+    /// sent no image and stopped answering until turned off and on (2026-12-11); `parameterBlock` sends Home's there.
     public static func croppingParameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
         precondition(parameters.isValid, "Unsupported: \(parameters.invalidReason ?? "")")
         let dpi = UInt16(parameters.resolution)

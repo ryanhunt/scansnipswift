@@ -340,6 +340,11 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   deskew, overscan off; `croppingModePages`); Home's blocks bring the whole width and Home crops on the computer.
   `cropsToPaper` (on by default) on both paths. Automatic width with Home's overscan on (`80 80 00 C0`) hung the scanner
   until power-cycled. Not checked on the iX500.
+- **iX1500 over Wi-Fi at 600 dpi: no long page, no cropping** (2026-12-11): `D4` with the long page was refused
+  (05/26/00) with cropping on and off; the cropping block at the automatic size was taken, then the first read never
+  came and the scanner answered nothing until power-cycled. Home's block at the automatic size worked. The library
+  sends 600 dpi through `SSNR.wiFiParameters` (automatic size, uncropped) and holds a long page at 300 dpi. The first
+  refusal looked like the long window alone; only a run with each setting told them apart.
 - **iX1500: a plugged-in USB cable hides the one-button screen** (2026-12-09): the Wi-Fi registration is accepted but
   the panel stays on "The device is not responding" (`C2` byte 16 `80`) and Scan never arrives; unplug the cable.
 - **iX1500: long pages jam at the automatic size** (2026-12-06): a receipt over 373 mm stopped with sense 3/80/01, not

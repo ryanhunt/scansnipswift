@@ -302,7 +302,7 @@ By default the iX1500 crops each side to the paper itself, so pages arrive witho
 
 | Path | Setting | Checked |
 |---|---|---|
-| Wi-Fi (`IX1500Scanner`) | `VENS.ScanParameters.cropsToPaper`, at `.automatic` and `.longPage` size (`SSNR.parameterBlock`) | a sheet at 300 dpi, long page, one-button mode, 2026-12-09 |
+| Wi-Fi (`IX1500Scanner`) | `VENS.ScanParameters.cropsToPaper`, at `.automatic` and `.longPage` size (`SSNR.parameterBlock`), not at 600 dpi | a sheet at 300 dpi, long page, one-button mode, 2026-12-09 |
 | USB (`USBScanner`) | `USBScanner.Configuration.cropsToPaper` (`FujitsuUSB.DuplexJPEGWindow.croppingModePages`) | three sheets at 300 dpi, 2026-12-09 |
 
 Turn it off to get the whole window's width, as ScanSnap Home asks for it (Home crops on the computer). A fixed page
@@ -311,6 +311,12 @@ size (A4, Letter and so on) is never cropped. The iX100 crops at its automatic p
 and get Home's whole width whatever `cropsToPaper` says (`ScanSnapModel.cropsToPaperOverUSB`). Over USB, the
 automatic-width bit with Home's overscan left on hung an iX1500 until it was turned off and on; the library never
 sends that.
+
+**600 dpi over Wi-Fi** (checked from a Mac, 2026-12-11): the iX1500 refuses a long page there, cropping on or off, and
+the cropping settings hung it until it was turned off and on. `IX1500Scanner` sends every 600 dpi scan through
+`SSNR.wiFiParameters`: the automatic size (373 mm; a longer sheet jams) and no cropping, so pages keep the grey backing
+beside the paper; crop them in the app. A hold at 600 dpi scans a long page at 300 dpi, and an `onHold` long page at
+600 dpi is sent at the automatic size. `scanStarted`'s `longPage` reports what was sent.
 
 Every scan asks for a long page (863 mm, `PageSize.longPage`): with the automatic size the iX1500 stops a longer
 sheet, such as a receipt, with a jam rather than cutting it. Holding a tile's Scan for 3 s or more (the button turns

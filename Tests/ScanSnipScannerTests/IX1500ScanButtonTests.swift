@@ -213,6 +213,26 @@ import ScanSnipProtocol
         #expect(result.d4 == SSNR.parameterBlock(hold))
     }
 
+    /// At 600 dpi (2026-12-11): a press with the default long page is sent the automatic size, uncropped, and said
+    /// not to be a long page; a hold scans a long page at 300 dpi; a long-page `onHold` at 600 dpi is made automatic.
+    @Test func at600dpiNoLongPageAndNoCropping() async throws {
+        let press = VENS.ScanParameters(resolution: 600, pageSize: .longPage)
+        var sent = press
+        sent.pageSize = .automatic
+        sent.cropsToPaper = false
+        let pressed = try await holdScan(buttonByte: 0x01, onHold: nil, press: press)
+        #expect(pressed.flags == [false, false])
+        #expect(pressed.d4 == SSNR.homeParameterBlock(sent))
+
+        let held = try await holdScan(buttonByte: 0x21, onHold: nil, press: press)
+        #expect(held.flags == [true, true])
+        #expect(held.d4 == SSNR.croppingParameterBlock(.init(resolution: 300, pageSize: .longPage)))
+
+        let given = try await holdScan(buttonByte: 0x21, onHold: press, press: press)
+        #expect(given.flags == [false, true])
+        #expect(given.d4 == SSNR.homeParameterBlock(sent))
+    }
+
     /// A press still scans `Configuration.parameters` when `onHold` is given.
     @Test func onHoldLeavesAPressAlone() async throws {
         let hold = VENS.ScanParameters(resolution: 600, pageSize: .automatic)

@@ -296,6 +296,37 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         #expect(SSNR.croppingParameterBlock(.init(resolution: 150, removesBlankPages: true))[8] == 0xE0)
     }
 
+    /// At 600 dpi the cropping block hung the scanner (2026-12-11): Home's block goes instead, whatever `cropsToPaper`
+    /// says. Home's 600 dpi quality byte (40) is `0A`, the cropping block's `0B`.
+    @Test func noCroppingBlockAt600dpi() {
+        for size in [VENS.PageSize.automatic, .longPage] {
+            let fine = VENS.ScanParameters(resolution: 600, pageSize: size)
+            #expect(fine.cropsToPaper)
+            #expect(SSNR.parameterBlock(fine) == SSNR.homeParameterBlock(fine))
+            #expect(SSNR.parameterBlock(fine)[5] == 0)
+            #expect(Array(SSNR.parameterBlock(fine)[38...40]) == [5, 0x81, 0x0A])
+        }
+        #expect(SSNR.parameterBlock(.init(resolution: 300))[5] == 1)
+    }
+
+    /// At 600 dpi the iX1500 refused a long page (sense 05/26/00, cropping on and off) and hung with cropping
+    /// (2026-12-11), so it is sent the automatic size, uncropped. Other resolutions go as given.
+    @Test func wiFiParametersAt600dpi() {
+        let long = SSNR.wiFiParameters(.init(resolution: 600, pageSize: .longPage, detectsDoubleFeed: false))
+        #expect(long.resolution == 600)
+        #expect(long.pageSize == .automatic)
+        #expect(!long.cropsToPaper)
+        #expect(!long.detectsDoubleFeed)
+        #expect(SSNR.wiFiParameters(.init(resolution: 600, pageSize: .a4)).pageSize == .a4)
+        for dpi in [150, 200, 300] {
+            let given = VENS.ScanParameters(resolution: dpi, pageSize: .longPage)
+            let sent = SSNR.wiFiParameters(given)
+            #expect(sent.pageSize == .longPage)
+            #expect(sent.cropsToPaper)
+            #expect(SSNR.parameterBlock(sent) == SSNR.parameterBlock(given))
+        }
+    }
+
     /// Home's `E9` data was the iX500's for the same settings.
     @Test func windowBlockMatchesHome() {
         #expect(VENS.windowBlock(VENS.ScanParameters()) == bytes("012c012c000028d0000044dc05") + [UInt8](repeating: 0, count: 19))

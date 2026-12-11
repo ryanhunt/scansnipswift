@@ -1289,7 +1289,7 @@ do {
             }
         }
         // IX1500Scanner asks for a long page (863 mm); this asks for the automatic size (373 mm), on which a longer
-        // sheet jams (test plan 2.6b).
+        // sheet jams (test plan 2.6b). At 600 dpi the automatic size is sent anyway (SSNR.wiFiParameters).
         if arguments.contains("--automatic-size") { configuration.parameters.pageSize = .automatic }
         let client = IX1500Scanner(transport: makeTransport(host), configuration: configuration)
         if action == "add-user" {
