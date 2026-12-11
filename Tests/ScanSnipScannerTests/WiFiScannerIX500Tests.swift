@@ -247,4 +247,24 @@ import ScanSnipProtocol
         await client.waitUntilIdle()
         #expect(pages.map { [UInt8]($0.data) } == [window, window])
     }
+
+    /// The iX500 is sent the cropping block at 300 dpi and the automatic size, and Home's block otherwise (byte 5 is 1
+    /// for the cropping block, byte 9 `C8` against Home's `80`).
+    @Test func theCroppingBlockGoesAt300DpiAutomaticOnly() async throws {
+        var sent: [(UInt8, UInt8)] = []
+        let settings: [VENS.ScanParameters] = [
+            .init(resolution: 300), .init(resolution: 300, cropsToPaper: false), .init(resolution: 150),
+            .init(resolution: 600), .init(resolution: 300, pageSize: .a4),
+        ]
+        for parameters in settings {
+            let scanner = await iX500([(front1, back1)])
+            let client = try await client(scanner)
+            _ = try await collect(await client.scan(parameters))
+            await client.waitUntilIdle()
+            let d4 = await scanner.lastParameters
+            sent.append((d4[5], d4[9]))
+        }
+        #expect(sent.map(\.0) == [1, 0, 0, 0, 0])
+        #expect(sent.map(\.1) == [0xC8, 0x80, 0x80, 0x80, 0x80])
+    }
 }

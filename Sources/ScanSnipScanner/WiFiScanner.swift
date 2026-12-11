@@ -1009,7 +1009,7 @@ public actor WiFiScanner {
                              inputLength: 8)
         try await expectGood("CancelRead", stream, VENS.Command.cancelRead)
         try await expectGood("SetPreReadMode", stream, VENS.Command.setPreReadMode, output: VENS.windowBlock(parameters))
-        try await expectGood("SetParameters", stream, VENS.Command.setParameters, output: VENS.parameterBlock(parameters))
+        try await expectGood("SetParameters", stream, VENS.Command.setParameters, output: VENS.iX500ParameterBlock(parameters))
     }
 
     /// Closes the scan connection and ends the job on a new one, as the iX500 needs (it does not answer `D6` on

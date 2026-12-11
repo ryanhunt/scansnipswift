@@ -168,7 +168,8 @@ extension VENS {
         public var removesBlankPages: Bool
         /// Whether the scanner crops each side to the paper at `.automatic` and `.longPage` size, leaving out the grey
         /// backing beside it. On by default. Off, a side has the whole window's width, as ScanSnap Home asks for it.
-        /// The iX1500 does it (`SSNR.parameterBlock`); the iX500 over Wi-Fi does not yet, so it has no effect there.
+        /// The iX1500 does it (`SSNR.parameterBlock`); the iX500 over Wi-Fi does it at 300 dpi and the automatic size
+        /// only (`iX500ParameterBlock`), and has no setting for other resolutions yet.
         /// A fixed page size is never cropped. Black and white is always cropped: it has only the iOS app's block.
         public var cropsToPaper: Bool
 
@@ -252,5 +253,19 @@ extension VENS {
         descriptor += bigEndian(size.width) + bigEndian(size.height) + [0x04]
         descriptor += [UInt8](repeating: 0, count: 48 - descriptor.count)
         return block + descriptor
+    }
+
+    /// Whether an iX500 over Wi-Fi is sent the iOS app's cropping block (`SSNR.croppingParameterBlock`) for
+    /// `parameters`: colour, `cropsToPaper` on, 300 dpi and the automatic size. Checked on hardware at that setting
+    /// only (iX500, firmware 0U00, 2026-12-12); other resolutions, a fixed size and a long page get Home's block.
+    public static func iX500CropsToPaper(_ parameters: ScanParameters) -> Bool {
+        parameters.colorMode == .color && parameters.cropsToPaper && parameters.resolution == 300
+            && parameters.pageSize == .automatic
+    }
+
+    /// `setParameters` data for the iX500 over Wi-Fi: the cropping block when `iX500CropsToPaper`, else ScanSnap Home's
+    /// (`parameterBlock`), which brings the whole window.
+    public static func iX500ParameterBlock(_ parameters: ScanParameters) -> [UInt8] {
+        iX500CropsToPaper(parameters) ? SSNR.croppingParameterBlock(parameters) : parameterBlock(parameters)
     }
 }

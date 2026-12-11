@@ -264,6 +264,29 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         #expect(SSNR.parameterBlock(VENS.ScanParameters()) == expected)
     }
 
+    /// The iX500 over Wi-Fi took the iX1500's cropping block at 300 dpi and the automatic size (2026-12-12): a slip came
+    /// back 922 pixels wide of the 2608-pixel window. Every other setting is sent Home's block, worked out by hand:
+    /// `00 03 00 00 D0 00 C1 80 80 80 90 80 80 00`, `30` at 31, then `00 10 01 2C 01 2C 05 81 00 00` and the window.
+    @Test func theIX500CropsAtThreeHundredDpiOnly() {
+        var cropping = [UInt8](repeating: 0, count: 80)
+        cropping.replaceSubrange(0..<14, with: [0, 3, 1, 1, 0xD0, 1, 0xC1, 0x80, 0x80, 0xC8, 0x80, 0x80, 0x80, 0])
+        cropping[31] = 0x30
+        cropping.replaceSubrange(32..<57, with: [0x00, 0x10, 0x01, 0x2C, 0x01, 0x2C, 5, 0x82, 0x0B, 0,
+                                                 0, 0, 0x28, 0xD0, 0, 0, 0x44, 0xDC, 4, 0, 0, 0, 1, 1, 1])
+        #expect(VENS.iX500ParameterBlock(VENS.ScanParameters()) == cropping)
+        // Home's block: 150 dpi, a fixed size, a long page and cropping off, and the one for 300 dpi.
+        let home = VENS.iX500ParameterBlock(VENS.ScanParameters(cropsToPaper: false))
+        #expect(Array(home[0..<14]) == [0, 3, 1, 1, 0xD0, 0, 0xC1, 0x80, 0x80, 0x80, 0x90, 0x80, 0x80, 0])
+        #expect(Array(home[38...40]) == [5, 0x81, 0])
+        #expect(home == VENS.parameterBlock(VENS.ScanParameters(cropsToPaper: false)))
+        for other in [VENS.ScanParameters(resolution: 150), .init(resolution: 200), .init(resolution: 600),
+                      .init(pageSize: .a4), .init(pageSize: .longPage)] {
+            #expect(!VENS.iX500CropsToPaper(other))
+            #expect(VENS.iX500ParameterBlock(other) == VENS.parameterBlock(other))
+            #expect(VENS.iX500ParameterBlock(other)[5] == 0 || other.pageSize == .longPage)
+        }
+    }
+
     /// The ScanSnap iOS app's `D4` data for the iX1500 (200 dpi, automatic size and colour, 2026-12-06), whose
     /// JPEGs came back cropped to the slip. Ours differs only in byte 7 and the grey window (automatic colour) and the
     /// height (the app's `45A4`, ours `44DC` as in `E9`).
