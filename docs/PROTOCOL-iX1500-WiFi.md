@@ -615,6 +615,26 @@ block's 600 dpi bytes (13 = `80`, as Home's; `82 0B` in the descriptor where Hom
 captured: which of them hangs the scanner is not known. `SSNR.wiFiParameters` therefore sends 600 dpi at the automatic
 size with Home's block, and `IX1500Scanner` holds a long page at 300 dpi.
 
+## 1200 dpi: made by ScanSnap's software, not the scanner (2026-12-12)
+
+PFU's manual for the touch panel ([Displayed Screens on the Touch
+Panel](https://www.pfu.ricoh.com/imaging/downloads/manual/scansnap_help/en/pc/topic/ope_lcd_window.html), the iX1500,
+iX1600 and iX2500 help) lists four fixed image-quality levels: Normal 150 dpi (300 in black and white), Better 200 (400),
+Best 300 (600) and Excellent 600 (1200). 1200 dpi is only Excellent's black-and-white value; the page has no footnote on
+how it is made. The ScanSnap iOS app does not offer it. The scanner does not scan at it (firmware AB00):
+
+- **Limits page** (INQUIRY page `F0`): identical over Wi-Fi and USB. Basic and maximum resolution 600 dpi (`02 58` at 5
+  and `0A`), minimum 50 (`00 32` at `0E`), standard resolutions `FF FC` at `12` (60 to 600 dpi; the 800 and 1200 dpi bits
+  clear), colour, grey and line art, feeder and duplex, 8.71 × 118.63 in at most.
+- **Over Wi-Fi, colour** (one-button mode, Home's blocks at the automatic size): `E9` at 1200 dpi was refused with sense
+  05/26/00 before anything was fed. At 600 dpi the same `E9` is taken, so the scanner checks the resolution there.
+- **Over Wi-Fi, black and white** (the same, with the iX100 app's black-and-white window: composition 0 in `E9` and the
+  `D4` window, which also has `40` at 1, `03` at 7, 1 at 25 and 6 at 28): the same refusal at `E9`.
+
+ScanSnap Home asks for colour over Wi-Fi and USB and makes grey and black and white on the computer, so its 1200 dpi
+black and white is a 600 dpi scan enlarged there. An app can do the same; the library's resolutions stay 150 to 600.
+A 1200 dpi window over USB was not sent: the limits page rules it out.
+
 ## Open questions
 
 1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.
