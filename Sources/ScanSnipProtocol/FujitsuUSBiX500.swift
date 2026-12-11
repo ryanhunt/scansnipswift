@@ -89,7 +89,9 @@ extension FujitsuUSB {
         /// page size read then gave the sheet's width (1736 and 1696 of a 2608-pixel window at 300 dpi) and each JPEG
         /// came back that wide, with no backing beside the paper, twice. **Automatic width with overscan left on
         /// hung the scanner**: the first READ timed out after 33 s and every command after it failed until the
-        /// scanner was turned off and on. Never send one without the other.
+        /// scanner was turned off and on. Never send one without the other. At 600 dpi the iX1500 cut only the length:
+        /// the page size read gave the window's width (5224 pixels) twice, where 300 dpi on the same sheet cropped it
+        /// (2026-12-12).
         public static let croppingModePages: [[UInt8]] =
             [Window.modePage(0x3C, [0x80, 0x80, 0x80, 0x80, 0, 0])] + modePages.dropFirst()
 

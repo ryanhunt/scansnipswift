@@ -339,7 +339,8 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   (`SSNR.croppingParameterBlock`), over USB with MODE SELECT page `3C` `80 80 80 80` (automatic width and length,
   deskew, overscan off; `croppingModePages`); Home's blocks bring the whole width and Home crops on the computer.
   `cropsToPaper` (on by default) on both paths. Automatic width with Home's overscan on (`80 80 00 C0`) hung the scanner
-  until power-cycled. Not checked on the iX500.
+  until power-cycled. Not checked on the iX500. Over USB at 600 dpi only the length is cut (the page size read gave the
+  window's width, 5224 pixels, twice; 300 dpi on the same sheet cropped; 2026-12-12).
 - **iX1500 over Wi-Fi at 600 dpi: no long page, no cropping** (2026-12-11): `D4` with the long page was refused
   (05/26/00) with cropping on and off; the cropping block at the automatic size was taken, then the first read never
   came and the scanner answered nothing until power-cycled. Home's block at the automatic size worked. The library

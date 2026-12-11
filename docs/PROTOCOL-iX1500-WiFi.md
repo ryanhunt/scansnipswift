@@ -688,6 +688,24 @@ bottom edge. So both sides work in black and white (byte 1 = 3), the window doub
 page's TIFF already has the sheet's length: the image information gives the window in window pixels and the sheet in
 page pixels, with the page resolution at 18 and 20. About 3.5 s from Scan to both pages each time.
 
+## Over USB at 600 dpi: the length is cut, not the width (2026-12-12)
+
+`USBScanner` from a Mac (firmware AB00), one marked sheet of about 5.8 × 4.1 in, the iX500's sequence with page `3C`
+`80 80 80 80` (`croppingModePages`), colour JPEG both sides, grey made from it on the Mac. The page size read after the
+sheet (16 bytes: window width and lines, then the sheet's):
+
+| Resolution | Page size read | Each side |
+|---|---|---|
+| 600 dpi | `1468 22D0 1468 0B10` | 5224 × 2832 pixels: the window's whole width, the sheet's length |
+| 600 dpi, again | `1468 22D0 1468 0B08` | 5224 × 2824 |
+| 300 dpi | `0A30 1168 06C8 04E0` | 1736 × 1248: cropped to the sheet |
+
+The same pages were sent each time. At 300 dpi the scanner crops width and length, as on 2026-12-09; at 600 dpi it
+gives the sheet's length and the whole width, so grey backing stays beside the paper. Nothing hung. As over Wi-Fi
+(colour at 600 dpi does not crop), the iX1500 does not crop the width at 600 dpi; black and white over USB is made
+from the same scan, so it is the same. Another app held the scanner over Wi-Fi (waiting for the panel) for 22 s during
+the first 600 dpi run; the repeat ran with nothing else connected.
+
 ## Open questions
 
 1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.

@@ -326,7 +326,11 @@ By default the iX1500 crops each side to the paper itself, so pages arrive witho
 | Path | Setting | Checked |
 |---|---|---|
 | Wi-Fi (`IX1500Scanner`) | `VENS.ScanParameters.cropsToPaper`, at `.automatic` and `.longPage` size (`SSNR.parameterBlock`), not at 600 dpi colour; black and white always | a sheet at 300 dpi, long page, one-button mode, 2026-12-09 |
-| USB (`USBScanner`) | `USBScanner.Configuration.cropsToPaper` (`FujitsuUSB.DuplexJPEGWindow.croppingModePages`) | three sheets at 300 dpi, 2026-12-09 |
+| USB (`USBScanner`) | `USBScanner.Configuration.cropsToPaper` (`FujitsuUSB.DuplexJPEGWindow.croppingModePages`); at 600 dpi the length only | three sheets at 300 dpi, 2026-12-09; a sheet at 300 and twice at 600 dpi, 2026-12-12 |
+
+**600 dpi over USB** (checked from a Mac, 2026-12-12): the iX1500 cuts each side to the sheet's length but keeps the
+window's whole width (8.7 in, 5224 pixels), with grey backing beside the paper. Crop the width in the app. Grey and black
+and white are made from the same scan, so they are the same. At 300 dpi the same setting crops both.
 
 Turn it off to get the whole window's width, as ScanSnap Home asks for it (Home crops on the computer). A fixed page
 size (A4, Letter and so on) is never cropped. The iX100 crops at its automatic page size over Wi-Fi
