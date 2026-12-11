@@ -126,16 +126,22 @@ public actor IX1500Scanner {
     }
 
     public enum Event: Sendable {
-        /// Registered: Scan on one of this user's profiles now comes here.
+        /// Registered. In `.panelUser` mode `.chosenOnPanel` or `.notChosenOnPanel` follows at once: the scanner
+        /// can accept the registration while another user is chosen on the touch panel (seen with ScanSnap Home's
+        /// user chosen, 2026-12-11), and Scan on the panel then goes to that user's host, not here.
         case connected
         /// The scanner refused the registration because another user is chosen on the touch panel. Choose this
         /// user there; the client keeps trying.
         case waitingForPanel
         /// This user was chosen on the panel and its profiles were written to the scanner.
         case profilesWritten
-        /// This user became the one chosen on the touch panel; connecting again.
+        /// This user is the one chosen on the touch panel: Scan on one of its profiles comes here. Sent once right
+        /// after `.connected` if it is chosen then, and whenever the panel chooses it later (the client then connects
+        /// again and writes its profiles, `.profilesWritten`). `.panelUser` mode only.
         case chosenOnPanel
-        /// Another user was chosen on the touch panel.
+        /// Another user is chosen on the touch panel, so Scan there goes to that user's host; choose this user on the
+        /// panel. Sent once right after `.connected` if another user is chosen then, and whenever the panel chooses
+        /// another later. `.panelUser` mode only.
         case notChosenOnPanel
         /// The hardware status changed (0x30 bytes); for learning what the scanner reports.
         case statusChanged([UInt8])
@@ -513,7 +519,12 @@ public actor IX1500Scanner {
             var lastAnnounce = ContinuousClock.now
             var lastCounter: UInt8?
             var lastStatus: [UInt8] = []
-            var chosen = scanButton ? false : try await isChosen()
+            // The chosen user as found, so a client knows it from the start: the loop below reports only changes.
+            var chosen = false
+            if !scanButton {
+                chosen = try await isChosen()
+                continuation.yield(chosen ? .chosenOnPanel : .notChosenOnPanel)
+            }
             while !Task.isCancelled {
                 if let (bytes, _) = try await listener.receive(timeout: configuration.statusInterval),
                    let notice = SSNR.Notice(bytes), notice.counter != lastCounter {

@@ -1334,9 +1334,9 @@ do {
                 case .profilesWritten:
                     stamped("this user is chosen on the panel: its profile written to the scanner")
                 case .chosenOnPanel:
-                    stamped("this user was chosen on the panel: connecting again")
+                    stamped("this user is chosen on the panel")
                 case .notChosenOnPanel:
-                    stamped("another user was chosen on the panel")
+                    stamped("another user is chosen on the panel: choose this one there for Scan to come here")
                 case .statusChanged(let status):
                     stamped("status " + status.map { String(format: "%02x", $0) }.joined(separator: " "))
                 case .waitingForPanel:
