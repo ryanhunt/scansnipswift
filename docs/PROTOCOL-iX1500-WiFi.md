@@ -598,6 +598,23 @@ With the iX1500's USB cable plugged into a Mac (no program holding it), a Wi-Fi 
 one-button screen (`c0`) and the press arrived at once. Repeated `0x12` notices (kind 18) came while the cable was in;
 what they mean is not known.
 
+## 600 dpi over Wi-Fi: no long page, no cropping (2026-12-11)
+
+From a Mac in one-button mode (firmware AB00), one marked sheet each time, `D5`, `D8`, `E9`, `D4` as above:
+
+| Page size | `D4` block | Result |
+|---|---|---|
+| Long page (863 mm) | cropping | `E9` taken, `D4` refused, sense 05/26/00 (invalid field in the parameter list) |
+| Long page | Home's | the same refusal, twice, before any feed; the scanner stood by again |
+| Automatic (373 mm) | cropping | `D4` taken and the sheet fed, but the first `28` read got no answer in 60 s; `D6` and `C2` went unanswered after it, until the scanner was turned off and on |
+| Automatic | Home's | both sides, 5224 pixels wide (the whole window) and cut to the sheet, in 7.5 s; the job ended cleanly |
+
+`E9` takes the long window at 600 dpi; only `D4` refuses it, so the limit is the scanner's and not the window field's
+size. PFU's ScanSnap Home help also caps long pages at Excellent quality (600 dpi) at about 360 mm. The cropping
+block's 600 dpi bytes (13 = `80`, as Home's; `82 0B` in the descriptor where Home's 600 dpi block has `81 0A`) were never
+captured: which of them hangs the scanner is not known. `SSNR.wiFiParameters` therefore sends 600 dpi at the automatic
+size with Home's block, and `IX1500Scanner` holds a long page at 300 dpi.
+
 ## Open questions
 
 1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.
@@ -616,3 +633,5 @@ what they mean is not known.
    and the discovery reply's bytes 124-143.
 8. Over USB: what the `0x0700` reply (`01 00 00 00`) and `0x0a00` mean, pages `3A`, `2B` and `2F`, and the `f1` CDB. (Whether our own
    `SETUP PROF INFO` calls take the panel and get the tile's Scan: answered, yes; see "Our own code over USB".)
+9. Which byte of the cropping block hangs the iX1500 at 600 dpi over Wi-Fi, and whether a 600 dpi capture of the ScanSnap
+   iOS app shows a block that crops there.

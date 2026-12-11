@@ -98,6 +98,8 @@ import ScanSnipTesting  // not @testable: only what an app's tests can use
         #expect(held == true)
         #expect(pages == 4)
         #expect(scanner.sheetsFed == 2)
-        #expect(scanner.dataOut[0xD4] == SSNR.parameterBlock(hold))
+        // At 600 dpi the iX1500 takes no long page: it is sent the automatic size, uncropped.
+        #expect(scanner.dataOut[0xD4] == SSNR.parameterBlock(SSNR.wiFiParameters(hold)))
+        #expect(SSNR.wiFiParameters(hold).pageSize == .automatic)
     }
 }

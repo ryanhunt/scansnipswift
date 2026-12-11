@@ -106,7 +106,9 @@ public actor IX1500Scanner {
         /// receipt, stops the scan with a jam (sense 3/80/01) instead of being cut, and in `.scanButton` mode a hold of
         /// Scan does not reach the host. Shorter sheets still come back at their own length (checked 2026-12-06; a
         /// long page's JPEG is cut to the sheet). A hold on a tile scans a long page whatever this says, unless
-        /// `standby(onHold:)` names its own settings.
+        /// `standby(onHold:)` names its own settings. At 600 dpi the scanner takes neither a long page nor cropping,
+        /// so a scan there is sent at the automatic size, uncropped (`SSNR.wiFiParameters`), and a hold scans a long
+        /// page at 300 dpi.
         public var parameters = VENS.ScanParameters(pageSize: .longPage)
         /// Whether backs are returned as pages (blank backs too: blank-page removal is off).
         public var includeBacks = true
@@ -270,7 +272,9 @@ public actor IX1500Scanner {
     /// `Configuration.parameters` as a long page. With it, a hold scans exactly those settings, so pass a long page
     /// there unless the sheet is known to be short: the automatic size jams on a longer one. A press always scans
     /// `Configuration.parameters`; `.scanStarted`'s `held` tells them apart. In `.scanButton` mode a hold reads as a
-    /// press, so `onHold` is not used there. `Configuration.includeBacks` applies to both.
+    /// press, so `onHold` is not used there. `Configuration.includeBacks` applies to both. Both jobs go through
+    /// `SSNR.wiFiParameters`: at 600 dpi a long page is sent as the automatic size and nothing is cropped; the hold
+    /// made from `Configuration.parameters` at 600 dpi is a long page at 300 dpi instead.
     public func standby(onHold: VENS.ScanParameters? = nil) -> AsyncThrowingStream<Event, any Error> {
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Event.self, throwing: (any Error).self)
         if let reason = onHold?.invalidReason {
@@ -284,7 +288,10 @@ public actor IX1500Scanner {
         running = true
         var hold = configuration.parameters
         hold.pageSize = .longPage
-        let jobs = ButtonParameters(press: configuration.parameters, hold: onHold ?? hold)
+        // The iX1500 refuses a long page at 600 dpi (2026-12-11), and a hold is for a sheet longer than the automatic size.
+        if hold.resolution == 600 { hold.resolution = 300 }
+        let jobs = ButtonParameters(press: SSNR.wiFiParameters(configuration.parameters),
+                                    hold: SSNR.wiFiParameters(onHold ?? hold))
         let task = Task { await self.runStandby(jobs, continuation) }
         continuation.onTermination = { _ in task.cancel() }
         return stream
