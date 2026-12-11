@@ -174,12 +174,19 @@ public actor WiFiScanner {
     /// new connection. Over USB the iX500 had already started picking the next sheet by then, and a job left open
     /// jammed it on the next scan; whether `D6` over Wi-Fi leaves that sheet ready is not yet checked.
     public func scan(_ parameters: VENS.ScanParameters, includeBacks: Bool = true) -> AsyncThrowingStream<Page, Error> {
-        if let reason = parameters.invalidReason {
+        if let reason = Self.iX500Refusal(parameters) {
             let (stream, continuation) = AsyncThrowingStream.makeStream(of: Page.self)
             continuation.finish(throwing: ScannerError.commandFailed(reason, nil))
             return stream
         }
         return start(.iX500(parameters, includeBacks: includeBacks))
+    }
+
+    /// Why the iX500 cannot scan `parameters`: `ScanParameters.invalidReason`, or black and white, which it does not
+    /// make (only the iX1500 does, `IX1500Scanner`).
+    static func iX500Refusal(_ parameters: VENS.ScanParameters) -> String? {
+        if parameters.colorMode == .blackAndWhite { return "black and white (the iX500 scans colour only)" }
+        return parameters.invalidReason
     }
 
     private func start(_ job: Job) -> AsyncThrowingStream<Page, Error> {
@@ -505,7 +512,7 @@ public actor WiFiScanner {
                         noticePort: UInt16 = VENS.notificationPort) -> AsyncThrowingStream<StandbyEvent, Error> {
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: StandbyEvent.self)
         for case .iX500(let parameters, _) in [scanOnButton, onHold].compactMap({ $0 }) {
-            if let reason = parameters.invalidReason {
+            if let reason = Self.iX500Refusal(parameters) {
                 continuation.finish(throwing: ScannerError.commandFailed(reason, nil))
                 return stream
             }

@@ -109,6 +109,10 @@ public actor IX1500Scanner {
         /// `standby(onHold:)` names its own settings. At 600 dpi the scanner takes neither a long page nor cropping,
         /// so a scan there is sent at the automatic size, uncropped (`SSNR.wiFiParameters`), and a hold scans a long
         /// page at 300 dpi.
+        ///
+        /// `colorMode` `.blackAndWhite` has the scanner make G4 TIFFs cropped to the paper, as the ScanSnap iOS app gets
+        /// them: `resolution` is then the pages' (300, 400 or 600) and the window is sent at half of it
+        /// (`SSNR.blackAndWhiteParameterBlock`). `.panelUser` mode scans the same settings.
         public var parameters = VENS.ScanParameters(pageSize: .longPage)
         /// Whether backs are returned as pages (blank backs too: blank-page removal is off).
         public var includeBacks = true
@@ -274,7 +278,7 @@ public actor IX1500Scanner {
     /// `Configuration.parameters`; `.scanStarted`'s `held` tells them apart. In `.scanButton` mode a hold reads as a
     /// press, so `onHold` is not used there. `Configuration.includeBacks` applies to both. Both jobs go through
     /// `SSNR.wiFiParameters`: at 600 dpi a long page is sent as the automatic size and nothing is cropped; the hold
-    /// made from `Configuration.parameters` at 600 dpi is a long page at 300 dpi instead.
+    /// made from `Configuration.parameters` at 600 dpi colour is a long page at 300 dpi instead.
     public func standby(onHold: VENS.ScanParameters? = nil) -> AsyncThrowingStream<Event, any Error> {
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Event.self, throwing: (any Error).self)
         if let reason = onHold?.invalidReason {
@@ -289,7 +293,8 @@ public actor IX1500Scanner {
         var hold = configuration.parameters
         hold.pageSize = .longPage
         // The iX1500 refuses a long page at 600 dpi (2026-12-11), and a hold is for a sheet longer than the automatic size.
-        if hold.resolution == 600 { hold.resolution = 300 }
+        // Black and white's window is at most 300 dpi.
+        if hold.colorMode == .color, hold.resolution == 600 { hold.resolution = 300 }
         let jobs = ButtonParameters(press: SSNR.wiFiParameters(configuration.parameters),
                                     hold: SSNR.wiFiParameters(onHold ?? hold))
         let task = Task { await self.runStandby(jobs, continuation) }
@@ -811,7 +816,8 @@ public actor IX1500Scanner {
     }
 
     /// ScanSnap Home's panel scan: `D5`, `D8`, `E9`, `D4`, then per sheet `E0`, both sides and the image
-    /// information, until the feeder is empty; then `D6` on the same connection.
+    /// information, until the feeder is empty; then `D6` on the same connection. Black and white sends no `E9`, as the
+    /// ScanSnap iOS app, and its pages are TIFFs, kept as they came.
     private func scanJob(_ stream: any VENSStream, _ parameters: VENS.ScanParameters,
                          _ emit: (WiFiScanner.Page) -> Void) async throws {
         scanning = true
@@ -824,7 +830,9 @@ public actor IX1500Scanner {
                              inputLength: 8)
         _ = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
         try await expectGood("CancelRead", stream, VENS.Command.cancelRead)
-        try await expectGood("SetPreReadMode", stream, VENS.Command.setPreReadMode, output: VENS.windowBlock(parameters))
+        if SSNR.sendsPreReadMode(parameters) {
+            try await expectGood("SetPreReadMode", stream, VENS.Command.setPreReadMode, output: VENS.windowBlock(parameters))
+        }
         try await expectGood("SetParameters", stream, VENS.Command.setParameters, output: SSNR.parameterBlock(parameters))
         _ = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
         _ = try await requestSense(stream)
@@ -848,8 +856,7 @@ public actor IX1500Scanner {
             let lines = FujitsuUSB.PageSize(data: info.data)?.lines ?? 0
             for (side, read) in [(FujitsuUSB.Side.front, front), (.back, back)]
             where !read.isEmpty && (side == .front || configuration.includeBacks) {
-                let image = Self.cutting(read, to: lines)
-                emit(WiFiScanner.Page(index: index, format: .jpeg, data: Data(image), side: side, sheet: sheet))
+                emit(Self.page(read, lines: lines, parameters, index: index, side: side, sheet: sheet))
                 index += 1
             }
             _ = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
@@ -866,6 +873,17 @@ public actor IX1500Scanner {
         await fresh.close()
     }
 
+    /// A side as a page: a colour JPEG cut to the sheet's `lines` (`cutting`), or black and white's TIFF as it came.
+    static func page(_ read: [UInt8], lines: Int, _ parameters: VENS.ScanParameters, index: Int, side: FujitsuUSB.Side,
+                     sheet: Int) -> WiFiScanner.Page {
+        switch parameters.colorMode {
+        case .color:
+            WiFiScanner.Page(index: index, format: .jpeg, data: Data(cutting(read, to: lines)), side: side, sheet: sheet)
+        case .blackAndWhite:
+            WiFiScanner.Page(index: index, format: .tiff, data: Data(read), side: side, sheet: sheet)
+        }
+    }
+
     /// `jpeg` cut to the sheet's length when it is longer. The image information after each sheet gives the window's
     /// size, then the sheet's, as the iX500's USB page size does. A long page's JPEG has the whole window's height
     /// (10192 lines at 300 dpi for an 863 mm window), grey below a 752 mm receipt, where the information gave 8880;
@@ -876,7 +894,7 @@ public actor IX1500Scanner {
         return cut
     }
 
-    /// One side's JPEG: reads until CHECK CONDITION with end of medium, each read's data after its 2-byte header.
+    /// One side's image: reads until CHECK CONDITION with end of medium, each read's data after its 2-byte header.
     private func readSide(_ stream: any VENSStream, back: Bool, imageIndex: Int) async throws -> [UInt8] {
         var image: [UInt8] = []
         let deadline = ContinuousClock.now + configuration.readTimeout

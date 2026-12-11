@@ -233,6 +233,45 @@ import ScanSnipProtocol
         #expect(given.d4 == SSNR.homeParameterBlock(sent))
     }
 
+    /// A little-endian TIFF header with nothing after it: the fake's stand-in for the scanner's G4 TIFF.
+    static let tiff: [UInt8] = [0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00]
+
+    /// Black and white (600 dpi): no `E9`, the black-and-white `D4`, both sides read, and each side a TIFF as it came,
+    /// not cut by the image information's lines.
+    @Test func blackAndWhiteSendsNoE9AndGivesTIFFs() async throws {
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
+                                 notices: [Self.scanNotice(counter: 1)], sheets: 2, image: Self.tiff,
+                                 imageInfo: Self.imageInfo(windowLines: 5000, lines: 10))
+        var configuration = IX1500Scanner.Configuration(identity: Self.identity, profiles: [])
+        configuration.mode = .scanButton
+        configuration.statusInterval = .milliseconds(10)
+        configuration.parameters = VENS.ScanParameters(resolution: 600, pageSize: .automatic, colorMode: .blackAndWhite)
+        let (pages, ended) = try await scanOnce(scanner, IX1500Scanner(transport: scanner, configuration: configuration))
+        #expect(ended == nil)
+        #expect(!scanner.cdbOpcodes.contains(0xE9))
+        #expect(scanner.dataOut[0xD4] == SSNR.blackAndWhiteParameterBlock(configuration.parameters))
+        #expect(pages.map(\.side) == [.front, .back, .front, .back])
+        #expect(pages.allSatisfy { $0.format == .tiff && $0.data == Data(Self.tiff) })
+    }
+
+    /// A hold in black and white at 600 dpi keeps 600 dpi (a 300 dpi window) and asks for a long page; colour at 600
+    /// drops to 300 dpi for a hold.
+    @Test func aBlackAndWhiteHoldKeepsItsResolution() async throws {
+        let press = VENS.ScanParameters(resolution: 600, pageSize: .automatic, colorMode: .blackAndWhite)
+        let held = try await holdScan(buttonByte: 0x21, onHold: nil, press: press)
+        #expect(held.flags == [true, true])
+        #expect(held.d4 == SSNR.blackAndWhiteParameterBlock(.init(resolution: 600, pageSize: .longPage,
+                                                                  colorMode: .blackAndWhite)))
+    }
+
+    /// The iX500 does not make black and white: `WiFiScanner` refuses it, colour goes on as before.
+    @Test func theIX500RefusesBlackAndWhite() {
+        let refusal = WiFiScanner.iX500Refusal(.init(resolution: 600, colorMode: .blackAndWhite))
+        #expect(refusal?.contains("black and white") == true)
+        #expect(WiFiScanner.iX500Refusal(.init(resolution: 600)) == nil)
+        #expect(WiFiScanner.iX500Refusal(.init(resolution: 400)) != nil)
+    }
+
     /// A press still scans `Configuration.parameters` when `onHold` is given.
     @Test func onHoldLeavesAPressAlone() async throws {
         let hold = VENS.ScanParameters(resolution: 600, pageSize: .automatic)

@@ -131,13 +131,31 @@ extension VENS {
     }
 
     /// What a scan asks for. The iX500 always scans in colour and always reads both sides; grey,
-    /// black and white, single-sided output, blank-page removal and deskew happen on the host.
+    /// black and white, single-sided output, blank-page removal and deskew happen on the host. The iX1500 can make
+    /// black and white itself (`colorMode`).
     /// Pages arrive as colour JPEGs: upright for a sheet loaded top edge first (checked 2026-11-30), though
     /// ScanSnack's notes say rotated by 180°.
     public struct ScanParameters: Sendable, Hashable {
+        /// Colour resolutions, sent as the window's.
         public static let resolutions = [150, 200, 300, 600]
+        /// Black-and-white resolutions: what the iX1500 returns from a window of half of it (`windowResolution`).
+        /// The ScanSnap touch panel's Normal, Better and Best (PFU's help).
+        public static let blackAndWhiteResolutions = [300, 400, 600]
 
+        /// What the scanner makes.
+        public enum ColorMode: Sendable, Hashable, CaseIterable {
+            /// Colour JPEGs. The only mode of the iX500, and of the iX1500 with ScanSnap Home.
+            case color
+            /// One-bit CCITT Group 4 TIFFs made, and cropped to the paper, on the scanner, as the ScanSnap iOS app
+            /// gets them from the iX1500 over Wi-Fi (`SSNR.blackAndWhiteParameterBlock`). The iX1500 only: the iX500
+            /// sends colour, and `WiFiScanner` refuses it.
+            case blackAndWhite
+        }
+
+        /// The resolution of the pages, in dpi. In colour it is the window's; in black and white the iX1500 is sent a
+        /// window of half of it and returns twice the window's (`windowResolution`).
         public var resolution: Int
+        public var colorMode: ColorMode
         public var pageSize: PageSize
         /// Ultrasonic double-feed detection.
         public var detectsDoubleFeed: Bool
@@ -151,17 +169,23 @@ extension VENS {
         /// Whether the scanner crops each side to the paper at `.automatic` and `.longPage` size, leaving out the grey
         /// backing beside it. On by default. Off, a side has the whole window's width, as ScanSnap Home asks for it.
         /// The iX1500 does it (`SSNR.parameterBlock`); the iX500 over Wi-Fi does not yet, so it has no effect there.
-        /// A fixed page size is never cropped.
+        /// A fixed page size is never cropped. Black and white is always cropped: it has only the iOS app's block.
         public var cropsToPaper: Bool
 
         public init(resolution: Int = 300, pageSize: PageSize = .automatic, detectsDoubleFeed: Bool = true,
-                    removesBlankPages: Bool = false, cropsToPaper: Bool = true) {
+                    removesBlankPages: Bool = false, cropsToPaper: Bool = true, colorMode: ColorMode = .color) {
             self.resolution = resolution
             self.pageSize = pageSize
             self.detectsDoubleFeed = detectsDoubleFeed
             self.removesBlankPages = removesBlankPages
             self.cropsToPaper = cropsToPaper
+            self.colorMode = colorMode
         }
+
+        /// The window's resolution: `resolution` in colour, half of it in black and white. The iX1500 returns black and
+        /// white at twice its window's resolution (the iOS app's 600 dpi is a 300 dpi window, 2026-12-12); a 600 dpi
+        /// window gave broken G4 data marked 1200 dpi, so black and white never sends one.
+        public var windowResolution: Int { colorMode == .blackAndWhite ? resolution / 2 : resolution }
 
         /// A resolution the iX500 takes, and not blank-page removal at 600 dpi: with byte 8 `E0` at 600 dpi the
         /// first read waited 45 s, came back empty, and the scanner dropped off Wi-Fi until it was power-cycled
@@ -170,6 +194,15 @@ extension VENS {
 
         /// Why these parameters cannot be sent, or nil if they can.
         public var invalidReason: String? {
+            if colorMode == .blackAndWhite {
+                if !Self.blackAndWhiteResolutions.contains(resolution) {
+                    return "black and white at \(resolution) dpi (the iX1500 makes 300, 400 or 600)"
+                }
+                if ![.automatic, .longPage].contains(pageSize) {
+                    return "black and white at a fixed page size (only the automatic size and a long page crop to the paper)"
+                }
+                return nil
+            }
             if !Self.resolutions.contains(resolution) {
                 return "a resolution of \(resolution) dpi (the iX500 takes 150, 200, 300 or 600)"
             }
@@ -183,6 +216,7 @@ extension VENS {
     /// `setPreReadMode` data:`u16 dpi x | u16 dpi y | u32 width | u32 height | 05`, padded to 32 bytes.
     public static func windowBlock(_ parameters: ScanParameters) -> [UInt8] {
         precondition(parameters.isValid, "Unsupported: \(parameters.invalidReason ?? "")")
+        precondition(parameters.colorMode == .color, "Black and white sends no E9 (SSNR.blackAndWhiteParameterBlock)")
         let dpi = UInt16(parameters.resolution)
         let size = parameters.pageSize.size
         let block = bigEndian(dpi) + bigEndian(dpi) + bigEndian(size.width) + bigEndian(size.height) + [0x05]
@@ -193,6 +227,7 @@ extension VENS {
     /// The colour / 300 dpi / automatic block matches ScanSnap Home's byte for byte (per ScanSnack's captures).
     public static func parameterBlock(_ parameters: ScanParameters) -> [UInt8] {
         precondition(parameters.isValid, "Unsupported: \(parameters.invalidReason ?? "")")
+        precondition(parameters.colorMode == .color, "Black and white: SSNR.blackAndWhiteParameterBlock")
         let dpi = parameters.resolution
         let automatic: UInt8 = [.automatic, .longPage].contains(parameters.pageSize) ? 1 : 0
         var block = [UInt8](repeating: 0, count: 32)
