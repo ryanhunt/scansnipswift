@@ -8,6 +8,9 @@ extension FujitsuUSB {
     /// 24-bit counts at 4 and 7, the roller set (pick and brake roller; on the iX1500 resetting the roller set on the
     /// panel zeroed both and left the total). Bytes 10 to 15 are not part of the reply: the scanner leaves there
     /// whatever it sent before.
+    ///
+    /// Read by `USBScanner.readInfo()` from a Mac (2026-12-12): the iX500 (0U00) gave the same number three times, as
+    /// it did to Home; the iX1500 (AB00) a total and two equal, lower roller counts, its roller set having been reset.
     public struct PageCount: Sendable, Equatable {
         /// SEND DIAGNOSTIC data that asks for the counts: `READ COUNT` padded with spaces to 16 bytes.
         public static let request: [UInt8] = Array("READ COUNT      ".utf8)
