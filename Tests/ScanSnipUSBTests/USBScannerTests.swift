@@ -238,6 +238,20 @@ import ScanSnipScanner
         await device.setCloudMode(true)
         #expect(try await USBScanner(channel: device, configuration: configuration()).readInfo().isWaitingToScan)
     }
+
+    /// The iX500 and iX1500 are asked `READ COUNT` (16 bytes, as ScanSnap Home sends it) and give their page counts;
+    /// other models, and a scanner not yet known, are not asked.
+    @Test(arguments: [(ScanSnapModel.iX500, true), (.iX1500, true), (.iX100, false), (nil, false)])
+    func readInfoReadsThePageCountOnlyWhereHomeDoes(model: ScanSnapModel?, asked: Bool) async throws {
+        let device = SimulatedUSBScanner(sheets: [])
+        var configuration = configuration()
+        configuration.model = model
+        let info = try await USBScanner(channel: device, configuration: configuration).readInfo()
+        let request = Array("READ COUNT      ".utf8)
+        #expect(await device.dataOut.contains(request) == asked)
+        #expect(info.pageCount == (asked ? FujitsuUSB.PageCount(data: SimulatedUSBScanner.pageCountReply) : nil))
+        #expect(info.pageCount?.total == (asked ? 3419 : nil))
+    }
 }
 
 /// Progress events collected from the scanner's actor.

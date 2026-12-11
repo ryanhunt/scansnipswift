@@ -106,6 +106,8 @@ actor SimulatedUSBScanner: SCSIChannel {
         case 0x1D:
             dataOut.append(output)
             return good([])
+        case 0x1C where dataOut.last == FujitsuUSB.PageCount.request:
+            return good(Array(Self.pageCountReply.prefix(inputLength)))
         case 0x15:
             dataOut.append(output)
             // Page 2C: 7 starts the wait again, the other values Home sends end it.
@@ -155,6 +157,10 @@ actor SimulatedUSBScanner: SCSIChannel {
     }
 
     func close() async {}
+
+    /// `READ COUNT`'s answer as the iX500 gave it to ScanSnap Home (capture, 2026-12-03): 3419 (`0x0D5B`) as a
+    /// little-endian u32, then twice as a 24-bit count, then six bytes left from an earlier reply ("JITSU ").
+    static let pageCountReply: [UInt8] = [0x5B, 0x0D, 0x00, 0x00, 0x5B, 0x0D, 0x00, 0x5B, 0x0D, 0x00] + Array("JITSU ".utf8)
 
     /// The iX100's page `F0` up to its paper-handling byte (from ScanSnap Home's capture, 2026-11-29), then
     /// zeros to 0x90 bytes: 600 dpi basic and maximum, 50 minimum, standard bits `ff fc`, 5184 × 21153 at most,

@@ -851,6 +851,9 @@ do {
             } else {
                 print("limits: not answered")
             }
+            if let count = info.pageCount {
+                print("pages fed: \(count.total); roller set: " + count.rollerSet.map(String.init).joined(separator: " and "))
+            }
             await channel.close()
             break
         }

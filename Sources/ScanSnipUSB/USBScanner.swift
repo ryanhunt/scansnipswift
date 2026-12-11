@@ -187,6 +187,10 @@ public actor USBScanner {
         /// The scanner's own limits (resolutions, page size, colour modes), or nil if it did not answer them.
         public let limits: FujitsuUSB.VitalProductData?
 
+        /// The page counters (total sheets, the roller set), read only from models with
+        /// `ScanSnapModel.readsPageCountOverUSB` (the iX500 and iX1500); nil elsewhere or if the scanner did not answer.
+        public var pageCount: FujitsuUSB.PageCount? = nil
+
         /// The scanner is waiting to scan for ScanSnap Cloud (Scan button purple); `scan()` ends the wait first.
         public var isWaitingToScan: Bool { FujitsuUSB.isWaitingToScan(hardwareStatus: hardwareStatus) }
     }
@@ -258,7 +262,8 @@ public actor USBScanner {
         await withCheckedContinuation { idleWaiters.append($0) }
     }
 
-    /// Reads INQUIRY, the scanner's limits and the hardware status. Not during a scan.
+    /// Reads INQUIRY, the scanner's limits, the hardware status and, on the iX500 and iX1500, the page counters. Not
+    /// during a scan.
     public func readInfo() async throws -> Info {
         try await exclusively {
             try await self.wake()
@@ -266,15 +271,20 @@ public actor USBScanner {
         }
     }
 
-    /// INQUIRY, the limits page and the hardware status, on a scanner already awake.
+    /// INQUIRY, the limits page, the hardware status and the page counters, on a scanner already awake.
     private func identify() async throws -> Info {
         let inquiry = try await command("INQUIRY", FujitsuUSB.Command.inquiry, inputLength: 0x60)
         let limits = try? await command("INQUIRY limits", FujitsuUSB.Command.inquiryLimits, inputLength: 0x90)
         let model = configuration.model
             ?? ScanSnapModel.matching(inquiryProduct: VENS.Inquiry(data: inquiry)?.product ?? "")
         let status = try await hardwareStatus(s1500: model?.usbSequence == .s1500)
+        // A read that changes nothing, sent only where ScanSnap Home was seen sending it.
+        let count = model?.readsPageCountOverUSB == true
+            ? try? await diagnostic("READ COUNT", FujitsuUSB.PageCount.request, replyLength: FujitsuUSB.PageCount.replyLength)
+            : nil
         return Info(inquiry: VENS.Inquiry(data: inquiry), hardwareStatus: status,
-                    limits: limits.flatMap(FujitsuUSB.VitalProductData.init(data:)))
+                    limits: limits.flatMap(FujitsuUSB.VitalProductData.init(data:)),
+                    pageCount: count.flatMap(FujitsuUSB.PageCount.init(data:)))
     }
 
     /// What `recover()` found.
@@ -283,7 +293,7 @@ public actor USBScanner {
         public let bytesDropped: Int
         /// Sense data a command cut short left pending, if any (no sense key when nothing was pending).
         public let pendingSense: SCSISense?
-        /// INQUIRY, the limits and the hardware status, read afterwards.
+        /// INQUIRY, the limits, the hardware status and the page counters, read afterwards.
         public let info: Info
     }
 
