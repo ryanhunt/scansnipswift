@@ -77,6 +77,9 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
     /// `USBScanner.Configuration.cropsToPaper`). Only models where it was seen on hardware: the iX1500 (2026-12-09).
     /// Elsewhere `USBScanner` sends ScanSnap Home's setup, which brings the whole window's width.
     public let cropsToPaperOverUSB: Bool
+    /// Whether `USBScanner.readInfo()` reads its page counters over USB (`FujitsuUSB.PageCount`, `READ COUNT`): only
+    /// models where ScanSnap Home was seen sending it and it was read on hardware, the iX500 and the iX1500.
+    public let readsPageCountOverUSB: Bool
     /// Whether the maintainers have run it on hardware.
     public let hardwareCheck: HardwareCheck
 
@@ -99,7 +102,7 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
     init(name: String, vendorID: UInt16 = usbVendorID, usbProductIDs: [UInt16], duplex: Bool, sheetFeeder: Bool,
          touchPanel: Bool = false, wiFi: WiFiProtocol?, resolutions: [Int] = [150, 200, 300, 600],
          rollerSetReplacementSheets: Int? = nil, usbSequence: USBSequence?, picksNextSheetEarly: Bool = false,
-         cropsToPaperOverUSB: Bool = false, hardwareCheck: HardwareCheck) {
+         cropsToPaperOverUSB: Bool = false, readsPageCountOverUSB: Bool = false, hardwareCheck: HardwareCheck) {
         self.name = name
         self.vendorID = vendorID
         self.usbProductIDs = usbProductIDs
@@ -112,6 +115,7 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         self.usbSequence = usbSequence
         self.picksNextSheetEarly = picksNextSheetEarly
         self.cropsToPaperOverUSB = cropsToPaperOverUSB
+        self.readsPageCountOverUSB = readsPageCountOverUSB
         self.hardwareCheck = hardwareCheck
     }
 
@@ -127,6 +131,7 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         wiFi: .vens,
         rollerSetReplacementSheets: 200_000,
         usbSequence: .duplexJPEG,
+        readsPageCountOverUSB: true,
         hardwareCheck: .checked
     )
 
@@ -160,6 +165,7 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         usbSequence: .duplexJPEG,
         picksNextSheetEarly: true,
         cropsToPaperOverUSB: true,
+        readsPageCountOverUSB: true,
         hardwareCheck: .checked
     )
 
