@@ -10,9 +10,16 @@ import ScanSnipScanner
 /// `var status = FakeIX1500.status(chosen: [UInt8](repeating: 0, count: 8)); status[4] = 0x21`. Each sheet gives a
 /// front and a back of `image`; with none left a feed answers "no paper" (3/80/03), which ends the scan. The
 /// properties below say what the client sent: `sheetsFed`, the scan settings (`dataOut[0xD4]`) and so on.
+///
+/// For a panel user (`.panelUser` mode): a `profileList` naming the chosen user, a `status` with that user's host ID
+/// (`status(chosen:)`), and `choose(_:profileList:)` for a user chosen on the panel later. A profile-list write
+/// (`0x0110`) becomes the list the scanner reads and is kept in `profileWrites`; the other JSON calls are acknowledged.
+/// With `waitsForPanel` a registration from a host whose user is not the chosen one is refused (`fffffff9`).
 public final class FakeIX1500: VENSTransport, @unchecked Sendable {
-    private let status: [UInt8]
-    private let profileList: [UInt8]?
+    private var status: [UInt8]
+    private var profileList: [UInt8]?
+    private let waitsForPanel: Bool
+    private var writes: [[UInt8]] = []
     private let lock = NSLock()
     private var opcodes: [UInt8] = []
     private var commands: [UInt32] = []
@@ -36,7 +43,8 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
 
     public init(status: [UInt8], profileList: [UInt8]?, notices: [[UInt8]] = [], sheets: Int = 0,
                 statusRepliesToDrop: Int = 0, image: [UInt8] = FakeIX1500.jpeg, imageInfo: [UInt8] = [],
-                onFrontRead: (@Sendable (Int) async -> Void)? = nil) {
+                waitsForPanel: Bool = false, onFrontRead: (@Sendable (Int) async -> Void)? = nil) {
+        self.waitsForPanel = waitsForPanel
         self.statusRepliesToDrop = statusRepliesToDrop
         self.image = image
         self.imageInfo = imageInfo
@@ -78,6 +86,19 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
 
     /// The image read for each side: its index and chunk number, then this.
     public static let jpeg: [UInt8] = [0xFF, 0xD8, 0xFF, 0xD9]
+
+    /// Another user chosen on the touch panel: its host ID goes into the hardware status (32-39) and `profileList`, if
+    /// given, becomes the list the scanner reads (it should name that user in `conn_user.select`; the scanner holds no
+    /// tiles for a newly chosen user until its host writes them).
+    public func choose(_ hostID: [UInt8], profileList: [UInt8]? = nil) {
+        lock.withLock {
+            status.replaceSubrange(32..<40, with: hostID)
+            if let profileList { self.profileList = profileList }
+        }
+    }
+
+    /// The profile lists the client wrote (JSON call `0x0110`), in order.
+    public var profileWrites: [[UInt8]] { lock.withLock { writes } }
 
     /// Sheets the scanner fed (`E0` answered good).
     public var sheetsFed: Int { lock.withLock { feeds } }
@@ -158,18 +179,41 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
             let data: [UInt8] = switch opcode {
             case 0x12: Self.inquiry
             case 0xD9: Self.counters
-            case 0xC2: status
+            case 0xC2: lock.withLock { status }
             default: []
             }
             // 40-byte header (status at 12), then the data.
             return Self.frame([UInt8](repeating: 0, count: 24) + data)
         }
+        let body = Array(request.dropFirst(32))
         lock.withLock {
             commands.append(command)
-            bodies.append(Array(request.dropFirst(32)))
+            bodies.append(body)
         }
-        guard command == SSNR.ControlCommand.json.rawValue, let profileList else { return Self.frame([0, 0, 0, 0]) }
-        return Self.frame(Array(SSNR.jsonBody(.readProfiles, json: profileList)))
+        if command == SSNR.ControlCommand.register.rawValue, waitsForPanel, body.count >= 84 {
+            // The registration's host ID (76-83) against the chosen user's.
+            let chosen = lock.withLock { Array(status[32..<40]) }
+            if Array(body[76..<84]) != chosen { return Self.frame([0, 0, 0, 0], status: 0xFFFF_FFF9) }
+        }
+        // A JSON call: `u32 length | u16 call | 10 B zero | u32 LE JSON length | JSON` (`SSNR.jsonBody`).
+        guard command == SSNR.ControlCommand.json.rawValue, body.count >= 20,
+              let call = SSNR.JSONCall(rawValue: UInt16(body[4]) << 8 | UInt16(body[5])) else {
+            return Self.frame([0, 0, 0, 0])
+        }
+        switch call {
+        case .readProfiles:
+            guard let list = lock.withLock({ profileList }) else { return Self.frame([0, 0, 0, 0]) }
+            return Self.frame(SSNR.jsonBody(.readProfiles, json: list))
+        case .writeProfiles:
+            let json = Array(body.dropFirst(20))
+            lock.withLock {
+                writes.append(json)
+                profileList = json
+            }
+            return Self.frame(SSNR.jsonBody(call))
+        default:
+            return Self.frame(SSNR.jsonBody(call))
+        }
     }
 
     private actor Stream: VENSStream {
