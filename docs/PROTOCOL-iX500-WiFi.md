@@ -1242,3 +1242,10 @@ the whole window and the sheet's length is only in the information. The width is
 already as short is left as it came). Checked at 600 dpi (the cut itself is in simulated tests, built from the bytes
 above); the 150 and 200 dpi information has not been read.
 
+Whether the iX500 can crop on the scanner is **still not checked**. Over Wi-Fi the library sends Home's block whatever
+`cropsToPaper` says. The way to find out is a capture of the ScanSnap iOS app scanning a marked sheet with the iX500
+(colour, Best, automatic size; `D4` on TCP 53218, then the JPEG's width). It was tried on 2026-12-12 and not done:
+neither an iPhone 15 Pro Max nor an iPhone XR could find the scanner in the app, though the scanner was free and
+answered discovery from the Mac (it had joined the home network by DHCP, on the Mac's wired subnet; read over USB,
+setup version 02.02). The phones were probably on another subnet or network; that was not confirmed.
+
