@@ -645,6 +645,10 @@ public enum SSNR {
     /// Two things differ from the app's block. Byte 1 is 3 (both sides), where the app sent 1 and read the front only,
     /// so a sheet's sides are read as in colour (front `2n`, back `2n + 1`). The height is `pageSize`'s, as in the
     /// colour cropping block (the app's automatic height is `45A4`, ours `44DC`).
+    ///
+    /// Checked from a Mac in one-button mode (firmware AB00, 2026-12-12), one marked sheet each: 600 dpi pages at the
+    /// automatic size and as a long page, 400 and 300 dpi as a long page. Both sides came back each time as clean G4
+    /// TIFFs at the pages' resolution, cropped to the sheet and at its own length (3488 × 2490 at 600 dpi).
     public static func blackAndWhiteParameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
         precondition(parameters.isValid, "Unsupported: \(parameters.invalidReason ?? "")")
         precondition(parameters.colorMode == .blackAndWhite, "Colour: parameterBlock")

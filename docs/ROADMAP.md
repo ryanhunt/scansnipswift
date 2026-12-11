@@ -9,7 +9,7 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 
 | | iX500 | iX100 | iX1500 |
 |---|---|---|---|
-| Wi-Fi, Mac | both sides at 150 and 300 dpi (2026-11-30, 12-01) | automatic, colour, grey, black and white; pages larger than one read (2026-11-27) | both sides at 300 dpi from its own panel tile (2026-12-06); discovery, firmware, page counts and the chosen panel user, unregistered (2026-12-06) |
+| Wi-Fi, Mac | both sides at 150 and 300 dpi (2026-11-30, 12-01) | automatic, colour, grey, black and white; pages larger than one read (2026-11-27) | both sides at 300 dpi from its own panel tile (2026-12-06); discovery, firmware, page counts and the chosen panel user, unregistered (2026-12-06); black and white made and cropped on the scanner, both sides at 300, 400 and 600 dpi, one-button mode (2026-12-12) |
 | Wi-Fi, iPhone and iPad | iPhone XR: both sides at 150, 300 and 600 dpi, three sheets in one job, in the background, the Scan button with a long page (2026-12-04) | scans, including in the background (2026-11-27 to 29) | iPhone, one-button mode: stacks of up to twenty sheets, a 752 mm receipt, in the background with a stop after the current sheet (2026-12-06); not run on the iPad (same code) or in the panel-user mode |
 | USB, Mac | both sides, 150 to 600 dpi, grey and black and white made on the device, nine sheets in one job (2026-11-30) | colour, grey and black and white at 150 dpi, and a scan after a halt and cancel with a sheet loaded (2026-11-30, rechecked on main) | the iX500's sequence: both sides at 150 and 300 dpi, three sheets in order (2026-12-06); 600 dpi, and grey and black and white made on the device at 150 dpi, three sheets each; a stop after the first sheet (halt and cancel; with more sheets behind, each sheet ejected dragged in the next, so the end now loads and discharges them until the feeder is empty, 2026-12-09); a 752 mm receipt cut at 376 mm by `scan`, without a jam (2026-12-08) |
 | USB, iPad (driver) | both sides at 150 and 300 dpi (2026-11-30) | colour, grey, black and white at 150 dpi, colour at 300 and 600 dpi, three sheets in one job (2026-11-29) | three sheets at 300 dpi, both sides in order, through the driver's `159F` personality (iPad Pro M1, 2026-12-06); the panel from the demo app: its own user added and removed, taps on its tile scanned (2026-12-08) |
@@ -178,7 +178,8 @@ In rough order of what an app needs most.
    connection). Over USB: why Scan turns active for another user while our standby holds the panel (seen on the
    iPad), and what a tap there does; whether the sheet a stop leaves at the feed scans normally
    next; and a sheet over 863 mm (Home's long-page window is about 3 m). Over Wi-Fi, black and white made on the
-   scanner (`colorMode` `.blackAndWhite`): 300, 400 and 600 dpi pages, both sides (byte 1 = 3), and a long page.
+   scanner (checked on one sheet from a Mac at 300, 400 and 600 dpi, 2026-12-12): a stack, a sheet over 373 mm, and
+   an iPhone.
 2. **Shipping on iOS:**
    - whether a TestFlight or App Store build can broadcast without the multicast entitlement. Apple documents
      that it cannot (Apple DTS: "sending or receiving multicast or broadcast traffic requires the multicast

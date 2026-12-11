@@ -350,7 +350,9 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 - **iX1500 black and white over Wi-Fi doubles the window's resolution** (2026-12-12): the iOS app's "B&W 600 dpi" sends a
   300 dpi black-and-white window and gets a clean, cropped G4 TIFF at 600 dpi. A 600 dpi window gave a full-width TIFF
   marked 1200 dpi with broken G4 data. The limits page (Wi-Fi and USB) says 600 dpi at most; ScanSnap's 1200 dpi
-  black and white is made in software.
+  black and white is made in software. `ScanParameters.colorMode` `.blackAndWhite` takes the pages' resolution (300, 400,
+  600) and sends half (`SSNR.blackAndWhiteParameterBlock`, no `E9`); with byte 1 = 3 both sides came back cropped and at
+  the sheet's length at all three, long page too (2026-12-12).
 - **iX1500: a plugged-in USB cable hides the one-button screen** (2026-12-09): the Wi-Fi registration is accepted but
   the panel stays on "The device is not responding" (`C2` byte 16 `80`) and Scan never arrives; unplug the cable.
 - **iX1500: long pages jam at the automatic size** (2026-12-06): a receipt over 373 mm stopped with sense 3/80/01, not

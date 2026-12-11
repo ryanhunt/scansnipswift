@@ -309,11 +309,11 @@ taken (they are what crops), and `cropsToPaper` has no effect: black and white i
 the scanner sent them, with no cutting. A hold keeps the resolution. `WiFiScanner` refuses black and white: the iX500
 scans colour only.
 
-What is checked (one-button mode, 2026-12-12): the app's own block at a 300 dpi window gave a clean 600 dpi TIFF,
-cropped to a sheet, front only. The library's block differs in two places, and neither is yet checked on hardware:
-it asks for both sides (byte 1 = 3; the app sends 1), and its automatic height is 373 mm (the app's 377 mm). 300 and
-400 dpi pages and a long page are also not yet checked. Try it with `scansnip ix1500 listen <address> --scan-button
---black-and-white --identity <file> [--dpi 300|400|600]`.
+Checked from a Mac in one-button mode (2026-12-12, one marked sheet each): 600 dpi at the automatic size and as a long
+page, then 400 and 300 dpi as a long page. Both sides came back each time, cropped to the sheet and at its own length,
+as clean G4 TIFFs at the resolution asked for. Not yet checked: a sheet longer than the automatic size, a stack, and an
+iPhone. Try it with `scansnip ix1500 listen <address> --scan-button --black-and-white --identity <file>
+[--dpi 300|400|600]`.
 
 `stopAfterCurrentSheet()` ends a scan once the sheet being read is done (both its sides come back and the job is
 ended), for an iOS app about to run out of background time; standing by goes on (checked from an iPhone in the

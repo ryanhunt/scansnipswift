@@ -667,6 +667,27 @@ untried; with Home's `81` the block is Home's own, which does not crop. The iOS 
 so no capture can show a colour block that crops at 600. At 600 dpi colour pages come back with the whole width
 (`SSNR.wiFiParameters`); an app crops them.
 
+## Black and white from our own block (2026-12-12)
+
+`IX1500Scanner` with `colorMode` `.blackAndWhite` (`SSNR.blackAndWhiteParameterBlock`), from a Mac in one-button mode
+(firmware AB00, USB cable unplugged), one marked sheet of about 5.8 × 4.1 in each time. The block is the app's with
+byte 1 = 3 (both sides) and our height (`44DC` at the automatic size, `9F44` for a long page); no `E9`. Every run sent
+`D5`, `C2`, `D8`, `D4`, `C2`, `03`, `E0`, `28` front (index 0), `28` back (index 1), the image information, `E0` (3/80/03)
+and `D6`, and each side came back in one read:
+
+| Pages asked | Window | Size | Front, back (pixels) | Image information |
+|---|---|---|---|---|
+| 600 dpi | 300 dpi | automatic | 3472 × 2460, both | not kept |
+| 600 dpi | 300 dpi | long page | 3488 × 2490, both | window `0A30` × `27D1` (2608 × 10193), sheet `0DA0` × `09BA`, `0258` at 18 and 20 |
+| 400 dpi | 200 dpi | long page | 2320 × 1660, both | window `06C8` × `1A8B` (1736 × 6795), sheet `0910` × `067C`, `0190` |
+| 300 dpi | 150 dpi | long page | 1744 × 1224, both | window `0518` × `13E8` (1304 × 5096), sheet `06D0` × `04C8`, `012C` |
+
+Every side was a CCITT G4 TIFF marked with twice the window's resolution, cropped to the sheet on the scanner, and
+libtiff decoded each one without an error; the pen marks were sharp, and the blank backs held only a thin line at the
+bottom edge. So both sides work in black and white (byte 1 = 3), the window doubles at every resolution, and a long
+page's TIFF already has the sheet's length: the image information gives the window in window pixels and the sheet in
+page pixels, with the page resolution at 18 and 20. About 3.5 s from Scan to both pages each time.
+
 ## Open questions
 
 1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.
@@ -687,5 +708,5 @@ so no capture can show a colour block that crops at 600. At 600 dpi colour pages
    `SETUP PROF INFO` calls take the panel and get the tile's Scan: answered, yes; see "Our own code over USB".)
 9. Which byte of the cropping block hangs the iX1500 at 600 dpi over Wi-Fi (answered in part: not byte 13 and not `E9`;
    the app never sends colour above 300 dpi, so there is no capture to copy).
-10. Whether the cropping block's black-and-white window works for every resolution up to 300 dpi (giving 600), and
-    whether the scanner crops black and white at 600 dpi output when both sides are asked for (byte 1 = 3).
+10. Black and white: answered (previous section): 150, 200 and 300 dpi windows give 300, 400 and 600 dpi pages,
+    cropped, with both sides. Not yet run: a sheet longer than the automatic size, and a stack.
