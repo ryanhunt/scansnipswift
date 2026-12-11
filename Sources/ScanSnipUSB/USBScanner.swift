@@ -46,7 +46,8 @@ public actor USBScanner {
         /// Have the scanner crop each side to the paper, leaving out the grey backing beside it. On by default; off,
         /// a side has the whole window's width, as ScanSnap Home asks for it. Only on models that do it
         /// (`ScanSnapModel.cropsToPaperOverUSB`: the iX1500); the iX500 and iX100 are not yet checked and are sent
-        /// Home's setup either way.
+        /// Home's setup either way. At 600 dpi the iX1500 cuts only the length: each side keeps the window's whole width
+        /// (checked twice on one sheet, 2026-12-12), so crop the width in the app.
         public var cropsToPaper = true
         /// End the scan after this many sheets; nil scans until none is left. On the iX500 a sheet left in the
         /// feeder may already have started to feed: the scan ends with halt and cancel, which ejects it unscanned
