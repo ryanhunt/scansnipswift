@@ -126,8 +126,9 @@ public enum USBChannel {
 
     /// Whether `error` (from opening an IOUSBHost interface), or an error under it, is the App Sandbox's refusal:
     /// `kIOReturnNotPermitted`, or `kIOReturnInternalError` as IOUSBHost reports it. Opening is the only step this is
-    /// asked of, so another failure (`kIOReturnExclusiveAccess` while ScanSnap Home holds the scanner, no scanner) is
-    /// not taken for it.
+    /// asked of; an error that carries `kIOReturnExclusiveAccess` or no device is not taken for it. IOUSBHost may
+    /// also report a scanner that ScanSnap Home holds as `kIOReturnInternalError` (not yet checked): `automatic` then
+    /// tries IOUSBLib as well, which fails with its own message naming ScanSnap Home.
     static func isRefusal(_ error: any Error) -> Bool {
         let nsError = error as NSError
         if [notPermitted, internalError].contains(UInt32(truncatingIfNeeded: nsError.code)) { return true }

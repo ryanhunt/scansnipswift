@@ -376,7 +376,8 @@ enum ChannelUnderTest: String, CaseIterable, Sendable {
         #expect(USBChannel.isRefusal(wrapped))
     }
 
-    /// ScanSnap Home holding the scanner, or no device, is not the sandbox's refusal: no IOUSBLib attempt.
+    /// An error carrying exclusive access (ScanSnap Home holding the scanner), no device, or the generic error is not
+    /// the sandbox's refusal: no IOUSBLib attempt.
     @Test func otherOpenFailuresAreNotARefusal() {
         for code: UInt32 in [0xE000_02C5, 0xE000_02C0, 0xE000_02BC] {
             #expect(!USBChannel.isRefusal(NSError(domain: "IOUSBHostErrorDomain", code: Int(Int32(bitPattern: code)))))
