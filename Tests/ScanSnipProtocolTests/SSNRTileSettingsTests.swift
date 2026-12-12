@@ -1,0 +1,82 @@
+import Foundation
+import Testing
+@testable import ScanSnipProtocol
+
+/// A tile's scan settings (`scan_info`) as the iX1500's panel reports them, and what each means for a scan. The reply
+/// is written by hand in the shape the scanner sent on 2026-12-13 (simplex and black and white chosen on the panel),
+/// with made-up IDs.
+struct SSNRTileSettingsTests {
+    static let reply = Data("""
+        {"profiles": [{"prof_id": "0123456789ABCDEF0123456789ABCD01", "prof_name": "Desk",
+          "user_id": "0123456789ABCDEF0123456789ABCDEF", "icon_id": 7, "color_id": 4, "disp_order": 1,
+          "feed": "normal", "classification_type": 1,
+          "scan_info": [{"service_name": "", "doc_type": "document", "color_mode": "monochrome",
+                         "color_mode_select": ["auto", "color", "gray", "monochrome"], "paper_handling": "single",
+                         "paper_handling_select": ["both", "single"], "resolution": "auto",
+                         "resolution_select": ["auto", "normal", "fine", "superfine", "excellent"], "long_page": true}]}],
+         "version": 3}
+        """.utf8)
+
+    @Test func readsThePanelsChoiceFromTheTile() throws {
+        let profile = try #require(try JSONDecoder().decode(SSNR.ProfileList.self, from: Self.reply).profiles.first)
+        #expect(profile.scanSettings == SSNR.ScanSettings(colorMode: .blackAndWhite, sides: .front, quality: .automatic))
+    }
+
+    @Test func prefersTheDocumentEntryAndKeepsUnknownValuesOut() throws {
+        let json = Data("""
+            {"prof_id": "A", "prof_name": "B", "user_id": "C",
+             "scan_info": [{"doc_type": "card", "color_mode": "color", "paper_handling": "both", "resolution": "excellent"},
+                           {"doc_type": "document", "color_mode": "sepia", "paper_handling": "single", "resolution": "fine"}]}
+            """.utf8)
+        let profile = try JSONDecoder().decode(SSNR.Profile.self, from: json)
+        #expect(profile.scanSettings == SSNR.ScanSettings(colorMode: nil, sides: .front, quality: .better))
+        // A tile without scan_info has no settings.
+        let bare = try JSONDecoder().decode(SSNR.Profile.self, from: Data(#"{"prof_id": "A", "prof_name": "B", "user_id": "C"}"#.utf8))
+        #expect(bare.scanSettings == nil)
+    }
+
+    /// PFU's levels: Normal 150 (300 in black and white), Better 200 (400), Best 300 (600), Excellent 600 (1200,
+    /// which the iX1500 does not make, so 600).
+    @Test func qualityLevelsGivePFUsResolutions() {
+        let levels: [SSNR.ScanSettings.Quality] = [.normal, .better, .best, .excellent]
+        #expect(levels.map { $0.resolution(blackAndWhite: false) } == [150, 200, 300, 600])
+        #expect(levels.map { $0.resolution(blackAndWhite: true) } == [300, 400, 600, 600])
+        #expect(SSNR.ScanSettings.Quality.automatic.resolution(blackAndWhite: false) == nil)
+    }
+
+    @Test func overWiFiBlackAndWhiteAtAnAutomaticLevelDoublesTheAppsResolution() {
+        let app = VENS.ScanParameters(resolution: 300, pageSize: .longPage)
+        let settings = SSNR.ScanSettings(colorMode: .blackAndWhite, sides: .front, quality: .automatic)
+        let followed = settings.applied(to: app)
+        #expect(followed.parameters.colorMode == .blackAndWhite)
+        #expect(followed.parameters.resolution == 600)
+        #expect(followed.parameters.pageSize == .longPage)
+        #expect(followed.includeBacks == false)
+        // 150 dpi colour is 300 in black and white, 200 is 400.
+        #expect(settings.applied(to: VENS.ScanParameters(resolution: 150, pageSize: .automatic)).parameters.resolution == 300)
+        #expect(settings.applied(to: VENS.ScanParameters(resolution: 200, pageSize: .automatic)).parameters.resolution == 400)
+    }
+
+    @Test func overWiFiColourFromBlackAndWhiteHalvesTheResolutionUnlessALevelIsChosen() {
+        var app = VENS.ScanParameters(resolution: 400, pageSize: .automatic)
+        app.colorMode = .blackAndWhite
+        let automatic = SSNR.ScanSettings(colorMode: .color, sides: .both, quality: .automatic)
+        #expect(automatic.applied(to: app).parameters.colorMode == .color)
+        #expect(automatic.applied(to: app).parameters.resolution == 200)
+        #expect(automatic.applied(to: app).includeBacks == true)
+        let best = SSNR.ScanSettings(colorMode: .color, sides: nil, quality: .best)
+        #expect(best.applied(to: app).parameters.resolution == 300)
+        #expect(best.applied(to: app).includeBacks == nil)
+    }
+
+    /// Grey has no Wi-Fi mode and automatic keeps the app's; a combination the scanner does not take keeps the app's
+    /// settings whole.
+    @Test func overWiFiGreyAutomaticAndInvalidKeepTheApps() {
+        let app = VENS.ScanParameters(resolution: 200, pageSize: .automatic)
+        #expect(SSNR.ScanSettings(colorMode: .gray, sides: nil, quality: nil).applied(to: app).parameters == app)
+        #expect(SSNR.ScanSettings(colorMode: .automatic, sides: nil, quality: .automatic).applied(to: app).parameters == app)
+        let fixed = VENS.ScanParameters(resolution: 300, pageSize: .a4)
+        // Black and white needs the automatic size or a long page.
+        #expect(SSNR.ScanSettings(colorMode: .blackAndWhite, sides: nil, quality: nil).applied(to: fixed).parameters == fixed)
+    }
+}

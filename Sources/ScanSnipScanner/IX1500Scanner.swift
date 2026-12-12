@@ -116,6 +116,11 @@ public actor IX1500Scanner {
         public var parameters = VENS.ScanParameters(pageSize: .longPage)
         /// Whether backs are returned as pages (blank backs too: blank-page removal is off).
         public var includeBacks = true
+        /// In `.panelUser` mode, whether a scan from a tile follows the settings chosen for it on the panel
+        /// (`SSNR.Profile.scanSettings`, `SSNR.ScanSettings.applied(to:)`): one side or both, colour or black and
+        /// white, and the quality's resolution, in place of `parameters` and `includeBacks`. Grey and automatic
+        /// values keep the app's. The tile's settings come with `.scanStarted` either way.
+        public var followsPanelSettings = true
         public var commandTimeout: Duration = .seconds(10)
         public var readTimeout: Duration = .seconds(60)
         /// Between hardware-status reads while standing by, as ScanSnap Home polls.
@@ -801,10 +806,16 @@ public actor IX1500Scanner {
         let status = try? await command(stream, SSNR.hardwareStatus, inputLength: 0x30).data
         try Task.checkCancellation()
         let held = status.flatMap(VENS.scanButton) == .held
-        let parameters = held ? jobs.hold : jobs.press
+        var parameters = held ? jobs.hold : jobs.press
+        var includeBacks = configuration.includeBacks
+        if configuration.followsPanelSettings, let settings = profile?.scanSettings {
+            let followed = settings.applied(to: parameters)
+            parameters = SSNR.wiFiParameters(followed.parameters)
+            includeBacks = followed.includeBacks ?? includeBacks
+        }
         continuation.yield(.scanStarted(profile, longPage: parameters.pageSize == .longPage, held: held))
         do {
-            try await scanJob(stream, parameters) { continuation.yield(.page($0)) }
+            try await scanJob(stream, parameters, includeBacks: includeBacks) { continuation.yield(.page($0)) }
             continuation.yield(.scanEnded(nil))
         } catch let error as CancellationError {
             await endJob(stream)
@@ -818,7 +829,7 @@ public actor IX1500Scanner {
     /// ScanSnap Home's panel scan: `D5`, `D8`, `E9`, `D4`, then per sheet `E0`, both sides and the image
     /// information, until the feeder is empty; then `D6` on the same connection. Black and white sends no `E9`, as the
     /// ScanSnap iOS app, and its pages are TIFFs, kept as they came.
-    private func scanJob(_ stream: any VENSStream, _ parameters: VENS.ScanParameters,
+    private func scanJob(_ stream: any VENSStream, _ parameters: VENS.ScanParameters, includeBacks: Bool,
                          _ emit: (WiFiScanner.Page) -> Void) async throws {
         scanning = true
         stopRequested = false
@@ -855,7 +866,7 @@ public actor IX1500Scanner {
             let info = try await command(stream, VENS.imageInfoCommand(imageIndex: imageIndex + 1), inputLength: 0x20)
             let lines = FujitsuUSB.PageSize(data: info.data)?.lines ?? 0
             for (side, read) in [(FujitsuUSB.Side.front, front), (.back, back)]
-            where !read.isEmpty && (side == .front || configuration.includeBacks) {
+            where !read.isEmpty && (side == .front || includeBacks) {
                 emit(Self.page(read, lines: lines, parameters, index: index, side: side, sheet: sheet))
                 index += 1
             }

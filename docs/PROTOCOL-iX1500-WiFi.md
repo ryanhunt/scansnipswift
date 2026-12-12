@@ -75,6 +75,12 @@ found.
 **Icons:** the letter icons A and B are `icon_id` 66 and 67. Home's picker offers 100 icons (pictures, then 0-9,
 then A-Z); the picker's order does not match the numbers (Photo Album is 12, Scan to Cloud 21, Receipts 24).
 
+**Settings changed on the panel** (2026-12-13, firmware AB00, from a Mac over Wi-Fi): with our tile changed on the
+panel to simplex and black and white, the `0x0200` reply after Scan had `scan_info` `[{"doc_type": "document",
+"color_mode": "monochrome", "paper_handling": "single", "resolution": "auto", "long_page": true, ...}]` with the
+`_select` lists we wrote. So the panel's choice reaches the host in the tile's profile, and the host applies it
+(`SSNR.ScanSettings`). A changed `resolution` was not tried.
+
 **Profile settings:** Home wrote `paper_handling` `single` and `color_mode` `color` for a profile set to simplex
 and colour, and `both` and `auto` for the defaults. Home's file format, title and save folder are not in the
 profile. The `E9` and `D4` blocks Home sent were the same for both profiles (colour, both sides, automatic), so

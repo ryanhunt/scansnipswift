@@ -44,6 +44,11 @@ public actor USBScanner {
         /// On a duplex scanner (the iX500 and iX1500), return the back of each sheet too, as a page after the front. It
         /// scans both sides either way; false drops the backs.
         public var includeBacks = true
+        /// On a touch-panel scanner (`panelUser`), whether a scan from a tile follows the settings chosen for it on the
+        /// panel (`SSNR.Profile.scanSettings`): one side or both, colour, grey or black and white (made on the device,
+        /// as here always), and the quality's resolution, in place of `colorMode`, `resolution` and `includeBacks`.
+        /// Automatic values keep the app's (`following(_:)`). `.tile` reports the tile's settings either way.
+        public var followsPanelSettings = true
         /// Have the scanner crop each side to the paper, leaving out the grey backing beside it. On by default; off,
         /// a side has the whole window's width, as ScanSnap Home asks for it. Only on models that do it
         /// (`ScanSnapModel.cropsToPaperOverUSB`: the iX1500 and the iX500); the iX100 is not yet checked and is sent
@@ -198,7 +203,9 @@ public actor USBScanner {
     }
 
     private let channel: any SCSIChannel
-    private let configuration: Configuration
+    private var configuration: Configuration
+    /// The configuration now: the app's, except during a tile scan that follows the panel.
+    var configurationForTesting: Configuration { configuration }
     private let window: FujitsuUSB.Window
     private var scanning = false
     private var stopRequested = false
@@ -1327,6 +1334,11 @@ public actor USBScanner {
                 guard scanOnButton, profile?.userID == user.identity.userID else { continue }
                 // Home sent these around each scan; what they do is not known, so a refusal does not stop the scan.
                 try? await panelMode(.scanning)
+                let appSettings = configuration
+                if configuration.followsPanelSettings, let settings = profile?.scanSettings {
+                    configuration = configuration.following(settings)
+                }
+                defer { configuration = appSettings }
                 try await buttonScan(longPage: held, continuation)
                 try? await panelMode(.jobEnded)
             }
@@ -2202,5 +2214,28 @@ public actor USBScanner {
 
     private func report(_ progress: Progress) {
         configuration.onProgress?(progress)
+    }
+}
+
+extension USBScanner.Configuration {
+    /// This configuration changed to follow a touch-panel tile's settings (`followsPanelSettings`): its colour mode
+    /// (black and white keeps this configuration's threshold), its quality's resolution, rounded down to one USB takes
+    /// (150, 200, 300 or 600: Better in black and white, 400 dpi, gives 300), and one side or both. Automatic values,
+    /// and values this package does not know, keep this configuration's.
+    public func following(_ settings: SSNR.ScanSettings) -> Self {
+        var followed = self
+        switch settings.colorMode {
+        case .color: followed.colorMode = .color
+        case .gray: followed.colorMode = .gray
+        case .blackAndWhite:
+            if case .blackAndWhite = colorMode {} else { followed.colorMode = .blackAndWhite() }
+        case .automatic, nil: break
+        }
+        let blackAndWhite = if case .blackAndWhite = followed.colorMode { true } else { false }
+        if let resolution = settings.quality?.resolution(blackAndWhite: blackAndWhite) {
+            followed.resolution = [600, 300, 200, 150].first { $0 <= resolution } ?? 150
+        }
+        if let sides = settings.sides { followed.includeBacks = sides == .both }
+        return followed
     }
 }

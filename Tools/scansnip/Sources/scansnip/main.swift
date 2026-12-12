@@ -974,7 +974,8 @@ do {
                         stamped("this user's tiles written to the scanner")
                     case .tile(let profile):
                         stamped("Scan on tile " + (profile.map { "\"\($0.name)\"" } ?? "(none named)")
-                                + (profile?.userID == panelUser?.identity.userID ? "" : ": not this user's, no scan"))
+                                + (profile?.userID == panelUser?.identity.userID ? "" : ": not this user's, no scan")
+                                + tileSettings(profile))
                     }
                 }
                 return pages
@@ -1385,7 +1386,8 @@ do {
                 case .notice(let notice):
                     stamped("notice \(notice.kind), counter \(notice.counter)")
                 case .scanButton(let profile):
-                    stamped("Scan pressed" + (scanButton ? "" : " with " + (profile.map { "\"\($0.name)\" on the panel" } ?? "no profile named")))
+                    stamped("Scan pressed" + (scanButton ? "" : " with " + (profile.map { "\"\($0.name)\" on the panel" } ?? "no profile named"))
+                            + tileSettings(profile))
                 case .notOurProfile:
                     stamped("that profile is another user's: not scanning")
                 case .scanStarted(_, let longPage, let held):
@@ -1430,4 +1432,13 @@ do {
     fail("\(error)")
 } catch {
     fail("\(error)")
+}
+
+/// A tile's settings chosen on the panel, as `; panel: black and white, front only, quality auto`, or "".
+func tileSettings(_ profile: SSNR.Profile?) -> String {
+    guard let settings = profile?.scanSettings else { return "" }
+    let mode = settings.colorMode.map { "\($0)" } ?? "unknown mode"
+    let sides = settings.sides.map { $0 == .both ? "both sides" : "front only" } ?? "unknown sides"
+    let quality = settings.quality.map { "quality \($0)" } ?? "unknown quality"
+    return "; panel: \(mode), \(sides), \(quality)"
 }
