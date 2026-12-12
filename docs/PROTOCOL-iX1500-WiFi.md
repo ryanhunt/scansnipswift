@@ -79,7 +79,10 @@ then A-Z); the picker's order does not match the numbers (Photo Album is 12, Sca
 panel to simplex and black and white, the `0x0200` reply after Scan had `scan_info` `[{"doc_type": "document",
 "color_mode": "monochrome", "paper_handling": "single", "resolution": "auto", "long_page": true, ...}]` with the
 `_select` lists we wrote. So the panel's choice reaches the host in the tile's profile, and the host applies it
-(`SSNR.ScanSettings`). A changed `resolution` was not tried.
+(`SSNR.ScanSettings`). Written by us over USB (2026-12-13), `resolution` `normal`, `fine`, `superfine` and
+`excellent` showed as Normal, Better, Best and Excellent, `color_mode` `gray` as Gray, and `paper_handling` `single` as
+Simplex. A tile changed on the panel and scanned showed its written settings again afterwards, with no write from us:
+a panel change lasts one scan.
 
 **Profile settings:** Home wrote `paper_handling` `single` and `color_mode` `color` for a profile set to simplex
 and colour, and `both` and `auto` for the defaults. Home's file format, title and save folder are not in the

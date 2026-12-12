@@ -353,13 +353,27 @@ reply said `single` and `monochrome`). By default a tile's scan follows them (`f
 | Normal, Better, Best, Excellent | 150, 200, 300, 600 dpi; 300, 400, 600, 600 in black and white | the same, rounded down to 150, 200, 300 or 600 |
 | Automatic | the app's setting (black and white at the app's colour resolution doubled) | the app's setting |
 
-Which `resolution` value names which level (`normal`, `fine`, `superfine`, `excellent`) is inferred from their
-order; only `auto` was seen on hardware. A combination the scanner does not take keeps the app's settings. The
+The `resolution` values `normal`, `fine`, `superfine` and `excellent` show on the panel as Normal, Better, Best and
+Excellent (checked by writing each, 2026-12-13). A combination the scanner does not take keeps the app's settings. The
 settings come with `.scanStarted` (Wi-Fi) and `.tile` (USB) either way; set `followsPanelSettings` to false to ignore
 them. The app's own settings apply again to the next scan. Checked on the iX1500 (2026-12-13) with the tile set to
 simplex and black and white and the app's settings colour and both sides: over Wi-Fi one G4 TIFF at 600 dpi (the
 app's 300 doubled), front only; over USB one one-bit page at the app's 150 dpi, front only. ScanSnap Home does the same on the computer: it always asks
 the scanner for colour and both sides.
+
+**Showing the app's settings on the tile.** Give the tile `scanSettings` and the panel shows them, so a person sees
+what a scan will do and can change it there for one scan:
+
+```swift
+let settings = SSNR.ScanSettings(colorMode: .color, sides: .both,
+                                 quality: SSNR.ScanSettings.Quality(resolution: 300, blackAndWhite: false))  // Best
+let tile = SSNR.PanelProfile(id: myTileID, name: "My App", iconID: 78, scanSettings: settings)
+```
+
+A nil field (or no `scanSettings`) keeps ScanSnap Home's template: automatic colour and quality, both sides. A change
+made on the panel lasts for one scan: after it the tile shows the written settings again, with nothing rewritten (the
+iX1500 over USB, 2026-12-13: changed to simplex, scanned front only, back to duplex). Standing by also writes the
+tiles again when the scanner's differ from `scanSettings`, comparing only the fields given.
 
 **One Scan button instead of a user and tiles**, as the ScanSnap iOS app connects: set `configuration.mode =
 .scanButton`. No `addUser()`, no pairing, nothing written to the scanner. While `standby()` runs the panel shows

@@ -32,8 +32,8 @@ extension SSNR {
         }
 
         /// The panel's image quality. PFU's help gives Normal 150 dpi (300 in black and white), Better 200 (400), Best
-        /// 300 (600) and Excellent 600 (1200). Which `resolution` value names which level is inferred from their order
-        /// (`normal`, `fine`, `superfine`, `excellent`); only `auto` was seen on hardware.
+        /// 300 (600) and Excellent 600 (1200). `normal`, `fine`, `superfine` and `excellent` show as Normal, Better,
+        /// Best and Excellent (each written to a tile and read on the iX1500's panel, 2026-12-13).
         public enum Quality: String, Sendable, Equatable {
             case automatic = "auto", normal, better = "fine", best = "superfine", excellent
 
