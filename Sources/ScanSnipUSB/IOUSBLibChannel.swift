@@ -8,7 +8,8 @@ import ScanSnipScanner
 /// A ScanSnap on USB through IOKit's IOUSBLib plug-in (`IOUSBInterfaceInterface300`): the way to USB in the App
 /// Sandbox, where IOUSBHost is refused the interface even with `com.apple.security.device.usb`
 /// (`kIOReturnNotPermitted`, macOS 27.2, 2026-12-12). It works unsandboxed too. macOS only; on iPadOS use
-/// `DriverKitChannel`.
+/// `DriverKitChannel`. Checked on an iX1500 (firmware AB00, macOS 27.2, 2026-12-12): from a sandboxed app, info, the
+/// page count, the Wi-Fi MAC and a two-sided scan; unsandboxed, the same reads. Not yet checked on the iX500 or iX100.
 ///
 /// A sandboxed app needs `com.apple.security.app-sandbox` and `com.apple.security.device.usb`, nothing else.
 /// It finds the scanner as `IOUSBHostChannel` does (vendor `0x04C5`, by product ID and location ID), frames commands
@@ -118,14 +119,15 @@ public final class IOUSBLibChannel: SCSIChannel, @unchecked Sendable {
 
     /// The step of opening that failed.
     enum OpenStep {
-        case plugIn, interfaceVersion, open, endpoints
+        case plugIn, interfaceVersion, open, endpoints, other
 
         init(_ step: ssiousblib_step) {
             switch step {
             case SSIOUSBLIB_STEP_PLUGIN: self = .plugIn
             case SSIOUSBLIB_STEP_INTERFACE: self = .interfaceVersion
+            case SSIOUSBLIB_STEP_OPEN: self = .open
             case SSIOUSBLIB_STEP_ENDPOINTS: self = .endpoints
-            default: self = .open
+            default: self = .other
             }
         }
     }

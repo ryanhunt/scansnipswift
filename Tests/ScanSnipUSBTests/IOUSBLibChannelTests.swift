@@ -363,15 +363,24 @@ enum ChannelUnderTest: String, CaseIterable, Sendable {
         #expect(libTried == [.ioUSBLib])
     }
 
-    @Test func notPermittedIsFoundInTheErrorOrUnderIt() {
+    /// What IOUSBHost threw in the App Sandbox (iX1500, macOS 27.2, 2026-12-12): `kIOReturnInternalError` in its own
+    /// domain, with no underlying error. `kIOReturnNotPermitted` counts too, in the error or under it.
+    @Test func theSandboxsRefusalIsRecognised() {
+        let seen = NSError(domain: "IOUSBHostErrorDomain", code: Int(Int32(bitPattern: 0xE000_02C9)))
         let direct = NSError(domain: NSOSStatusErrorDomain, code: Int(Int32(bitPattern: 0xE000_02E2)))
         let unsigned = NSError(domain: "IOUSBHostErrorDomain", code: 0xE000_02E2)
         let wrapped = NSError(domain: "IOUSBHostErrorDomain", code: 1, userInfo: [NSUnderlyingErrorKey: direct])
-        let other = NSError(domain: NSOSStatusErrorDomain, code: Int(Int32(bitPattern: 0xE000_02C5)))
-        #expect(USBChannel.isNotPermitted(direct))
-        #expect(USBChannel.isNotPermitted(unsigned))
-        #expect(USBChannel.isNotPermitted(wrapped))
-        #expect(!USBChannel.isNotPermitted(other))
+        #expect(USBChannel.isRefusal(seen))
+        #expect(USBChannel.isRefusal(direct))
+        #expect(USBChannel.isRefusal(unsigned))
+        #expect(USBChannel.isRefusal(wrapped))
+    }
+
+    /// ScanSnap Home holding the scanner, or no device, is not the sandbox's refusal: no IOUSBLib attempt.
+    @Test func otherOpenFailuresAreNotARefusal() {
+        for code: UInt32 in [0xE000_02C5, 0xE000_02C0, 0xE000_02BC] {
+            #expect(!USBChannel.isRefusal(NSError(domain: "IOUSBHostErrorDomain", code: Int(Int32(bitPattern: code)))))
+        }
     }
 
     @Test func theTestRunnerIsNotSandboxed() {

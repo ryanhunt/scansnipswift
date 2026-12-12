@@ -23,6 +23,7 @@ typedef struct ssiousblib_interface ssiousblib_interface;
 
 /// The step of `ssiousblib_open` that failed, for the error message.
 typedef enum {
+    /// No step failed, or memory ran out.
     SSIOUSBLIB_STEP_NONE = 0,
     /// IOCreatePlugInInterfaceForService with kIOUSBInterfaceUserClientTypeID.
     SSIOUSBLIB_STEP_PLUGIN = 1,

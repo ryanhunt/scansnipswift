@@ -34,15 +34,16 @@ public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable
     /// Opens the first connected ScanSnap with one of `productIDs` (any Fujitsu device if empty) and, if given, at
     /// `locationID`.
     ///
-    /// In the App Sandbox this fails: IOUSBHost is refused the interface (`kIOReturnNotPermitted`) even with
+    /// In the App Sandbox this fails: IOUSBHost is refused the interface (`kIOReturnNotPermitted` inside, reported as
+    /// `kIOReturnInternalError`) even with
     /// `com.apple.security.device.usb`. Use `USBChannel.open()`, which picks `IOUSBLibChannel` there.
     public static func open(productIDs: [UInt16] = ScanSnapModel.usb.flatMap(\.usbProductIDs),
                             locationID: UInt32? = nil) throws -> IOUSBHostChannel {
         try open(productIDs: productIDs, locationID: locationID, reportingNotPermitted: false)
     }
 
-    /// `open`, but a refusal with `kIOReturnNotPermitted` throws `USBChannel.NotPermitted` (holding the error `open`
-    /// throws for it) when `reportingNotPermitted`, so `USBChannel` can try IOUSBLib instead.
+    /// `open`, but the App Sandbox's refusal (`USBChannel.isRefusal`) throws `USBChannel.NotPermitted` (holding the
+    /// error `open` throws for it) when `reportingNotPermitted`, so `USBChannel` can try IOUSBLib instead.
     static func open(productIDs: [UInt16], locationID: UInt32?, reportingNotPermitted: Bool) throws -> IOUSBHostChannel {
         var found = USBRegistry.interfaces()
         defer { for candidate in found { IOObjectRelease(candidate.service) } }
@@ -53,7 +54,7 @@ public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable
             interface = try IOUSBHostInterface(__ioService: service, options: [], queue: nil, interestHandler: nil)
         } catch {
             let failure = ScannerError.network("cannot open the USB interface: \(error.localizedDescription)")
-            if reportingNotPermitted && USBChannel.isNotPermitted(error) { throw USBChannel.NotPermitted(error: failure) }
+            if reportingNotPermitted && USBChannel.isRefusal(error) { throw USBChannel.NotPermitted(error: failure) }
             throw failure
         }
         var bulkIn: IOUSBHostPipe?, bulkOut: IOUSBHostPipe?

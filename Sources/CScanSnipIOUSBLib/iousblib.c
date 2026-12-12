@@ -55,7 +55,7 @@ ssiousblib_return_t ssiousblib_open(uint32_t service, ssiousblib_interface **res
     if (opened == NULL) {
         (*interface)->USBInterfaceClose(interface);
         (*interface)->Release(interface);
-        *failedStep = SSIOUSBLIB_STEP_OPEN;
+        *failedStep = SSIOUSBLIB_STEP_NONE;
         return kIOReturnNoMemory;
     }
     opened->interface = interface;

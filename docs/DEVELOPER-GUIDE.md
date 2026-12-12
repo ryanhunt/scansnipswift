@@ -143,14 +143,17 @@ with the same `BulkCommand`).
 | IOUSBLib (`USBTransport.ioUSBLib`) | `IOUSBLibChannel` | The App Sandbox, and unsandboxed processes |
 
 IOUSBHost is refused the scanner's interface in the App Sandbox, even with the USB entitlement:
-`IOUSBHostInterface` gets `kIOReturnNotPermitted` (`0xE00002E2`) from `IOServiceOpen`, and the sandbox logs no
-denial, so it looks like another app holds the scanner. IOKit's older IOUSBLib plug-in (`IOUSBInterfaceInterface300`)
-opens the same interface sandboxed (macOS 27.2, iX1500, 2026-12-12). Scanning through it is not yet checked on
-hardware.
+`IOUSBHostInterface` gets `kIOReturnNotPermitted` (`0xE00002E2`) from `IOServiceOpen` and throws an error with
+`kIOReturnInternalError` (`0xE00002C9`). The sandbox logs no denial, so it looks like another app holds the scanner.
+IOKit's older IOUSBLib plug-in (`IOUSBInterfaceInterface300`) opens the same interface sandboxed. Checked on an iX1500
+(firmware AB00, macOS 27.2, 2026-12-12): a sandboxed app read info, the page count and the Wi-Fi MAC over IOUSBLib and
+scanned a sheet, both sides at 150 dpi; unsandboxed, the same reads worked over both transports. The iX500 and iX100
+are not yet checked over IOUSBLib.
 
 `USBChannel.open()` (`transport: .automatic`, the default) picks for you: IOUSBLib when the process is sandboxed
-(`USBChannel.isSandboxed`), otherwise IOUSBHost, and IOUSBLib if IOUSBHost is still refused with
-`kIOReturnNotPermitted`. Unsandboxed apps get IOUSBHost, as before. Name one to force it:
+(`USBChannel.isSandboxed`), otherwise IOUSBHost, and IOUSBLib if IOUSBHost is still refused as the sandbox refuses it
+(`kIOReturnNotPermitted` or `kIOReturnInternalError`). Unsandboxed apps get IOUSBHost, as before. Name one to force
+it:
 
 ```swift
 let channel = try USBChannel.open(transport: .ioUSBLib)   // or IOUSBLibChannel.open(), IOUSBHostChannel.open()

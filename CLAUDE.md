@@ -237,10 +237,14 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 - **IOUSBHost is refused in the App Sandbox; IOUSBLib is not** (macOS 27.2, iX1500, 2026-12-12): a process with
   `com.apple.security.app-sandbox` and `com.apple.security.device.usb` gets `kIOReturnNotPermitted` (`0xE00002E2`) from
   `IOServiceOpen` inside `IOUSBHostInterface(__ioService:)`, with no sandbox denial logged and nothing else holding the
-  interface, so it looked like a held scanner. IOUSBLib (`IOCreatePlugInInterfaceForService` with
-  `kIOUSBInterfaceUserClientTypeID`, `IOUSBInterfaceInterface300`, `USBInterfaceOpen`) opens it, sandboxed and not.
+  interface, so it looked like a held scanner. The error the init throws carries `kIOReturnInternalError`
+  (`0xE00002C9`, `IOUSBHostErrorDomain`, nothing under it), not `0xE00002E2`: a fallback keyed to that code never fired
+  until the real error was read. IOUSBLib (`IOCreatePlugInInterfaceForService` with `kIOUSBInterfaceUserClientTypeID`,
+  `IOUSBInterfaceInterface300`, `USBInterfaceOpen`, `ReadPipeTO`/`WritePipeTO`) opens it and scans, sandboxed and not
+  (iX1500: info, page count, MAC and a two-sided scan from a sandboxed `.app`; the iX500 and iX100 not yet checked).
   `USBChannel.open()` picks `IOUSBLibChannel` when sandboxed (or on that refusal) and `IOUSBHostChannel` otherwise;
-  keep both. A bare CLI signed with app-sandbox dies with SIGTRAP at launch: test sandboxed code from an `.app`.
+  keep both. A bare CLI signed with app-sandbox dies with SIGTRAP at launch: test sandboxed code from an `.app`, and
+  have that app delete its own output (its container is closed to other processes).
 - **ScanSnap Home's helper `SshResident` holds the USB interface** from login; quit ScanSnap Home rather than
   killing it (killing it while it held the scanner left the iX100 answering nothing until power-cycled, as
   did a run aborted mid-command). An iX100 asleep drops off USB entirely; the first command after waking can

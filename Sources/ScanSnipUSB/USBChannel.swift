@@ -8,8 +8,8 @@ import ScanSnipScanner
 /// Which macOS framework opens a ScanSnap on USB. `USBScanner` works the same on each: they differ only in how the
 /// bytes reach the scanner.
 public enum USBTransport: String, Sendable, Hashable, CaseIterable {
-    /// IOUSBLib in a sandboxed process; otherwise IOUSBHost, and IOUSBLib if IOUSBHost is refused the interface
-    /// (`kIOReturnNotPermitted`). The default.
+    /// IOUSBLib in a sandboxed process; otherwise IOUSBHost, and IOUSBLib if IOUSBHost is refused the interface as
+    /// the App Sandbox refuses it. The default.
     case automatic
     /// Apple's IOUSBHost framework (`IOUSBHostChannel`). Refused in the App Sandbox, even with
     /// `com.apple.security.device.usb` (macOS 27.2, 2026-12-12).
@@ -91,7 +91,7 @@ public enum USBChannel {
     }
 
     /// Opens through `transport` with `opening`, which gets `.ioUSBHost` or `.ioUSBLib` and throws `NotPermitted`
-    /// when IOUSBHost is refused the interface. Only `automatic` falls back, and only from IOUSBHost to IOUSBLib on
+    /// when IOUSBHost is refused the interface (`isRefusal`). Only `automatic` falls back, and only from IOUSBHost to IOUSBLib on
     /// `NotPermitted`; any other error, or a transport named, is thrown as it is.
     static func open<Channel>(transport: USBTransport, sandboxed: Bool,
                               opening: (USBTransport) throws -> Channel) throws -> Channel {
@@ -111,20 +111,27 @@ public enum USBChannel {
         }
     }
 
-    /// IOUSBHost was refused the interface (`kIOReturnNotPermitted`, as in the App Sandbox); `error` is what
+    /// IOUSBHost was refused the interface as the App Sandbox refuses it (`isRefusal`); `error` is what
     /// `IOUSBHostChannel.open` throws for it.
     struct NotPermitted: Error {
         let error: ScannerError
     }
 
-    /// IOKit's `kIOReturnNotPermitted`.
+    /// IOKit's `kIOReturnNotPermitted`, what `IOServiceOpen` answers inside IOUSBHost in the App Sandbox.
     static let notPermitted: UInt32 = 0xE000_02E2
+    /// IOKit's `kIOReturnInternalError`: the code of the error `IOUSBHostInterface(__ioService:)` throws for that
+    /// refusal (`IOUSBHostErrorDomain`, no underlying error; iX1500, macOS 27.2, 2026-12-12). The
+    /// `kIOReturnNotPermitted` shows only in IOUSBHost's log.
+    static let internalError: UInt32 = 0xE000_02C9
 
-    /// Whether `error`, or an error under it, carries `kIOReturnNotPermitted`.
-    static func isNotPermitted(_ error: any Error) -> Bool {
+    /// Whether `error` (from opening an IOUSBHost interface), or an error under it, is the App Sandbox's refusal:
+    /// `kIOReturnNotPermitted`, or `kIOReturnInternalError` as IOUSBHost reports it. Opening is the only step this is
+    /// asked of, so another failure (`kIOReturnExclusiveAccess` while ScanSnap Home holds the scanner, no scanner) is
+    /// not taken for it.
+    static func isRefusal(_ error: any Error) -> Bool {
         let nsError = error as NSError
-        if UInt32(truncatingIfNeeded: nsError.code) == notPermitted { return true }
-        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? any Error { return isNotPermitted(underlying) }
+        if [notPermitted, internalError].contains(UInt32(truncatingIfNeeded: nsError.code)) { return true }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? any Error { return isRefusal(underlying) }
         return false
     }
 }
