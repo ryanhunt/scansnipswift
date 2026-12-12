@@ -168,8 +168,8 @@ extension VENS {
         public var removesBlankPages: Bool
         /// Whether the scanner crops each side to the paper at `.automatic` and `.longPage` size, leaving out the grey
         /// backing beside it. On by default. Off, a side has the whole window's width, as ScanSnap Home asks for it.
-        /// The iX1500 does it (`SSNR.parameterBlock`), except in colour at 600 dpi; the iX500 over Wi-Fi does it at
-        /// every resolution but 600 dpi (`iX500CropsToPaper`, `iX500ParameterBlock`).
+        /// The iX1500 does it (`SSNR.parameterBlock`), except in colour at 600 dpi; the iX500 over Wi-Fi does it at every
+        /// resolution at the automatic size, and as a long page below 600 dpi (`iX500CropsToPaper`, `iX500ParameterBlock`).
         /// A fixed page size is never cropped. Black and white is always cropped: it has only the iOS app's block.
         public var cropsToPaper: Bool
 
@@ -256,16 +256,19 @@ extension VENS {
     }
 
     /// Whether an iX500 over Wi-Fi is sent the iOS app's cropping block (`SSNR.croppingParameterBlock`) for
-    /// `parameters`: colour, `cropsToPaper` on, any resolution but 600 dpi, and the automatic size or a long page.
-    /// Checked on hardware (iX500, firmware 0U00) at 300 dpi and the automatic size on 2026-12-12, and on 2026-12-13
-    /// at 150 and 200 dpi, as a long page, on a Scan-button hold and with three sheets in a job: each side came back
-    /// cropped to the sheet (docs/PROTOCOL-iX500-WiFi.md). **Never at 600 dpi**: the iX1500 took the block there, then
-    /// sent no image and stopped answering until it was turned off and on (2026-12-11), and the iX500's Wi-Fi hung on
-    /// blank-page removal at 600 dpi.
-    /// A fixed size gets Home's block.
+    /// `parameters`: colour, `cropsToPaper` on, and the automatic size, or a long page below 600 dpi.
+    /// Checked on hardware (iX500, firmware 0U00): 300 dpi at the automatic size on 2026-12-12; on 2026-12-13 150 and
+    /// 200 dpi, a long page, a Scan-button hold, three sheets in a job, blank-page removal at 300 dpi, and **600 dpi at
+    /// the automatic size**, one sheet and three, each side cropped to the sheet (docs/PROTOCOL-iX500-WiFi.md).
+    /// A long page at 600 dpi and a fixed size get Home's block: the long page at 600 dpi has not been run, and the
+    /// iX1500 refused it. The iX1500 itself hung on the block at 600 dpi (2026-12-11); this is the iX500 only.
     public static func iX500CropsToPaper(_ parameters: ScanParameters) -> Bool {
-        parameters.colorMode == .color && parameters.cropsToPaper && parameters.resolution != 600
-            && [.automatic, .longPage].contains(parameters.pageSize)
+        guard parameters.colorMode == .color, parameters.cropsToPaper else { return false }
+        switch parameters.pageSize {
+        case .automatic: return true
+        case .longPage: return parameters.resolution != 600
+        default: return false
+        }
     }
 
     /// `setParameters` data for the iX500 over Wi-Fi: the cropping block when `iX500CropsToPaper`, else ScanSnap Home's

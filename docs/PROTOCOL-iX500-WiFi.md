@@ -1260,9 +1260,9 @@ could have hung the scanner, as the iX1500's did at 600 dpi. It did not.
   information's lines, so the cut to the sheet's lines (above) leaves it alone. Over Home's block the sheet's width in
   the information is the window's.
 - `WiFiScanner` sends the block when `cropsToPaper` (on by default) is set, in colour (`VENS.iX500CropsToPaper`,
-  `VENS.iX500ParameterBlock`): first at 300 dpi and the automatic size only, since 2026-12-13 at every resolution but
-  600 dpi, at the automatic size and as a long page (next section). A fixed size and 600 dpi get Home's block. Never send
-  it at 600 dpi without a check on hardware: it hung the iX1500.
+  `VENS.iX500ParameterBlock`): first at 300 dpi and the automatic size only, since 2026-12-13 at every resolution at
+  the automatic size, and as a long page below 600 dpi (next sections). A fixed size and a long page at 600 dpi get
+  Home's block. The iX1500 hung on the block at 600 dpi; the iX500 did not (below).
 - Whether the iOS app's own iX500 block differs from the iX1500's is not known.
 
 ### The crop at 150 and 200 dpi, as a long page, on a hold, and in a stack (2026-12-13)
@@ -1284,8 +1284,27 @@ Each side comes back cropped to the sheet (the window's width is 2608 pixels at 
 so the cut to the information's lines leaves it alone. The width is a few pixels off the information's sheet width,
 as at 300 dpi before (deskew). The back of a sheet is a few pixels narrower or wider than its front. The hold came
 through `standby(scanOnButton:)`, which makes it a long page. Not checked:
-a fixed page size, which is Home's block; 600 dpi, which is never sent the cropping block; the same block with blank-page
-removal on (`D4` byte 8 `E0`) below 600 dpi.
+a fixed page size, which is Home's block; a long page at 600 dpi (never run on the iX500; the iX1500 refused it).
+
+### Blank-page removal with the crop block, and the crop block at 600 dpi (2026-12-13)
+
+Same setup, Mac over Wi-Fi, trace on. Straight after the USB runs one registration was refused as busy (status 6) and
+discovery's state word read `02`; within about a minute it read `01` again and registration worked (the USB cable was
+unplugged in that time, so the cause, the USB session or the cable, is not known).
+
+- **Blank-page removal below 600 dpi** (`--remove-blank`, `D4` byte 8 `E0` inside the cropping block): 300 dpi,
+  automatic size, a marked sheet and a fully blank one. The marked sheet came back both sides cropped (2472 × 3496 and
+  2475 × 3493, an A4 sheet in a 2608-pixel window), and both sides of the blank one came back with no image (the client
+  reports them as skipped). Nothing hung. Blank removal at 600 dpi stays refused (`ScanParameters.invalidReason`).
+- **The crop block at 600 dpi, automatic size, no blank removal** (the block as `croppingBlockHeader` builds it, byte 13
+  `80`, `E9` sent): the scanner took it and scanned, where the iX1500 hung. One marked sheet, 19 s: the image
+  information read `1460 2268 0970 0D80` (window 5216 × 8808, sheet 2416 × 3456), and the JPEGs were 2414 × 3425 front
+  and 2410 × 3452 back: the width cropped (the whole window is 5224), the length the sheet's. Three marked sheets in one
+  job: six sides in order, 2360 to 2556 × 3452 to 3600, no hang.
+
+`WiFiScanner` therefore sends the block at 600 dpi at the automatic size. A long page at 600 dpi (the iX1500 refused it,
+05/26/00) is not run, so it keeps Home's block: a hold at 600 dpi is still a long page with Home's block. Not checked:
+a stack longer than three sheets, or another sheet size, at 600 dpi.
 
 ### The iX500 crops over USB with page `3C` `80 80 80 80` (2026-12-13)
 
