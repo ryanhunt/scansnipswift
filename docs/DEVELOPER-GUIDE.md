@@ -443,6 +443,14 @@ over USB crops at 150, 300 and 600 dpi and on a Scan-button hold (2026-12-13: a 
 automatic-width bit with Home's overscan left on hung an iX1500 until it was turned off and on; the library never
 sends that.
 
+**The iX1500 over USB at 600 dpi** cuts only the length: each side keeps the whole window's width (5224 pixels).
+Colour and grey come that way; crop them in the app. Black and white is made on the device, and its light grey
+backing (about 220 of 255) would turn white, so `USBScanner` first finds the paper's columns in the grey image
+(`PaperEdges`: white paper is 247 to 253 there, its edge a shadow of about 195) and cuts the page to them, 1/100 in
+wider each side. Checked 2026-12-13: a sheet about 104 mm wide came 2468 and 2469 pixels wide of 5224, front and back.
+When the edges are not clear (paper reaching a side, an uneven backing, paper no brighter than it) the page keeps the
+whole width, so a page 5224 wide is uncropped.
+
 **The iX500's page length over Wi-Fi** (checked from a Mac, 2026-12-12): at 300 dpi the JPEG already has the sheet's
 length (2608 × 1424 for a small slip); at 600 dpi it has the whole 373 mm window (5224 × 8808, grey below a 2768-line
 sheet). `WiFiScanner` reads the image information after each sheet and cuts both sides to the sheet's lines (at

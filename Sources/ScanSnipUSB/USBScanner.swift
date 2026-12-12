@@ -54,7 +54,8 @@ public actor USBScanner {
         /// (`ScanSnapModel.cropsToPaperOverUSB`: the iX1500 and the iX500); the iX100 is not yet checked and is sent
         /// Home's setup either way. At 600 dpi the iX1500 cuts only the length: each side keeps the window's whole width
         /// (checked twice on one sheet, 2026-12-12), so crop the width in the app; the iX500 crops the width at 600 dpi
-        /// too (2026-12-13).
+        /// too (2026-12-13). Black and white made here from the iX1500 at 600 dpi is cut to the paper's width first
+        /// (`PaperEdges`), as its backing turns white once thresholded; colour and grey there keep the whole width.
         public var cropsToPaper = true
         /// End the scan after this many sheets; nil scans until none is left. On the iX500 a sheet left in the
         /// feeder may already have started to feed: the scan ends with halt and cancel, which ejects it unscanned

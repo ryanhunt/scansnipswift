@@ -7,17 +7,21 @@
 /// where a run of columns at least `resolution / 10` wide (0.1 in) is brighter than it by `margin`. Nil when that is
 /// not clear (no backing at the sides, the backing uneven, paper as dark as the backing, or under 1 in found): keep
 /// the whole width rather than risk cutting print.
+///
+/// Measured on the iX1500 over USB at 600 dpi (2026-12-13, a white sheet about 104 mm wide): the backing's columns
+/// 219 to 226 (varying by up to 4 across the outer 1%), white paper 247 to 253, and a shadow of about 190 to 200 at
+/// the paper's edges; both sides found the same width to a pixel.
 public enum PaperEdges {
     /// The columns the paper covers, widened by 1/100 in each side; nil to keep the whole width.
     public static func columns(gray: [UInt8], width: Int, height: Int, resolution: Int,
-                               margin: Int = 6) -> ClosedRange<Int>? {
+                               margin: Int = 8) -> ClosedRange<Int>? {
         guard width > 0, height > 0, gray.count >= width * height, resolution > 0 else { return nil }
         let level = percentileLevels(gray: gray, width: width, height: height)
         let outer = max(8, width / 100)
         guard width > outer * 4 else { return nil }
         let leftOuter = level[0..<outer], rightOuter = level[(width - outer)..<width]
         // Uneven outer columns: paper reaching the side, or something on the backing.
-        func even(_ slice: ArraySlice<Int>) -> Bool { (slice.max()! - slice.min()!) <= margin / 2 }
+        func even(_ slice: ArraySlice<Int>) -> Bool { (slice.max()! - slice.min()!) <= margin }
         guard even(leftOuter), even(rightOuter) else { return nil }
         let backing = max(leftOuter.max()!, rightOuter.max()!)
         let paper = level.map { $0 >= backing + margin }
