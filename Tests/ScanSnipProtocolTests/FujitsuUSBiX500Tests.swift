@@ -96,10 +96,14 @@ import Testing
         }
     }
 
-    @Test func onlyTheIX1500CropsOverUSB() {
+    /// Seen on hardware: the iX1500 (2026-12-09) and the iX500 (2026-12-13); the models only driven from public
+    /// information (the iX500 EE, the iX1600) and the iX100 are sent Home's pages.
+    @Test func onlyTheCheckedModelsCropOverUSB() {
         #expect(ScanSnapModel.iX1500.cropsToPaperOverUSB)
-        #expect(!ScanSnapModel.iX500.cropsToPaperOverUSB)
+        #expect(ScanSnapModel.iX500.cropsToPaperOverUSB)
         #expect(!ScanSnapModel.iX100.cropsToPaperOverUSB)
+        #expect(!ScanSnapModel.iX500EE.cropsToPaperOverUSB)
+        #expect(!ScanSnapModel.iX1600.cropsToPaperOverUSB)
     }
 
     @Test func commands() {

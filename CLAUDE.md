@@ -183,7 +183,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 - The iX500 always scans colour and both sides, as JPEGs. ScanSnack's notes say Wi-Fi pages arrive rotated by
   180°, but a slip loaded top edge first came upright over Wi-Fi and USB (2026-11-30); over Wi-Fi the scanner's
   password is the settings file's `PwdCode`. The JPEG has the sheet's height at 300 dpi but the whole 373 mm window's at
-  600 dpi (5224 × 8808; 2026-12-12): `WiFiScanner` reads the image information after each sheet and cuts to its lines. Over Wi-Fi the iX500 crops to the paper with the iX1500's iOS-app block (`cropsToPaper`, on by default), in colour at 150, 200 and 300 dpi, at the automatic size and as a long page, a Scan-button hold included (checked 2026-12-13, firmware 0U00: a slip came back 1731 × 1202 of 2608 at 300 dpi; 609 and 642 of 1296 at 150, 843 and 819 of 1728 at 200; a long page and a hold 780 to 980 wide of 2608; three sheets in a job). **Never at 600 dpi** (the iX1500 hung there), where `WiFiScanner` sends Home's block and cuts the length only; over USB the iX500 is not cropped (untried).
+  600 dpi (5224 × 8808; 2026-12-12): `WiFiScanner` reads the image information after each sheet and cuts to its lines. Over Wi-Fi the iX500 crops to the paper with the iX1500's iOS-app block (`cropsToPaper`, on by default), in colour at 150, 200 and 300 dpi, at the automatic size and as a long page, a Scan-button hold included (checked 2026-12-13, firmware 0U00: a slip came back 1731 × 1202 of 2608 at 300 dpi; 609 and 642 of 1296 at 150, 843 and 819 of 1728 at 200; a long page and a hold 780 to 980 wide of 2608; three sheets in a job). **Never at 600 dpi** (the iX1500 hung there), where `WiFiScanner` sends Home's block and cuts the length only; over USB it crops too (below).
   The image index is one byte counting sides, so start a new job before 128 sheets (`VENS.maximumSheetsPerJob` is 120).
 - A feed that reports "feeder empty" (3/80/03) is also how a job ends: check the hopper bit in the hardware
   status before telling the user the feeder is empty.
@@ -317,6 +317,13 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   `3A 2F 2B` (2026-12-08); `scan()` cuts a sheet over 376 mm (no jam), and a hold on the tile scans it whole. Another user
   chosen and back during `standby()` gets our tiles written again (3 s) and Scan works; after we let go our user shows
   greyed, "The device is not responding", as Home's does.
+- **The iX500 crops over USB with page `3C` `80 80 80 80`** (firmware 0U00, 2026-12-13): the iX1500's pages, overscan off
+  (never automatic width with it on). 150, 300 and 600 dpi, a three-sheet stack and a Scan-button hold (a long page) came
+  back cropped: 1206 × 1728 of 2608 at 300 dpi, **2434 of 5224 at 600 dpi** (the iX1500 crops only the length there). On by
+  default (`cropsToPaperOverUSB`); the tool's `usb scan --no-crop` turns it off. **It lost a sheet:** with the crop page,
+  the third of three sheets was fed and pushed out unscanned, twice. The status read `00 00 80 80` (byte 2 bit 7 a picked
+  sheet, byte 3 bit 7 the feeder sensor empty) and `USBScanner` took it as the end. `waitForSheet` now takes byte 2 bit 7 as
+  paper on every duplex JPEG model; test stacks of three each time. docs/PROTOCOL-iX500-WiFi.md.
 - **iX1500 over USB: Home drives the panel with the Wi-Fi JSON calls** (USB captures of Home for Windows,
   2026-12-07): each `0x41` sub (`0x0210` take the panel, `0x0100` read, `0x0110` write, `0x0200` which tile,
   `0x0410` let go) goes through `SETUP PROF INFO ` in five SEND/RECEIVE DIAGNOSTIC steps; the write needed no

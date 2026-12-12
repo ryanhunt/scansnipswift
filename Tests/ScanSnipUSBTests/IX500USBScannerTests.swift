@@ -42,7 +42,9 @@ import ScanSnipScanner
     /// a gamma curve, this package a straight line.
     @Test func theSequenceFollowsHomes() async throws {
         let device = SimulatedIX500(sheets: [10, 10])
-        _ = try await pages(USBScanner(channel: device, configuration: configuration()))
+        var configuration = configuration()
+        configuration.cropsToPaper = false  // Home's own pages; the cropping ones are tested below
+        _ = try await pages(USBScanner(channel: device, configuration: configuration))
         let window = FujitsuUSB.DuplexJPEGWindow(resolution: 150)
         // Pre-read, six MODE SELECT pages, SET WINDOW, gamma and JPEG tables once; SET WINDOW again for the second
         // sheet; nothing after the end (no buffering page, unlike the iX100).
@@ -175,8 +177,8 @@ extension IX500USBScannerTests {
     }
 }
 
-/// The iX1500 crops each side to the paper over USB when page `3C` asks for it (2026-12-09); the iX500 is sent Home's
-/// pages until it is checked.
+/// The iX1500 (2026-12-09) and the iX500 (2026-12-13) crop each side to the paper over USB when page `3C` asks for it;
+/// a model not checked is sent Home's pages.
 extension IX500USBScannerTests {
     private func modePagesSent(product: String, model: ScanSnapModel?, crops: Bool? = nil) async throws -> [[UInt8]] {
         let device = SimulatedIX500(sheets: [10], product: product, revision: "AB00")
@@ -198,8 +200,15 @@ extension IX500USBScannerTests {
             == FujitsuUSB.DuplexJPEGWindow.modePages)
     }
 
-    @Test func anIX500IsSentHomesPages() async throws {
-        #expect(try await modePagesSent(product: "ScanSnap iX500", model: .iX500) == FujitsuUSB.DuplexJPEGWindow.modePages)
+    @Test func anIX500CropsByDefaultToo() async throws {
+        #expect(try await modePagesSent(product: "ScanSnap iX500", model: .iX500) == FujitsuUSB.DuplexJPEGWindow.croppingModePages)
+        #expect(try await modePagesSent(product: "ScanSnap iX500", model: nil) == FujitsuUSB.DuplexJPEGWindow.croppingModePages)
+        #expect(try await modePagesSent(product: "ScanSnap iX500", model: .iX500, crops: false)
+            == FujitsuUSB.DuplexJPEGWindow.modePages)
+    }
+
+    @Test func anUncheckedModelIsSentHomesPages() async throws {
+        #expect(try await modePagesSent(product: "ScanSnap iX500", model: .iX500EE) == FujitsuUSB.DuplexJPEGWindow.modePages)
     }
 }
 
@@ -219,6 +228,19 @@ extension IX500USBScannerTests {
         // Three sheets and the feed that ends the job, answered 3/80/03; nothing ejected.
         #expect(await device.cdbs.filter { $0 == FujitsuUSB.Command.feed }.count == 4)
         #expect(await device.ejected == 0)
+    }
+
+    /// The iX500 over USB with the crop page (2026-12-13, firmware 0U00): after the second of three sheets the status
+    /// read `00 00 80 80` and the job ended with the third sheet pushed out unscanned, twice. Without the crop page all
+    /// three came through.
+    @Test func anIX500SheetPickedEarlyIsScanned() async throws {
+        let device = SimulatedIX500(sheets: [30, 20, 10], product: "ScanSnap iX500", revision: "0U00")
+        await device.setPicking(nextSheet: true, showsPickedSheet: true)
+        let pages = try await pages(USBScanner(channel: device, configuration: configuration()))
+        #expect(pages.map(\.height) == [30, 30, 20, 20, 10, 10])
+        #expect(await device.ejected == 0)
+        // The iX500's job still ends as Home's does: the one feed that answers 3/80/03, no feed beyond it.
+        #expect(await device.cdbs.filter { $0 == FujitsuUSB.Command.feed }.count == 4)
     }
 
     @Test func anIX1500SheetPickedEarlyIsScannedByOneMoreFeed() async throws {
@@ -308,14 +330,6 @@ extension IX500USBScannerTests {
         #expect(await !device.cdbs.contains(FujitsuUSB.Command.discharge))
         // A clean end: the last feed answered "no paper", and the panel left the scanning screen by itself.
         #expect(await device.panelModes.isEmpty)
-    }
-
-    @Test func anIX500EndsWhenItsFeederReadsEmpty() async throws {
-        let device = SimulatedIX500(sheets: [30, 20, 10])
-        await device.setPicking(nextSheet: true, showsPickedSheet: true)
-        let pages = try await pages(USBScanner(channel: device, configuration: configuration()))
-        // The iX500 is left as checked on hardware: the feeder bit alone decides.
-        #expect(pages.count == 4)
     }
 }
 

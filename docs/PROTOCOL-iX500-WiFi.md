@@ -1286,3 +1286,33 @@ as at 300 dpi before (deskew). The back of a sheet is a few pixels narrower or w
 through `standby(scanOnButton:)`, which makes it a long page. Not checked:
 a fixed page size, which is Home's block; 600 dpi, which is never sent the cropping block; the same block with blank-page
 removal on (`D4` byte 8 `E0`) below 600 dpi.
+
+### The iX500 crops over USB with page `3C` `80 80 80 80` (2026-12-13)
+
+Checked from a Mac over USB (iX500, firmware 0U00, IOUSBHost, the iX1500 also on the bus and left alone), with the
+trace on: ScanSnap Home's setup with only MODE SELECT page `3C` changed to automatic width, automatic length, deskew and
+overscan off (`FujitsuUSB.DuplexJPEGWindow.croppingModePages`, the iX1500's pages of 2026-12-09). Never automatic width
+with overscan on: it hung the iX1500. Marked blank sheets, except the hold (a receipt strip, deleted unseen). Nothing
+hung or stalled. The page size read after the sheet (16 bytes, window then sheet, big-endian u32s):
+
+| Setting | Page size read | Each side's JPEG |
+|---|---|---|
+| 150 dpi, one sheet | 1304 × 2224, then 640 × 872 (`0518 08B0 0280 0368`) | 638 × 872 front, 635 × 872 back |
+| 300 dpi, one sheet | 2608 × 4456, then 1208 × 1728 (`0A30 1168 04B8 06C0`) | 1206 × 1728 front, 1207 × 1728 back |
+| 600 dpi, one sheet | 5224 × 8912, then 2440 × 3488 (`1468 22D0 0988 0DA0`) | 2434 × 3488 front, 2445 × 3488 back |
+| 300 dpi, Scan-button hold (long page) | 2608 × 10192, then 992 × 8824 (`0A30 27D0 03E0 2278`) | 987 × 8824 front, 973 × 8824 back |
+| 300 dpi, three sheets in one job | not read | six sides in order, 1207 to 1287 × 1736 to 1760 |
+
+So the iX500 crops the width at 600 dpi over USB, which the iX1500 does not (it cuts only the length there). Without
+the crop page the same stack came back 2608 pixels wide (1904 to 1920 lines), as Home's pages always did.
+
+**A third sheet was lost with the crop page, then fixed.** Twice, with three sheets loaded, only two were scanned and
+the third was fed and pushed out unscanned. The trace showed the iX1500's pattern: after the second sheet the hardware
+status read `00 00 80 80` (byte 2 bit 7, a sheet already picked; byte 3 bit 7, the feeder sensor empty), and
+`USBScanner` took the empty sensor as the end and ended the job with the feed that pulled the picked sheet through. The
+iX500 sets byte 2 bit 7 as the iX1500 does, so `USBScanner` now takes it as paper on every duplex JPEG model
+(`waitForSheet`); the iX500 keeps its own end of job and early stop (no extra feed, no discharge loop:
+`ScanSnapModel.picksNextSheetEarly` is still the iX1500's). The nine-sheet job of 2026-11-30 had come through by timing.
+With the fix, three sheets with the crop page gave six sides. Not checked: an early stop (`maximumSheets`) with the
+fix, which is unchanged for the iX500.
+
