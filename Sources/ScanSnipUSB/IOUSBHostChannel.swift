@@ -5,8 +5,8 @@ import IOUSBHost
 import ScanSnipProtocol
 import ScanSnipScanner
 
-/// A ScanSnap on USB, through Apple's IOUSBHost framework (no libusb, no driver). macOS only; on iPadOS use
-/// `DriverKitChannel`.
+/// A ScanSnap on USB, through Apple's IOUSBHost framework (no libusb, no driver), for unsandboxed processes. macOS
+/// only; in the App Sandbox use `IOUSBLibChannel` (or `USBChannel.open()`, which picks), on iPadOS `DriverKitChannel`.
 ///
 /// The scanner's one interface is vendor-specific with a bulk OUT and a bulk IN endpoint (on the iX100, `0x02`
 /// and `0x81`) and no driver attached, so an ordinary process can open it. Transfers block, so they run on a
@@ -18,26 +18,12 @@ public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable
     private let queue = DispatchQueue(label: "scansnip.usb")
     private let closed = LockedFlag()
 
-    /// A ScanSnap on USB, found without opening it.
-    public struct Connected: Sendable, Hashable {
-        /// Its USB product ID (vendor `FujitsuUSB.vendorID`).
-        public let productID: UInt16
-        /// macOS's location ID: which port it is plugged into, so two scanners of one model can be told apart. It
-        /// stays the same while the scanner stays in that port. The scanners give no USB serial number
-        /// (`iSerialNumber` 0 on the iX500 and iX100, 2026-11-30), so this is the only way to pick one without
-        /// sending it a command.
-        public let locationID: UInt32
-        /// The model, if this package knows it.
-        public var model: ScanSnapModel? {
-            ScanSnapModel.matching(usbVendorID: ScanSnapModel.usbVendorID, productID: productID)
-        }
-    }
+    /// A ScanSnap on USB, found without opening it (the same for both macOS transports).
+    public typealias Connected = USBChannel.Connected
 
     /// The ScanSnaps connected now.
     public static func connected() -> [Connected] {
-        let found = interfaces()
-        defer { for candidate in found { IOObjectRelease(candidate.service) } }
-        return found.map { Connected(productID: $0.productID, locationID: $0.locationID) }
+        USBChannel.connected()
     }
 
     /// The product IDs of ScanSnaps connected now (vendor `FujitsuUSB.vendorID`).
@@ -47,22 +33,28 @@ public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable
 
     /// Opens the first connected ScanSnap with one of `productIDs` (any Fujitsu device if empty) and, if given, at
     /// `locationID`.
+    ///
+    /// In the App Sandbox this fails: IOUSBHost is refused the interface (`kIOReturnNotPermitted`) even with
+    /// `com.apple.security.device.usb`. Use `USBChannel.open()`, which picks `IOUSBLibChannel` there.
     public static func open(productIDs: [UInt16] = ScanSnapModel.usb.flatMap(\.usbProductIDs),
                             locationID: UInt32? = nil) throws -> IOUSBHostChannel {
-        var found = interfaces()
+        try open(productIDs: productIDs, locationID: locationID, reportingNotPermitted: false)
+    }
+
+    /// `open`, but a refusal with `kIOReturnNotPermitted` throws `USBChannel.NotPermitted` (holding the error `open`
+    /// throws for it) when `reportingNotPermitted`, so `USBChannel` can try IOUSBLib instead.
+    static func open(productIDs: [UInt16], locationID: UInt32?, reportingNotPermitted: Bool) throws -> IOUSBHostChannel {
+        var found = USBRegistry.interfaces()
         defer { for candidate in found { IOObjectRelease(candidate.service) } }
-        guard let index = found.firstIndex(where: {
-            (productIDs.isEmpty || productIDs.contains($0.productID)) && (locationID == nil || $0.locationID == locationID)
-        }) else {
-            throw ScannerError.network("no ScanSnap on USB" + (locationID.map { String(format: " at location %08X", $0) } ?? ""))
-        }
-        let service = found.remove(at: index).service
+        let service = try USBRegistry.take(from: &found, productIDs: productIDs, locationID: locationID)
         defer { IOObjectRelease(service) }
         let interface: IOUSBHostInterface
         do {
             interface = try IOUSBHostInterface(__ioService: service, options: [], queue: nil, interestHandler: nil)
         } catch {
-            throw ScannerError.network("cannot open the USB interface: \(error.localizedDescription)")
+            let failure = ScannerError.network("cannot open the USB interface: \(error.localizedDescription)")
+            if reportingNotPermitted && USBChannel.isNotPermitted(error) { throw USBChannel.NotPermitted(error: failure) }
+            throw failure
         }
         var bulkIn: IOUSBHostPipe?, bulkOut: IOUSBHostPipe?
         for address in Array(0x01...0x0F) + Array(0x81...0x8F) {
@@ -155,37 +147,6 @@ public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable
             throw ScannerError.network("USB read of \(length) bytes: \(error.localizedDescription) (\(String(format: "0x%08x", UInt32(truncatingIfNeeded: (error as NSError).code))))")
         }
         return Array(UnsafeBufferPointer(start: data.bytes.assumingMemoryBound(to: UInt8.self), count: received))
-    }
-
-    // MARK: Finding the device
-
-    private struct Candidate {
-        let service: io_service_t
-        let productID: UInt16
-        let locationID: UInt32
-    }
-
-    /// Every IOUSBHostInterface from Fujitsu/PFU. Walking the registry found the iX100 where IOUSBHost's own
-    /// matching dictionary matched nothing (macOS 27.2.1).
-    private static func interfaces() -> [Candidate] {
-        var iterator: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostInterface"), &iterator)
-                == KERN_SUCCESS else { return [] }
-        defer { IOObjectRelease(iterator) }
-        var found: [Candidate] = []
-        while case let service = IOIteratorNext(iterator), service != 0 {
-            func number(_ key: String) -> Int? {
-                IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?
-                    .takeRetainedValue() as? Int
-            }
-            if number("idVendor") == Int(FujitsuUSB.vendorID), let product = number("idProduct") {
-                found.append(Candidate(service: service, productID: UInt16(truncatingIfNeeded: product),
-                                       locationID: UInt32(truncatingIfNeeded: number("locationID") ?? 0)))
-            } else {
-                IOObjectRelease(service)
-            }
-        }
-        return found
     }
 }
 

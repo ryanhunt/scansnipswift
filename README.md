@@ -122,7 +122,7 @@ On iOS, add `NSLocalNetworkUsageDescription` to `Info.plist`.
 ```swift
 import ScanSnipUSB
 
-let channel = try IOUSBHostChannel.open()
+let channel = try USBChannel.open()
 let scanner = USBScanner(channel: channel, configuration: .init(resolution: 300))
 for try await page in await scanner.scan() {
     save(page)
@@ -130,7 +130,9 @@ for try await page in await scanner.scan() {
 await channel.close()
 ```
 
-Quit ScanSnap Home before you use USB. It holds the USB connection while it runs.
+`USBChannel.open()` works in sandboxed and unsandboxed apps. A sandboxed app needs the
+`com.apple.security.device.usb` entitlement. Quit ScanSnap Home before you use USB. It holds the USB connection
+while it runs.
 
 For the iX1500, USB on an iPad, the Scan button and the scanner settings, read the
 [developer guide](docs/DEVELOPER-GUIDE.md).

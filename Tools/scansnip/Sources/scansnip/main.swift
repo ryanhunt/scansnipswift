@@ -139,6 +139,8 @@ let usage = """
 
     usb commands take --model <model> (ix100, ix500, ix1500, s1500 ...) or --location <location> (the port, as usb lists it) to pick a
     scanner; one of them is required when more than one ScanSnap could match. The scanners give no USB serial number.
+    usb commands take --transport auto|iousbhost|iousblib: the macOS framework that opens the scanner. auto (the default)
+    takes IOUSBLib in the App Sandbox, IOUSBHost otherwise; the tool runs unsandboxed, so name iousblib to check it.
 
     Put a sheet in when asked. Checked on the ScanSnap iX100, iX500 and iX1500; other models (iX1600, iX1400, iX1300,
     iX500 EE, S1500, S510, S500) are not yet checked on hardware and print a warning. Never prints the serial number or password, except usb wifi --reveal,
@@ -541,7 +543,7 @@ func describeHosts(_ table: FujitsuUSB.NetworkSetup.HostTable, originals: [[UInt
 do {
     switch verb {
     case "usb":
-        let connected = IOUSBHostChannel.connected()
+        let connected = USBChannel.connected()
         print("ScanSnaps on USB: " + connected.map {
             String(format: "04C5:%04X", $0.productID) + ($0.model.map { " \($0.name)" } ?? "")
                 + String(format: " at location %08X", $0.locationID)
@@ -569,7 +571,15 @@ do {
                  + ScanSnapModel.usb.map { $0.name.lowercased() }.joined(separator: "|") + " or --location <location>")
         }
         if candidates.count == 1, let warning = candidates[0].model?.untestedWarning { print("warning: " + warning) }
-        let usbChannel = try IOUSBHostChannel.open(productIDs: productIDs, locationID: locationID)
+        let transport: USBTransport = switch option("--transport", in: arguments)?.lowercased() {
+        case nil, "auto", "automatic": .automatic
+        case "iousbhost", "host": .ioUSBHost
+        case "iousblib", "lib": .ioUSBLib
+        case let other?: fail("unknown transport \(other); use auto, iousbhost or iousblib")
+        }
+        let usbChannel = try USBChannel.open(transport: transport, productIDs: productIDs, locationID: locationID)
+        print("USB transport: " + (usbChannel is IOUSBLibChannel ? "IOUSBLib" : "IOUSBHost")
+              + (transport == .automatic ? " (automatic)" : ""))
         let channel: any SCSIChannel = tracing ? TracingSCSIChannel(base: usbChannel) : usbChannel
         if givenHost == "hosts" {
             do {

@@ -63,7 +63,7 @@ USB needs a panel user (`Configuration.panelUser`). The iPad driver matches thei
 |---|---|
 | `ScanSnipProtocol` | Wire formats only, no I/O: the Wi-Fi protocol of the iX500 and iX100 (`VENS`: discovery, notices, registration, the SCSI tunnel, scan parameters for each model), the iX1500's `ssNR` dialect (`SSNR`: framing, registration and pairing, the touch panel's users and profiles as JSON), SCSI sense data, and the model table (`ScanSnapModel`). |
 | `ScanSnipScanner` | Talks to a scanner over Wi-Fi: `ScannerDiscovery.locate` finds it (remembered address, then a broadcast search), `WiFiScanner` scans pages from the iX100 and the iX500, stands by for the Scan button, says who holds the scanner, and reads or sets the iX500's automatic power-off. `IX1500Scanner` is the iX1500's client: its own panel user and tiles, Scan from those tiles or from one Scan button as the iOS app does, firmware and page counts, and who is chosen on the panel. Discovery finds all three models; `DiscoveredScanner.wiFiProtocol` says which client to use. |
-| `ScanSnipUSB` | Talks to a scanner over USB: `IOUSBHostChannel` opens it with Apple's IOUSBHost (macOS, no driver, no libusb), `DriverKitChannel` through the ScanSnip driver extension (iPadOS, M-series iPads), `USBScanner` scans pages in colour, grey (the scanner's own) or black and white (made from grey on the device), and reads the scanner's limits (`readInfo().limits`: resolutions, largest page, colour modes) and, on the iX500 and iX1500, its page counters (`readInfo().pageCount`: total sheets and the roller set, from `READ COUNT` as ScanSnap Home reads them; the iX100 is not asked). On the iX500 it scans both sides of each sheet as ScanSnap Home does, colour pages as the scanner's own JPEGs. It stands by for the Scan button (`standby(scanOnButton:)`, reading the hardware status as ScanSnap Home does; a 3 s hold scans an iX500 as a long page). On the iX1500 it drives the touch panel as ScanSnap Home does over USB: its panel user, that user's tiles, and Scan from them (`Configuration.panelUser`). It also does the scanner's setup over USB: reading the Wi-Fi settings, joining a network, DHCP or a fixed address, pairing, automatic power-off. |
+| `ScanSnipUSB` | Talks to a scanner over USB: on macOS `USBChannel.open()` opens it with Apple's IOUSBHost (`IOUSBHostChannel`) or, in the App Sandbox, IOKit's IOUSBLib (`IOUSBLibChannel`), no driver, no libusb; `DriverKitChannel` through the ScanSnip driver extension (iPadOS, M-series iPads), `USBScanner` scans pages in colour, grey (the scanner's own) or black and white (made from grey on the device), and reads the scanner's limits (`readInfo().limits`: resolutions, largest page, colour modes) and, on the iX500 and iX1500, its page counters (`readInfo().pageCount`: total sheets and the roller set, from `READ COUNT` as ScanSnap Home reads them; the iX100 is not asked). On the iX500 it scans both sides of each sheet as ScanSnap Home does, colour pages as the scanner's own JPEGs. It stands by for the Scan button (`standby(scanOnButton:)`, reading the hardware status as ScanSnap Home does; a 3 s hold scans an iX500 as a long page). On the iX1500 it drives the touch panel as ScanSnap Home does over USB: its panel user, that user's tiles, and Scan from them (`Configuration.panelUser`). It also does the scanner's setup over USB: reading the Wi-Fi settings, joining a network, DHCP or a fixed address, pairing, automatic power-off. |
 | `ScanSnipMetadata` | Optional: `ScanProvenance` writes where and how a page was scanned (scanner, firmware, date and time, resolution, size, colour, side) into JPEG, PNG and TIFF pages without re-encoding them, and into a `PDFDocument` the app made. |
 | `ScanSnipTesting` | For an app's test target, not the app: in-memory scanners that speak the Wi-Fi protocols. `SimulatedScanner` is an iX100, or an iX500 after `setModel("ScanSnap iX500")`: find it with `ScannerDiscovery.find(using: scanner.transport, ...)`, give `WiFiScanner` that transport, load sheets (`loadSheet`, `setDuplexSheets`), stand by and call `pressScanButton(held:)`; `events`, `heartbeats` and `registeredMAC` say what the client did. `FakeIX1500` is a transport for `IX1500Scanner`: in `.scanButton` mode a Scan notice (`FakeIX1500.scanNotice`), sheets and the hardware status; for a panel user the profile list, a user chosen on the panel later (`choose(_:profileList:)`) and the lists written (`profileWrites`); and what the client sent (`sheetsFed`, `dataOut`). Both follow the protocol notes and the hardware runs, not every firmware; there is no USB fake. |
 | `ScanSnipHomeImages` | Optional, macOS only: pictures of each model from the user's installed ScanSnap Home (`ScanSnapHomeImages`): the list icon and the larger picture as `NSImage`s, and the picture's PNG file path. They are PFU's artwork, so this package ships none; with Home not installed every lookup gives nil, and apps should keep their own picture for that. |
@@ -119,7 +119,7 @@ Over USB on a Mac:
 ```swift
 import ScanSnipUSB
 
-let channel = try IOUSBHostChannel.open()                          // the first ScanSnap on USB
+let channel = try USBChannel.open()                                // the first ScanSnap on USB, sandboxed or not
 let scanner = USBScanner(channel: channel, configuration: .init(resolution: 300, colorMode: .gray))
 for try await page in await scanner.scan() {
     save(page.data, format: page.format, width: page.width, height: page.height)   // lines top edge first
@@ -127,11 +127,45 @@ for try await page in await scanner.scan() {
 await channel.close()
 ```
 
-With more than one ScanSnap plugged in, pick one: `IOUSBHostChannel.connected()` lists them without opening any
+With more than one ScanSnap plugged in, pick one: `USBChannel.connected()` lists them without opening any
 (product ID, model, and `locationID`, the port), and `open(productIDs: ScanSnapModel.iX100.usbProductIDs)` or
 `open(locationID:)` opens that one. The scanners give no USB serial number, so two of the same model are told apart
 by port. The tool takes `scansnip usb --model ix100|ix500` or `--location <location>`, and refuses to guess when
 more than one could match.
+
+**Sandboxed apps: which transport.** macOS has two ways to a USB device, and `ScanSnipUSB` offers both.
+`USBScanner` works the same on either: they differ only in how the bytes reach the scanner (each frames commands
+with the same `BulkCommand`).
+
+| Transport | Channel | Works in |
+|---|---|---|
+| IOUSBHost (`USBTransport.ioUSBHost`) | `IOUSBHostChannel` | Unsandboxed processes only |
+| IOUSBLib (`USBTransport.ioUSBLib`) | `IOUSBLibChannel` | The App Sandbox, and unsandboxed processes |
+
+IOUSBHost is refused the scanner's interface in the App Sandbox, even with the USB entitlement:
+`IOUSBHostInterface` gets `kIOReturnNotPermitted` (`0xE00002E2`) from `IOServiceOpen`, and the sandbox logs no
+denial, so it looks like another app holds the scanner. IOKit's older IOUSBLib plug-in (`IOUSBInterfaceInterface300`)
+opens the same interface sandboxed (macOS 27.2, iX1500, 2026-12-12). Scanning through it is not yet checked on
+hardware.
+
+`USBChannel.open()` (`transport: .automatic`, the default) picks for you: IOUSBLib when the process is sandboxed
+(`USBChannel.isSandboxed`), otherwise IOUSBHost, and IOUSBLib if IOUSBHost is still refused with
+`kIOReturnNotPermitted`. Unsandboxed apps get IOUSBHost, as before. Name one to force it:
+
+```swift
+let channel = try USBChannel.open(transport: .ioUSBLib)   // or IOUSBLibChannel.open(), IOUSBHostChannel.open()
+```
+
+A sandboxed app needs two entitlements, and nothing else for USB:
+
+```xml
+<key>com.apple.security.app-sandbox</key><true/>
+<key>com.apple.security.device.usb</key><true/>
+```
+
+This applies to a sandboxed login item or helper too. Run a sandboxed build from an `.app` bundle: a bare
+command-line executable signed with `com.apple.security.app-sandbox` is killed at launch (SIGTRAP). The tool takes
+`scansnip usb ... --transport auto|iousbhost|iousblib`; it runs unsandboxed, so `auto` gives IOUSBHost there.
 
 On the iX500 each sheet gives two pages, front then back (`page.side`, `page.sheet`; `includeBacks = false` drops
 the backs). Colour pages are JPEG files (`page.format == .jpeg`), compressed by the scanner as for ScanSnap Home;
@@ -392,7 +426,7 @@ background, as the demo app does. While one host stands by, Scan was seen active
 ```swift
 var configuration = USBScanner.Configuration(resolution: 300)
 configuration.panelUser = .init(identity: identity, profiles: [tile])
-let scanner = USBScanner(channel: try IOUSBHostChannel.open(), configuration: configuration)
+let scanner = USBScanner(channel: try USBChannel.open(), configuration: configuration)
 _ = try await scanner.addPanelUser()        // once; then choose the user on the panel
 for try await event in await scanner.standby() {
     if case .page(let page) = event { save(page) }

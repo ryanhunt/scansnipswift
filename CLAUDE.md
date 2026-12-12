@@ -58,6 +58,7 @@ Tools/scansnip/.build/debug/scansnip usb panel --update-user --identity <file> [
 Tools/scansnip/.build/debug/scansnip usb panel --remove-user --identity <file> # iX1500: remove it, another user chosen (a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb listen --identity <file> --scan    # iX1500: stand by as that user, scan from its tile (writes its tiles; ask first)
 Tools/scansnip/.build/debug/scansnip usb recover             # drop what a killed session left queued, then identify (no writes)
+Tools/scansnip/.build/debug/scansnip usb --transport iousblib        # any usb command: auto (default), iousbhost or iousblib
 Tools/scansnip/.build/debug/scansnip decode-usb captures/<file>.pcapng   # commands in a USB capture
 cd Examples/ScanSnipDemo && xcodegen generate && xcodebuild -project ScanSnipDemo.xcodeproj -target ScanSnipUSBDriver -sdk driverkit build CODE_SIGNING_ALLOWED=NO   # the iPad driver, unsigned
 ```
@@ -83,7 +84,8 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipProtocol/VENSPowerOff.swift` | Automatic power-off: `E6` over Wi-Fi, `GET`/`SET POWOFF TIME ` over USB, the values Home writes |
 | `Sources/ScanSnipProtocol/VENSWiFiTool.swift` | Control command `0x40`: the same setup reads over Wi-Fi (iX100), request and reply framing |
 | `Sources/ScanSnipProtocol/NetworkSetup.swift` | The Wi-Fi setup session over USB (`SETUP NET CMD`, iX500 and iX100): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, the join (`0x1006`, its result code), the address (`0x1003`, DHCP or fixed) and the name (`0x1002` with the port write `0x100A`), the scanner's Wi-Fi MAC in the network state; `USBScanner.readNetworkSetup`, `readWiFiMACAddress`, `reapplyNetwork`, `joinNetwork`, `setAddressing` and `rename` send it |
-| `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
+| `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS, unsandboxed), `IOUSBLibChannel` (macOS, sandboxed or not), `USBChannel` (`USBTransport`: `open()` picks one, `connected()`, the shared registry walk), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
+| `Sources/CScanSnipIOUSBLib/` | macOS only: C calls into IOKit's IOUSBLib plug-in (`IOUSBInterfaceInterface300`: open, bulk pipes, `ReadPipeTO`/`WritePipeTO`, stall clears) for `IOUSBLibChannel`; COM-style C that Swift cannot call cleanly |
 | `Sources/CScanSnipDriverKit/` | C client for the iPadOS driver (IOKit has no Swift module on iOS) and the selector contract the driver includes |
 | `Drivers/ScanSnipUSBDriver/` | The DriverKit driver extension for M-series iPads (C++ `.iig`/`.cpp`, personality, entitlements, Settings bundle); built and embedded by the demo's `ScanSnipDemoUSB` target |
 | `Sources/ScanSnipMetadata/` | Optional `ScanProvenance`: scan information into JPEG/PNG/TIFF without re-encoding (ImageIO), and into a `PDFDocument`'s info; the page initialisers are in `ScanSnipScanner` and `ScanSnipUSB`. Same shape as phastphotoswift's |
@@ -232,6 +234,13 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   sheet while it reads one; a scan that stopped without ending the job was followed by a jam on the next scan (Scan
   button flashing orange; open the ADF, remove it, power-cycle). Halt and cancel instead, which ejects the sheet
   unscanned. A slip put back by hand once answered 3/80/03 (no paper): press it in firmly.
+- **IOUSBHost is refused in the App Sandbox; IOUSBLib is not** (macOS 27.2, iX1500, 2026-12-12): a process with
+  `com.apple.security.app-sandbox` and `com.apple.security.device.usb` gets `kIOReturnNotPermitted` (`0xE00002E2`) from
+  `IOServiceOpen` inside `IOUSBHostInterface(__ioService:)`, with no sandbox denial logged and nothing else holding the
+  interface, so it looked like a held scanner. IOUSBLib (`IOCreatePlugInInterfaceForService` with
+  `kIOUSBInterfaceUserClientTypeID`, `IOUSBInterfaceInterface300`, `USBInterfaceOpen`) opens it, sandboxed and not.
+  `USBChannel.open()` picks `IOUSBLibChannel` when sandboxed (or on that refusal) and `IOUSBHostChannel` otherwise;
+  keep both. A bare CLI signed with app-sandbox dies with SIGTRAP at launch: test sandboxed code from an `.app`.
 - **ScanSnap Home's helper `SshResident` holds the USB interface** from login; quit ScanSnap Home rather than
   killing it (killing it while it held the scanner left the iX100 answering nothing until power-cycled, as
   did a run aborted mid-command). An iX100 asleep drops off USB entirely; the first command after waking can
