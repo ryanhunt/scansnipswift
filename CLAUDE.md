@@ -262,7 +262,8 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   did a run aborted mid-command). An iX100 asleep drops off USB entirely; the first command after waking can
   fail once.
 - **iPadOS USB goes through our driver extension** (checked 2026-11-29 on the iX100 and 2026-11-30 on the iX500, iPad
-  Pro M1, iPadOS 27.2.1; one personality per model in the driver's `Info.plist`): the
+  Pro M1, iPadOS 27.2.1; one personality per model in the driver's `Info.plist`; 0.4.9 through a USB hub with two scanners
+  on it, 2026-12-13: `DriverKitChannel.open()` takes the first the driver lists, so plug in only the one to use): the
   `ScanSnipDemoUSB` app embeds `Drivers/ScanSnipUSBDriver`, the user turns it on in Settings > General > Drivers,
   and `DriverKitChannel` frames commands exactly as on the Mac. Only M-series iPads; never iPhone. Read
   `Drivers/ScanSnipUSBDriver/README.md` before changing the driver (buffers mapped read-only that crash it,
