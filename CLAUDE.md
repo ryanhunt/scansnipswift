@@ -360,6 +360,9 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   pairing are only for a computer that wants several destinations.
 - **iX1500: start each job with `SSNR.startJob`** (`D5` byte 3 = 1, as the iOS app; 2026-12-06): with the iX500's `D5` the
   panel's sheet count runs on from scan to scan (since power-on), which looked like a bug in our sheet handling.
+- **iX1500: settings changed on the panel come with the tile** (2026-12-13): a tile changed there to simplex and
+  black and white gave `paper_handling` `single`, `color_mode` `monochrome` in the `0x0200` reply after Scan; the
+  scanner still scans what the host asks. Tile scans follow them (`SSNR.ScanSettings`, `followsPanelSettings`).
 - **iX1500: a hold shows only from a tile** (2026-12-06): holding a tile's Scan 3 s (button turns yellow) gives `C2`
   byte 4 `21` then `20` after the notice, as on the iX500; a press `01`. The `20` stays until the next press (the
   light goes back to blue after the scan), so only the first read after the notice counts. In one-button mode a hold

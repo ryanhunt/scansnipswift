@@ -284,10 +284,18 @@ public enum SSNR {
         public let displayOrder: Int?
         /// `prof_desc`: the panel shows the chosen tile's on the Scan button.
         public var description: String? = nil
+        /// `scan_info`: the tile's scan settings, one entry per document type. The panel's own changes to a tile
+        /// (colour mode, sides, quality) come back here in `JSONCall.panelProfile`'s reply (iX1500, 2026-12-13).
+        public var scanInfo: [ScanSettings]? = nil
+
+        /// The settings the tile scans documents with: the `document` entry of `scan_info`, else its first.
+        public var scanSettings: ScanSettings? {
+            scanInfo?.first { $0.documentType == "document" } ?? scanInfo?.first
+        }
 
         enum CodingKeys: String, CodingKey {
             case id = "prof_id", name = "prof_name", userID = "user_id", userName = "user_name", iconID = "icon_id"
-            case colorID = "color_id", displayOrder = "disp_order", description = "prof_desc"
+            case colorID = "color_id", displayOrder = "disp_order", description = "prof_desc", scanInfo = "scan_info"
         }
     }
 

@@ -200,7 +200,7 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         #expect(list.version == 3)
         #expect(list.profiles == [SSNR.Profile(id: "0123456789ABCDEF0123456789ABCDEF", name: "ScanSnip",
                                                userID: "FEDCBA9876543210FEDCBA9876543210", userName: "ScanSnip",
-                                               iconID: 68, colorID: 2, displayOrder: 6)])
+                                               iconID: 68, colorID: 2, displayOrder: 6, scanInfo: [])])
     }
 
     @Test func truncatedReply() {
@@ -493,7 +493,10 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         let list = try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(body))
         #expect(list.profiles == [SSNR.Profile(id: "0123456789ABCDEF0123456789ABCD01", name: "Tile",
                                                userID: "FEDCBA9876543210FEDCBA9876543210", userName: "Scan \"Snip\"",
-                                               iconID: 68, colorID: 2, displayOrder: 1, description: "Scan to it")])
+                                               iconID: 68, colorID: 2, displayOrder: 1, description: "Scan to it",
+                                               // The tile written offers every choice and starts at automatic.
+                                               scanInfo: [SSNR.ScanSettings(colorMode: .automatic, sides: .both,
+                                                                            quality: .automatic)])])
         let profile = try #require((object["profiles"] as? [[String: Any]])?.first)
         #expect(profile["prof_desc"] as? String == "Scan to it")
         #expect(profile["host_address"] as? String == "192.0.2.20")

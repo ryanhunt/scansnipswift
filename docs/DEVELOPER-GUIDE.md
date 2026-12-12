@@ -338,6 +338,27 @@ it. Show the app as ready only while this user is chosen. The scanner accepted t
 user was chosen (Home connected on the same Mac, 2026-12-11), and Scan on the panel went to Home. When it refuses the
 registration instead, `.waitingForPanel` comes first and the client tries again every `retryInterval`.
 
+**The panel's settings for a tile.** A person can change a tile's scan settings on the panel: colour, grey or black
+and white, one side or both, and the quality. The scanner reports them with the tile when Scan is pressed
+(`SSNR.Profile.scanSettings`: changed to simplex and black and white on the iX1500, firmware AB00, 2026-12-13, the
+reply said `single` and `monochrome`). By default a tile's scan follows them (`followsPanelSettings`, on both
+`IX1500Scanner.Configuration` and `USBScanner.Configuration`), in place of the app's settings for that scan:
+
+| Panel | Over Wi-Fi (`IX1500Scanner`) | Over USB (`USBScanner`) |
+|---|---|---|
+| One side | backs dropped | backs dropped |
+| Black and white | made on the scanner (`.blackAndWhite`) | made on the device from the scan |
+| Grey | colour, as no grey mode is known over Wi-Fi | made on the device |
+| Colour | colour | colour |
+| Normal, Better, Best, Excellent | 150, 200, 300, 600 dpi; 300, 400, 600, 600 in black and white | the same, rounded down to 150, 200, 300 or 600 |
+| Automatic | the app's setting (black and white at the app's colour resolution doubled) | the app's setting |
+
+Which `resolution` value names which level (`normal`, `fine`, `superfine`, `excellent`) is inferred from their
+order; only `auto` was seen on hardware. A combination the scanner does not take keeps the app's settings. The
+settings come with `.scanStarted` (Wi-Fi) and `.tile` (USB) either way; set `followsPanelSettings` to false to ignore
+them. The app's own settings apply again to the next scan. ScanSnap Home does the same on the computer: it always asks
+the scanner for colour and both sides.
+
 **One Scan button instead of a user and tiles**, as the ScanSnap iOS app connects: set `configuration.mode =
 .scanButton`. No `addUser()`, no pairing, nothing written to the scanner. While `standby()` runs the panel shows
 "Scan to the mobile device", the identity's name and one Scan button, whichever user was chosen (even with ScanSnap

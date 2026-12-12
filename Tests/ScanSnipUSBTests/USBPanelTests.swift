@@ -220,6 +220,49 @@ private let ourPanelTile = SimulatedIX500.Tile(id: ourTile.id, name: ourTile.nam
         #expect(!lengths.isEmpty && lengths.allSatisfy { $0 == 0x9F40 })
     }
 
+    /// Simplex and black and white chosen for the tile on the panel, as the iX1500 reported them (2026-12-13), with
+    /// Better quality: the front only, black and white, at 300 dpi (Better is 400 in black and white, which USB does
+    /// not take). The app's own settings (colour, both sides, 150 dpi) come back for the next scan.
+    @Test func aTileScanFollowsThePanelsSettings() async throws {
+        let device = await device(sheets: [40])
+        let scanner = scanner(device)
+        var tile = ourPanelTile
+        tile.scanInfo = ["color_mode": "monochrome", "paper_handling": "single", "resolution": "fine"]
+        var pages: [USBScanner.Page] = []
+        let events = try await standby(scanner, react: { event in
+            if case .panelUserChosen(true) = event { await device.tap(tile, reads: [0, 0x01]) }
+            if case .page(let page) = event { pages.append(page) }
+        }, until: { $0.contains { if case .scanEnded = $0 { true } else { false } } })
+        let tileEvent = events.compactMap { if case .tile(let profile) = $0 { profile } else { nil } }.first
+        #expect(tileEvent?.scanSettings == SSNR.ScanSettings(colorMode: .blackAndWhite, sides: .front, quality: .better))
+        #expect(pages.map(\.side) == [.front])
+        #expect(pages.first?.format == .blackAndWhite1)
+        #expect(pages.first?.resolution == 300)
+        #expect(await scanner.configurationForTesting.colorMode == .color)
+        #expect(await scanner.configurationForTesting.includeBacks)
+        #expect(await scanner.configurationForTesting.resolution == 150)
+    }
+
+    /// With `followsPanelSettings` off, the app's settings stand whatever the panel says.
+    @Test func aTileScanCanIgnoreThePanelsSettings() async throws {
+        let device = await device(sheets: [40])
+        var configuration = USBScanner.Configuration(resolution: 150)
+        configuration.pollInterval = .milliseconds(1)
+        configuration.buttonPollInterval = .milliseconds(1)
+        configuration.buttonSheetTimeout = patience
+        configuration.panelUser = .init(identity: identity, profiles: [ourTile])
+        configuration.followsPanelSettings = false
+        var tile = ourPanelTile
+        tile.scanInfo = ["color_mode": "monochrome", "paper_handling": "single", "resolution": "fine"]
+        var pages: [USBScanner.Page] = []
+        _ = try await standby(USBScanner(channel: device, configuration: configuration), react: { event in
+            if case .panelUserChosen(true) = event { await device.tap(tile, reads: [0, 0x01]) }
+            if case .page(let page) = event { pages.append(page) }
+        }, until: { $0.contains { if case .scanEnded = $0 { true } else { false } } })
+        #expect(pages.map(\.side) == [.front, .back])
+        #expect(pages.allSatisfy { $0.format == .jpeg && $0.resolution == 150 })
+    }
+
     @Test func aTapOnAnotherUsersTileScansNothing() async throws {
         let device = await device(sheets: [40])
         let events = try await standby(scanner(device), react: { event in
@@ -264,5 +307,36 @@ private let ourPanelTile = SimulatedIX500.Tile(id: ourTile.id, name: ourTile.nam
             for try await event in await scanner(device, panelUser: false).standby() { Issue.record("stood by: \(event)") }
         }
         #expect(await calls(device).isEmpty)
+    }
+}
+
+/// `Configuration.following(_:)`: the panel's choice over USB, where grey and black and white are made on the device.
+@Suite struct USBFollowingPanelSettingsTests {
+    @Test func blackAndWhiteKeepsTheAppsThreshold() {
+        var app = USBScanner.Configuration(resolution: 300)
+        app.colorMode = .blackAndWhite(threshold: 90)
+        let followed = app.following(SSNR.ScanSettings(colorMode: .blackAndWhite, sides: nil, quality: nil))
+        #expect(followed.colorMode == .blackAndWhite(threshold: 90))
+        #expect(followed.resolution == 300 && followed.includeBacks)
+    }
+
+    @Test func levelsRoundDownToWhatUSBTakes() {
+        let app = USBScanner.Configuration(resolution: 150)
+        let levels: [(SSNR.ScanSettings.ColorMode, SSNR.ScanSettings.Quality, Int)] = [
+            (.color, .normal, 150), (.color, .better, 200), (.gray, .best, 300), (.color, .excellent, 600),
+            (.blackAndWhite, .normal, 300), (.blackAndWhite, .better, 300), (.blackAndWhite, .best, 600),
+        ]
+        for (mode, quality, resolution) in levels {
+            #expect(app.following(SSNR.ScanSettings(colorMode: mode, sides: .both, quality: quality)).resolution == resolution)
+        }
+    }
+
+    @Test func automaticAndUnknownKeepTheApps() {
+        var app = USBScanner.Configuration(resolution: 200)
+        app.colorMode = .gray
+        app.includeBacks = false
+        let followed = app.following(SSNR.ScanSettings(colorMode: .automatic, sides: nil, quality: .automatic))
+        #expect(followed.colorMode == .gray && followed.resolution == 200 && !followed.includeBacks)
+        #expect(app.following(SSNR.ScanSettings(colorMode: .color, sides: .both, quality: nil)).includeBacks)
     }
 }

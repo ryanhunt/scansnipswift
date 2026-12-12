@@ -114,6 +114,9 @@ actor SimulatedIX500: SCSIChannel {
 
     struct Tile: Sendable {
         var id, name, userID: String
+        /// The tile's `scan_info` document entry as the panel reports it (`color_mode`, `paper_handling`,
+        /// `resolution`); none when empty.
+        var scanInfo: [String: String] = [:]
     }
 
     /// A touch panel (the iX1500's), answering `SETUP PROF INFO`; nil for a scanner without one.
@@ -126,7 +129,9 @@ actor SimulatedIX500: SCSIChannel {
     /// Scan tapped (`01`) or held (`21`) on a tile: byte 4 for the next status reads (`pressButton`), and the tile the
     /// panel then names.
     func tap(_ tile: Tile, reads: [UInt8] = [0x01]) {
-        panel?.tapped = SimulatedPanel.tile(id: tile.id, name: tile.name, userID: tile.userID)
+        var tapped = SimulatedPanel.tile(id: tile.id, name: tile.name, userID: tile.userID)
+        if !tile.scanInfo.isEmpty { tapped["scan_info"] = [tile.scanInfo.merging(["doc_type": "document"]) { $1 }] }
+        panel?.tapped = tapped
         pressButton(reads)
     }
 
