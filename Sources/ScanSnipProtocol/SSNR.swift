@@ -610,6 +610,33 @@ public enum SSNR {
     /// refused (sense 05/26/00) with cropping on and off; the cropping block at the automatic size was taken, but the
     /// first read never came and the scanner answered nothing until it was turned off and on. Home's block at the
     /// automatic size scanned both sides (5224 pixels wide) in 7.5 s. A sheet longer than 373 mm needs 300 dpi or less.
+    /// What a Scan press or hold on a tile scans over Wi-Fi (`IX1500Scanner.standby`): an app can record the settings a
+    /// button scan used without copying these rules.
+    ///
+    /// - A press scans `parameters`; a hold `onHold`, else `parameters` as a long page.
+    /// - With `tile` (the tapped tile's settings, when `followsPanelSettings` is on) they replace the app's
+    ///   (`ScanSettings.applied(to:)`), and `includeBacks` follows the tile's sides.
+    /// - A hold without `onHold` is for a sheet longer than the automatic size, so it stays a long page: colour at
+    ///   600 dpi goes at 300, as the iX1500 refuses a long page at 600 (2026-12-11), also when the tile asks for 600.
+    ///   `onHold` is scanned as given (with the tile's settings).
+    /// - Then `wiFiParameters`: colour at 600 dpi goes at the automatic size, uncropped.
+    public static func buttonScanParameters(_ parameters: VENS.ScanParameters, includeBacks: Bool, held: Bool,
+                                            onHold: VENS.ScanParameters? = nil, tile: ScanSettings? = nil)
+        -> (parameters: VENS.ScanParameters, includeBacks: Bool) {
+        var scan = parameters
+        if held {
+            if let onHold { scan = onHold } else { scan.pageSize = .longPage }
+        }
+        var backs = includeBacks
+        if let tile {
+            let followed = tile.applied(to: scan)
+            scan = followed.parameters
+            backs = followed.includeBacks ?? backs
+        }
+        if held, onHold == nil, scan.colorMode == .color, scan.resolution == 600 { scan.resolution = 300 }
+        return (wiFiParameters(scan), backs)
+    }
+
     public static func wiFiParameters(_ parameters: VENS.ScanParameters) -> VENS.ScanParameters {
         guard parameters.colorMode == .color, parameters.resolution == 600 else { return parameters }
         var sent = parameters

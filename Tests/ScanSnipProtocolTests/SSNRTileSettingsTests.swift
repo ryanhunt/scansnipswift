@@ -119,3 +119,44 @@ struct SSNRTileSettingsTests {
         #expect(Quality(resolution: 400, blackAndWhite: false) == nil)
     }
 }
+
+/// `SSNR.buttonScanParameters`: what a press or hold on a tile scans over Wi-Fi.
+@Suite struct SSNRButtonScanParametersTests {
+    private let app = VENS.ScanParameters(resolution: 600, pageSize: .automatic)
+
+    @Test func aHoldIsALongPageAt300WhenTheAppScansAt600() {
+        let hold = SSNR.buttonScanParameters(app, includeBacks: true, held: true)
+        #expect(hold.parameters.pageSize == .longPage && hold.parameters.resolution == 300)
+        // A press at 600 goes at the automatic size, uncropped.
+        let press = SSNR.buttonScanParameters(app, includeBacks: true, held: false)
+        #expect(press.parameters.pageSize == .automatic && press.parameters.resolution == 600)
+        #expect(!press.parameters.cropsToPaper)
+    }
+
+    /// The tile written Excellent (600 dpi) used to undo the hold's fallback: a long sheet then went at the automatic
+    /// size and jammed.
+    @Test func aTileAt600KeepsTheHoldALongPageAt300() {
+        let excellent = SSNR.ScanSettings(colorMode: .color, sides: .front, quality: .excellent)
+        let hold = SSNR.buttonScanParameters(app, includeBacks: true, held: true, tile: excellent)
+        #expect(hold.parameters.pageSize == .longPage)
+        #expect(hold.parameters.resolution == 300)
+        #expect(hold.includeBacks == false)
+        let press = SSNR.buttonScanParameters(VENS.ScanParameters(resolution: 300, pageSize: .automatic),
+                                              includeBacks: true, held: false, tile: excellent)
+        #expect(press.parameters.resolution == 600 && press.parameters.pageSize == .automatic)
+    }
+
+    @Test func blackAndWhiteHoldsKeepTheirResolution() {
+        let mono = SSNR.ScanSettings(colorMode: .blackAndWhite, sides: nil, quality: .best)
+        let hold = SSNR.buttonScanParameters(VENS.ScanParameters(resolution: 300, pageSize: .automatic),
+                                             includeBacks: true, held: true, tile: mono)
+        #expect(hold.parameters.colorMode == .blackAndWhite && hold.parameters.resolution == 600)
+        #expect(hold.parameters.pageSize == .longPage)
+    }
+
+    @Test func anOnHoldIsScannedAsGiven() {
+        let onHold = VENS.ScanParameters(resolution: 200, pageSize: .a4)
+        let hold = SSNR.buttonScanParameters(app, includeBacks: false, held: true, onHold: onHold)
+        #expect(hold.parameters == onHold && !hold.includeBacks)
+    }
+}

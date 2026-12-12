@@ -356,7 +356,10 @@ reply said `single` and `monochrome`). By default a tile's scan follows them (`f
 The `resolution` values `normal`, `fine`, `superfine` and `excellent` show on the panel as Normal, Better, Best and
 Excellent (checked by writing each, 2026-12-13). A combination the scanner does not take keeps the app's settings. The
 settings come with `.scanStarted` (Wi-Fi) and `.tile` (USB) either way; set `followsPanelSettings` to false to ignore
-them. The app's own settings apply again to the next scan. Checked on the iX1500 (2026-12-13) with the tile set to
+them. The app's own settings apply again to the next scan. A hold stays a long page whatever the tile says: over
+Wi-Fi colour at 600 dpi goes at 300 there, as the iX1500 refuses a long page at 600. `SSNR.buttonScanParameters` gives
+the settings a Wi-Fi button scan uses (press or hold, the tile's settings), for an app to record them. Over USB a hold
+is always a long page at the followed resolution (a long page at 600 dpi over USB not yet checked). Checked on the iX1500 (2026-12-13) with the tile set to
 simplex and black and white and the app's settings colour and both sides: over Wi-Fi one G4 TIFF at 600 dpi (the
 app's 300 doubled), front only; over USB one one-bit page at the app's 150 dpi, front only. ScanSnap Home does the same on the computer: it always asks
 the scanner for colour and both sides.
