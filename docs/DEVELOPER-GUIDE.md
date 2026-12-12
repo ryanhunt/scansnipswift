@@ -356,7 +356,9 @@ reply said `single` and `monochrome`). By default a tile's scan follows them (`f
 Which `resolution` value names which level (`normal`, `fine`, `superfine`, `excellent`) is inferred from their
 order; only `auto` was seen on hardware. A combination the scanner does not take keeps the app's settings. The
 settings come with `.scanStarted` (Wi-Fi) and `.tile` (USB) either way; set `followsPanelSettings` to false to ignore
-them. The app's own settings apply again to the next scan. ScanSnap Home does the same on the computer: it always asks
+them. The app's own settings apply again to the next scan. Checked on the iX1500 (2026-12-13) with the tile set to
+simplex and black and white and the app's settings colour and both sides: over Wi-Fi one G4 TIFF at 600 dpi (the
+app's 300 doubled), front only; over USB one one-bit page at the app's 150 dpi, front only. ScanSnap Home does the same on the computer: it always asks
 the scanner for colour and both sides.
 
 **One Scan button instead of a user and tiles**, as the ScanSnap iOS app connects: set `configuration.mode =
