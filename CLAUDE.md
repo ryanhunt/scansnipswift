@@ -52,6 +52,7 @@ Tools/scansnip/.build/debug/scansnip usb rename <name> | --factory   # the name 
 Tools/scansnip/.build/debug/scansnip [usb] power-off [--set 1h|2h|4h|8h|never]   # iX500 automatic power-off, Wi-Fi or USB (--set is a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb listen --model ix500 [--scan]   # stand by for the Scan button over USB, print status changes
 Tools/scansnip/.build/debug/scansnip usb mac                 # the scanner's Wi-Fi MAC over USB (no writes), then find it on Wi-Fi
+Tools/scansnip/.build/debug/scansnip usb cloud-off           # iX100: turn ScanSnap Cloud mode off for good (runs erase_token; a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb panel [--identity <file>]          # iX1500: the panel's users and tiles over USB (no writes)
 Tools/scansnip/.build/debug/scansnip usb panel --add-user --identity <file> # iX1500: add our panel user over USB (a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb panel --update-user --identity <file> [--name <n>] [--color <id>] # iX1500: its name, colour, tile (a write; ask first)
@@ -82,7 +83,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
 | `Sources/ScanSnipProtocol/VENSPowerOff.swift` | Automatic power-off: `E6` over Wi-Fi, `GET`/`SET POWOFF TIME ` over USB, the values Home writes |
 | `Sources/ScanSnipProtocol/VENSWiFiTool.swift` | Control command `0x40`: the same setup reads over Wi-Fi (iX100), request and reply framing |
-| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The Wi-Fi setup session over USB (`SETUP NET CMD`, iX500 and iX100): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, the join (`0x1006`, its result code), the address (`0x1003`, DHCP or fixed) and the name (`0x1002` with the port write `0x100A`), the scanner's Wi-Fi MAC in the network state; `USBScanner.readNetworkSetup`, `readWiFiMACAddress`, `reapplyNetwork`, `joinNetwork`, `setAddressing` and `rename` send it |
+| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The Wi-Fi setup session over USB (`SETUP NET CMD`, iX500 and iX100): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, the join (`0x1006`, its result code), the address (`0x1003`, DHCP or fixed) and the name (`0x1002` with the port write `0x100A`), the scanner's Wi-Fi MAC in the network state; the iX100's ScanSnap Cloud sign-out (`0xF001`, `0xF003` with `erase_token`'s path only); `USBScanner.readNetworkSetup`, `readWiFiMACAddress`, `reapplyNetwork`, `joinNetwork`, `setAddressing`, `rename` and `turnOffCloudMode` send it |
 | `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
 | `Sources/CScanSnipDriverKit/` | C client for the iPadOS driver (IOKit has no Swift module on iOS) and the selector contract the driver includes |
 | `Drivers/ScanSnipUSBDriver/` | The DriverKit driver extension for M-series iPads (C++ `.iig`/`.cpp`, personality, entitlements, Settings bundle); built and embedded by the demo's `ScanSnipDemoUSB` target |
@@ -203,6 +204,13 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   Home sends on quitting, starts it again. `USBScanner` ends it before a scan and restarts it after. `END WAITING
   SCAN` alone looked like a fix and was not. The iX100 sends USB lines top edge first
   (no rotation) with samples inverted.
+- **iX100 in Cloud mode: a USB scan just after power-on can fail** (2026-12-12): page `2C` `05` answered 3/80/33, or the
+  wait ended and the first image read overran (`0xe00002e8`) and hung the scanner until restarted with its cable
+  unplugged. The same sequence worked minutes later, with the sheet loaded first too, so neither the sheet nor the
+  order of the writes is the cause (it looked like a library bug; it was not). The fix is to turn Cloud mode off:
+  `USBScanner.turnOffCloudMode()` (`scansnip usb cloud-off`) runs ScanSnap Home's `erase_token` (`SETUP NET CMD`
+  `0xF001` 1, `0xF003` with that path only, `0xF001` 0); after a power cycle the button stayed blue, byte 16 `80`, and
+  hardware status byte 6 went from `20` to `00`. Only PFU's apps turn it back on.
 - **iX500 over USB** (checked 2026-11-30, firmware 0U00): `04C5:132B`, one vendor-class interface with no driver
   attached, USB 3 on the Mac. INQUIRY, the limits page and hardware status answer as on the iX100. The feeder
   sensor is hardware status byte 3 bit 7 (set while empty, as over Wi-Fi); the iX100's byte 2 "loaded" bit

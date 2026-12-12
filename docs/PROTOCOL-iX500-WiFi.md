@@ -454,7 +454,7 @@ joins, about 3.5 s) and twelve before `0x1007`. The finished reply:
 | `0x1004` | none; data length 0 | Start WPS (below); still busy when Home cancelled it |
 | `0x1007` | none; data length 0 | Cancel WPS (below); none |
 | `0xF001` | u32 1 or 0; data length 4 | Sent around `0xF003` (1 before, 0 after); perhaps a maintenance mode. No reply data |
-| `0xF003` | A NUL-terminated path in a 4080-byte buffer; data length 41 (the path's length) | Runs a program on the scanner (Initialize, below); 4 bytes, `00 00 00 00` (its exit status, probably) |
+| `0xF003` | A NUL-terminated path in a 4080-byte buffer; data length 41 (the path's length), and 16 + 41 (`00 39`) at 0 | Runs a program on the scanner (Initialize, below); 4 bytes, `00 00 00 00` (its exit status, probably). Sent alone with `erase_token`'s path it turned an iX100's ScanSnap Cloud mode off (docs/PROTOCOL-iX100-WiFi.md, 2026-12-12) |
 | `0x1008` | none; data length 0 | Initialize: reset the Wi-Fi settings (below); none |
 | `0x1002` | 136 bytes: the scanner's name and password (below) | none |
 | `0x100A` | 516 bytes: the notification port at 0, u16 little-endian, the rest zero (below) | none |
