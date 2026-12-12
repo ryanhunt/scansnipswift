@@ -176,6 +176,14 @@ This applies to a sandboxed login item or helper too. Run a sandboxed build from
 command-line executable signed with `com.apple.security.app-sandbox` is killed at launch (SIGTRAP). The tool takes
 `scansnip usb ... --transport auto|iousbhost|iousblib`; it runs unsandboxed, so `auto` gives IOUSBHost there.
 
+Neither transport needs Apple's approval: `com.apple.security.device.usb` is an ordinary sandbox entitlement. What
+App Review is likely to accept, and why a temporary-exception entitlement for IOUSBHost is the risky route, is in
+[docs/research/mac-app-sandbox-usb-and-app-review.md](research/mac-app-sandbox-usb-and-app-review.md). Apple staff
+prefer IOUSBHost and called the IOUSBLib workaround "less than ideal", so IOUSBLib could be restricted one day. The
+fallback then is the iPad's DriverKit driver as a macOS system extension:
+[docs/plans/macos-driver-extension.md](plans/macos-driver-extension.md) (a plan, reviewed, not built; such a driver
+would hold the scanner from ScanSnap Home and other apps while it is matched).
+
 On the iX500 each sheet gives two pages, front then back (`page.side`, `page.sheet`; `includeBacks = false` drops
 the backs). Colour pages are JPEG files (`page.format == .jpeg`), compressed by the scanner as for ScanSnap Home;
 grey and black and white are made on the device from them. Pages come out upright over USB. Stopping before the
@@ -215,6 +223,11 @@ command; checked on the iPad after kills at the start of a page read and 3 s int
 iX500 too: on the same iPad on 2026-11-30 (driver version 31), info answered and a sheet scanned both sides at 150 dpi
 (two 1304 × 712 JPEGs in 2.6 s) and at 300 dpi (two 2608 × 1432 JPEGs, 7.4 MB). 200 and 600 dpi, several sheets and drop-offs are not yet checked with the iX500
 on the iPad.
+
+0.4.9 on the same iPad, through a USB hub (2026-12-13): the iX500 read its info with the page count and scanned a
+sheet at 300 dpi, both sides; the iX1500 read its info with the page count and scanned a sheet cropped to the paper on
+the scanner (1211 × 1720 at 300 dpi), both sides. With both scanners on the hub, `DriverKitChannel.open()` opened the
+first service the driver listed (the iX500): it takes no model or location, so connect only the scanner to use.
 
 The protocol layer underneath builds and parses packets without opening sockets:
 

@@ -112,8 +112,10 @@ The driver is adapted from [phastphotoswift](https://github.com/ryanhunt/phastph
 **Signing.** A paid team is needed: a Personal Team cannot sign DriverKit, and "Sign to Run Locally" does not work
 for drivers. Development profiles allow any USB vendor ID. The first build must be in Xcode's GUI, which creates the
 DriverKit profiles; after that `xcodebuild -allowProvisioningUpdates` works. TestFlight and the App Store need
-Apple's DriverKit USB Transport grant for vendor ID `0x04C5` (Fujitsu/PFU's), so expect Apple to ask for PFU's
-authorisation.
+Apple's DriverKit USB Transport grant for vendor ID `0x04C5` (Fujitsu/PFU's). Apple staff wrote in Aug 2026 that a
+driver for another company's vendor ID does not normally need that company's authorisation; no request has been made
+for this driver yet (docs/research/mac-app-sandbox-usb-and-app-review.md). Ask for macOS in the same request if the
+driver may ship on the Mac (docs/plans/macos-driver-extension.md).
 
 ## Trying it with the demo app
 

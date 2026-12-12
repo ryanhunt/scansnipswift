@@ -187,7 +187,8 @@ In rough order of what an app needs most.
      the entitlement before shipping broadcast discovery; the remembered address and the one-by-one probe work
      without it;
    - Apple's DriverKit USB Transport grant for vendor ID `0x04C5`, which TestFlight and the App Store need for the
-     iPad driver; expect Apple to ask for PFU's authorisation;
+     iPad driver (Apple staff say a third-party vendor ID normally needs no authorisation from its maker; not yet
+     requested). Ask for macOS in the same request (docs/plans/macos-driver-extension.md);
    - CI building the demo app.
 3. **The scanner's remaining settings [HW]**, each from a capture already taken (docs/PROTOCOL-iX500-WiFi.md, "ScanSnap
    Home's Wi-Fi tool over USB"), never by trying opcodes:
@@ -236,6 +237,9 @@ In rough order of what an app needs most.
   single-sided output, blank-page detection, grey and black-and-white conversion, deskew and crop. These are
   host-side on the iX500 over USB: ScanSnap Home sends the same USB commands with blank-page removal on or off
   (2026-11-30). Over Wi-Fi both scanners can drop blank pages themselves (`removesBlankPages`).
+- **A DriverKit driver on macOS**, a third USB path beside IOUSBHost and IOUSBLib, only if Apple restricts IOUSBLib
+  in the sandbox or App Review rejects it: docs/plans/macos-driver-extension.md (reviewed plan, not built; its first
+  step is a hardware spike, a sandboxed app opening the driver).
 - **eSCL/AirScan bridge**, as ScanSnack does (ADR 0001 there), so other apps can scan through this package.
 
 ## Other models
