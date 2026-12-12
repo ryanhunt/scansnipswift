@@ -678,6 +678,45 @@ public actor USBScanner {
         }
     }
 
+    // MARK: ScanSnap Cloud mode (iX100)
+
+    /// Turns the iX100's ScanSnap Cloud mode off, as ScanSnap Home's Wi-Fi tool clears the cloud sign-in when it
+    /// initializes a scanner (USB capture, iX500, 2026-11-30): in a setup session, `maintenanceRequest(on: true)`, then
+    /// `eraseCloudTokenRequest` (the one program this package runs on a scanner), then `maintenanceRequest(on: false)`,
+    /// sent even when the run fails. From the next power-on the scanner no longer waits for ScanSnap Cloud: the Scan
+    /// button lights blue rather than purple, the hardware status no longer sets `FujitsuUSB.isWaitingToScan`, and a
+    /// USB scan no longer has to end the wait. A setting the scanner keeps; the settings file and the Wi-Fi network are
+    /// unchanged. Only PFU's apps set ScanSnap Cloud up again.
+    ///
+    /// Why: just after power-on in Cloud mode, a USB scan can fail where the same scan works minutes later (the wait's
+    /// MODE SELECT answered 3/80/33, or the first image read overran and the scanner stopped answering until restarted
+    /// with its cable unplugged; 2026-11-29 to 12-12). iX100 only: anything else throws
+    /// `ScannerError.unsupportedModel` before the session. Throws `ScannerError.unexpectedReply` if the program's exit
+    /// status is not 0. Not during a scan. Checked on an iX100 (firmware 0V00, 2026-12-12).
+    public func turnOffCloudMode() async throws {
+        typealias Setup = FujitsuUSB.NetworkSetup
+        try await inSetupSession(writing: "turning ScanSnap Cloud off", only: .iX100) {
+            try await self.setupCommand("SETUP NET CMD f001", Setup.maintenanceRequest(on: true),
+                                        opcode: Setup.maintenanceOpcode, replyLength: Setup.maintenanceReplyLength)
+            let ran: FujitsuUSB.NetworkSetup.Reply
+            do {
+                ran = try await self.setupCommand("SETUP NET CMD f003", Setup.eraseCloudTokenRequest,
+                                                  opcode: Setup.runOpcode, replyLength: Setup.runReplyLength)
+            } catch {
+                _ = try? await self.setupCommand("SETUP NET CMD f001", Setup.maintenanceRequest(on: false),
+                                             opcode: Setup.maintenanceOpcode, replyLength: Setup.maintenanceReplyLength)
+                throw error
+            }
+            try await self.setupCommand("SETUP NET CMD f001", Setup.maintenanceRequest(on: false),
+                                        opcode: Setup.maintenanceOpcode, replyLength: Setup.maintenanceReplyLength)
+            let status = ran.exitStatus
+            guard ran.result == 0, status == 0 else {
+                throw ScannerError.unexpectedReply("erase_token answered result \(ran.result), exit status "
+                                                   + (status.map { String($0) } ?? "missing"))
+            }
+        }
+    }
+
     /// The host table before and after a change to it.
     public struct HostTableChange: Sendable, Equatable {
         public let before: FujitsuUSB.NetworkSetup.HostTable
@@ -760,10 +799,14 @@ public actor USBScanner {
     /// Held as a scan holds the scanner, so nothing else is sent during the session. A session that writes names
     /// it in `writing`, and is refused on an iX1500 or a model not yet checked on hardware before it starts: the
     /// iX1500's reads were checked (2026-12-06), no write was.
-    private func inSetupSession<T: Sendable>(writing: String? = nil, _ body: () async throws -> T) async throws -> T {
+    private func inSetupSession<T: Sendable>(writing: String? = nil, only model: ScanSnapModel? = nil,
+                                             _ body: () async throws -> T) async throws -> T {
         try await exclusively {
             try await self.wake()
             if let writing { try await self.refuseSetupWrite(writing) }
+            if let model, try await self.usbModel() != model {
+                throw ScannerError.unsupportedModel("not an \(model.name)")
+            }
             let started = try await self.diagnostic("SETUP NET START", FujitsuUSB.NetworkSetup.start, replyLength: 1)
             guard started == [0] else { throw ScannerError.unexpectedReply("SETUP NET START") }
             do {

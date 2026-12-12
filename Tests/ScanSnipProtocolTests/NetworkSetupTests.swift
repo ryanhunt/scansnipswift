@@ -444,3 +444,41 @@ extension NetworkSetupTests {
         #expect(Setup.Settings(text: "[ap]\nEssid=\n").factoryName == nil)
     }
 }
+
+// Turning ScanSnap Cloud off: 0xF001 and 0xF003 as ScanSnap Home sent them in its Wi-Fi tool's Initialize (USB capture,
+// iX500, 2026-11-30); expected bytes worked out by hand from the protocol notes.
+extension NetworkSetupTests {
+    @Test func maintenanceRequest() {
+        // Big-endian 20 (16 + 4) = 00 14, opcode 01 f0 00 00, 4 at 16, then u32 1 or 0 little-endian.
+        let header: [UInt8] = [0x00, 0x14, 0, 0, 0x01, 0xF0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x04, 0, 0, 0]
+        #expect(Setup.maintenanceRequest(on: true) == Array("SETUP NET CMD   ".utf8) + header + [1, 0, 0, 0])
+        #expect(Setup.maintenanceRequest(on: false) == Array("SETUP NET CMD   ".utf8) + header + [0, 0, 0, 0])
+    }
+
+    @Test func eraseCloudTokenRequest() {
+        let request = Setup.eraseCloudTokenRequest
+        // 16 + 20 + 4080 = 4116 = 0x1014, SEND DIAGNOSTIC's length in the capture.
+        #expect(request.count == 4116)
+        #expect(Array(request[0..<16]) == Array("SETUP NET CMD   ".utf8))
+        // The path is 41 characters: big-endian 57 = 00 39 at 0 (not the buffer's 4096), opcode 03 f0 00 00, 41 = 29 at 16.
+        #expect(Array(request[16..<36]) == [0x00, 0x39, 0, 0, 0x03, 0xF0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x29, 0, 0, 0])
+        // "/usr/local/scanner/bin/cldcmu/erase_token", then zeros to the end of the 4080-byte buffer.
+        let path = Array("/usr/local/scanner/bin/cldcmu/erase_token".utf8)
+        #expect(path.count == 41)
+        #expect(Array(request[36..<77]) == path)
+        #expect(request[77...].allSatisfy { $0 == 0 })
+    }
+
+    @Test func runReplyGivesTheExitStatus() throws {
+        // Done, opcode 03 f0 00 00 echoed, data length 4, data 00 00 00 00 (as answered), then zero padding.
+        let done: [UInt8] = [0, 0, 0, 0, 0x03, 0xF0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0]
+            + [UInt8](repeating: 0, count: 4076)
+        let reply = try #require(Setup.Reply(done))
+        #expect(reply.opcode == 0xF003 && !reply.isBusy && reply.exitStatus == 0)
+        var failed = done
+        failed[20] = 2
+        #expect(Setup.Reply(failed)?.exitStatus == 2)
+        let empty: [UInt8] = [0, 0, 0, 0, 0x01, 0xF0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        #expect(Setup.Reply(empty)?.exitStatus == nil)
+    }
+}

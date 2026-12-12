@@ -5,7 +5,8 @@ extension FujitsuUSB {
     /// 0U00, 2026-11-29); docs/PROTOCOL-iX500-WiFi.md, "Over USB: Wi-Fi setup and pairing". `USBScanner`'s
     /// `readNetworkSetup(listNetworks:)` and `reapplyNetwork()` send them. The reads, and two writes, either of which
     /// can cut the scanner off its network: the join (`0x1006`), given the wrong network or key, and the address
-    /// (`0x1003`), given one the network does not route. No other writes.
+    /// (`0x1003`), given one the network does not route. Also the name (`0x1002`, `0x100A`), and the iX100's
+    /// ScanSnap Cloud sign-out (`eraseCloudTokenRequest`). No other writes.
     public enum NetworkSetup {
         /// SEND DIAGNOSTIC data that opens the session (answered by 1 byte, `00`).
         public static let start: [UInt8] = Array("SETUP NET START ".utf8)
@@ -238,6 +239,12 @@ extension FujitsuUSB {
             /// The settings file's length, from a `settingsLength` reply.
             public var settingsLength: Int? {
                 data.count >= 4 ? Int(readLittleEndian(data, at: 0)) : nil
+            }
+
+            /// The u32 at the start of the data, little-endian, from a `runOpcode` reply: the program's exit status
+            /// (probably). Nil if the data is shorter.
+            public var exitStatus: UInt32? {
+                data.count >= 4 ? readLittleEndian(data, at: 0) : nil
             }
 
             /// The text up to the first NUL, from a `version` reply.
@@ -577,6 +584,46 @@ extension FujitsuUSB {
         public static func portRequest(_ payload: [UInt8]) -> [UInt8] {
             precondition(payload.count == portPayloadLength, "A port payload is 516 bytes")
             return command(portOpcode, dataLength: payload.count, payload: payload)
+        }
+
+        // MARK: Turning ScanSnap Cloud off (iX100)
+
+        /// The opcode ScanSnap Home sent with u32 1 just before `runOpcode` and with 0 just after (its Wi-Fi tool's
+        /// Initialize on an iX500, USB capture of 2026-11-30); perhaps a maintenance mode. Answered done with no data.
+        public static let maintenanceOpcode: UInt32 = 0xF001
+        /// The RECEIVE DIAGNOSTIC length Home asked for its reply: the header alone.
+        public static let maintenanceReplyLength = 20
+
+        /// The SEND DIAGNOSTIC data of `maintenanceOpcode`: the header (big-endian 20 at 0, `01 f0 00 00`, 4 at 16) and
+        /// u32 1 (`on`) or 0, little-endian, as in Home's capture.
+        public static func maintenanceRequest(on: Bool) -> [UInt8] {
+            command(maintenanceOpcode, dataLength: 4, payload: littleEndian(on ? 1 : 0))
+        }
+
+        /// The opcode that runs a program on the scanner, given its path. **This package sends it only with
+        /// `eraseCloudTokenPath`**: it runs whatever it is given, so never another path.
+        public static let runOpcode: UInt32 = 0xF003
+        /// The RECEIVE DIAGNOSTIC length Home asked for its reply; the data is 4 bytes, the program's exit status
+        /// (probably; `00 00 00 00` each time).
+        public static let runReplyLength = 4100
+        /// The path buffer's size: the path, a NUL, then zeros.
+        public static let runPathBufferLength = 4080
+
+        /// The program ScanSnap Home runs on the scanner (with `runOpcode`) when its Wi-Fi tool initializes an iX500.
+        /// On the iX100 (firmware 0V00, 2026-12-12) it turned ScanSnap Cloud mode off: after a power cycle the Scan
+        /// button stayed blue and the hardware status never set its Cloud-wait flag (`isWaitingToScan`).
+        public static let eraseCloudTokenPath = "/usr/local/scanner/bin/cldcmu/erase_token"
+
+        /// The SEND DIAGNOSTIC data that runs `eraseCloudTokenPath`, byte for byte as Home sent it: the header with
+        /// big-endian 16 + the path's length at 0 (`00 39`, not the buffer's length as other writes have),
+        /// `03 f0 00 00`, the path's length (41) at 16, then the path NUL-padded to `runPathBufferLength`.
+        public static var eraseCloudTokenRequest: [UInt8] {
+            let path = Array(eraseCloudTokenPath.utf8)
+            var request = command(runOpcode, dataLength: path.count,
+                                  payload: path + [UInt8](repeating: 0, count: runPathBufferLength - path.count))
+            request[16] = UInt8((16 + path.count) >> 8)
+            request[17] = UInt8((16 + path.count) & 0xFF)
+            return request
         }
 
         /// Where the network state holds the scanner's own Wi-Fi MAC address, as text (`xx:xx:xx:xx:xx:xx`).

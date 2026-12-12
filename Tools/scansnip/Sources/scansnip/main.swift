@@ -68,6 +68,9 @@ let usage = """
            scansnip usb power-off [--set 1h|2h|4h|8h|never]
                                                     read the iX500's automatic power-off time over USB; --set
                                                     writes it as ScanSnap Home for Windows does (a write)
+           scansnip usb cloud-off                   turn an iX100's ScanSnap Cloud mode off (a write): runs the
+                                                    scanner's own erase_token, as ScanSnap Home's Wi-Fi tool does;
+                                                    from the next power-on the Scan button stays blue
            scansnip usb listen [--scan] [usb scan options]
                                                     stand by for the Scan button over USB, reading the
                                                     hardware status as ScanSnap Home does, and print each change;
@@ -608,6 +611,18 @@ do {
             print("settings file unchanged: \(result.settingsUnchanged ? "yes" : "no")")
             print("computers paired for Wi-Fi before: \(result.before.hostCount.map(String.init) ?? "unknown"), after: "
                   + (result.after.hostCount.map(String.init) ?? "unknown"))
+            break
+        }
+        if givenHost == "cloud-off" {
+            do {
+                try await USBScanner(channel: channel).turnOffCloudMode()
+            } catch {
+                await channel.close()
+                throw error
+            }
+            await channel.close()
+            print("ScanSnap Cloud mode is off: turn the scanner off and on; its Scan button should then stay blue")
+            print("(only PFU's apps set ScanSnap Cloud up again)")
             break
         }
         if givenHost == "power-off" {
