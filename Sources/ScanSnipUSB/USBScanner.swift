@@ -224,6 +224,8 @@ public actor USBScanner {
     private var hasTouchPanel = false
     /// Whether this scan asks the scanner to crop to the paper: `Configuration.cropsToPaper` on a model that does it.
     private var cropsOnScanner = false
+    /// The iX1500 at 600 dpi cuts only the length, so black and white made here is cut to the paper's width first.
+    private var cropsWidthOnDevice = false
     /// The job already ended with a feed answered 3/80/03, so `finish` sends no other.
     private var jobEndedByFeed = false
     /// Whether `Progress.untestedModel` has been reported.
@@ -908,6 +910,7 @@ public actor USBScanner {
             picksAhead = model?.picksNextSheetEarly == true
             hasTouchPanel = model?.touchPanel == true
             cropsOnScanner = configuration.cropsToPaper && model?.cropsToPaperOverUSB == true
+            cropsWidthOnDevice = cropsOnScanner && model == .iX1500
             try await endCloudWaiting()
             try await scanSheets(firstSheetTimeout: configuration.firstSheetTimeout,
                                  nextSheetTimeout: configuration.nextSheetTimeout, longPage: false) {
@@ -1030,6 +1033,7 @@ public actor USBScanner {
             hasTouchPanel = false
             let model = try await usbModel()
             cropsOnScanner = configuration.cropsToPaper && model?.cropsToPaperOverUSB == true
+            cropsWidthOnDevice = cropsOnScanner && model == .iX1500
             try await endCloudWaiting()
             continuation.yield(.standingBy)
             lastStatus = []
@@ -1276,6 +1280,7 @@ public actor USBScanner {
         picksAhead = model.picksNextSheetEarly
         hasTouchPanel = model.touchPanel
         cropsOnScanner = configuration.cropsToPaper && model.cropsToPaperOverUSB
+        cropsWidthOnDevice = cropsOnScanner && model == .iX1500
         let hostID = SSNR.hostID(mac: user.identity.mac)
         do {
             try await connectPanel(user, reconnecting: false, continuation)
@@ -1953,7 +1958,7 @@ public actor USBScanner {
             throw ScannerError.commandFailed("READ (not a JPEG)", nil)
         }
         let resolution = configuration.resolution
-        func page(_ format: PixelFormat, _ bytes: [UInt8]) -> Page {
+        func page(_ format: PixelFormat, _ bytes: [UInt8], width: Int = width) -> Page {
             Page(index: index, width: width, height: height, resolution: resolution, format: format, data: Data(bytes),
                  side: side, sheet: sheet)
         }
@@ -1968,6 +1973,13 @@ public actor USBScanner {
         case .blackAndWhite(let threshold):
             guard let gray = JPEGDecoding.gray(file, width: width, height: height) else {
                 throw ScannerError.commandFailed("decoding the JPEG", nil)
+            }
+            if cropsWidthOnDevice, resolution == 600,
+               let columns = PaperEdges.columns(gray: gray, width: width, height: height, resolution: resolution),
+               columns.count < width {
+                let cut = PaperEdges.cropped(gray: gray, width: width, columns: columns)
+                return page(.blackAndWhite1, PixelConversion.blackAndWhite(fromGray: cut, width: columns.count,
+                                                                           threshold: threshold), width: columns.count)
             }
             return page(.blackAndWhite1, PixelConversion.blackAndWhite(fromGray: gray, width: width, threshold: threshold))
         }
