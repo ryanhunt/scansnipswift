@@ -248,6 +248,19 @@ import ScanSnipProtocol
         #expect(pages.map { [UInt8]($0.data) } == [window, window])
     }
 
+    /// A long page at 600 dpi jammed the iX500 (2026-12-13): it is refused before anything is sent.
+    @Test func aLongPageAt600DpiIsRefused() async throws {
+        let scanner = await iX500([(front1, back1)])
+        let client = try await client(scanner)
+        await #expect(throws: ScannerError.self) {
+            _ = try await collect(await client.scan(VENS.ScanParameters(resolution: 600, pageSize: .longPage)))
+        }
+        #expect(await scanner.events.isEmpty)
+        // 300 dpi is not.
+        let pages = try await collect(await client.scan(VENS.ScanParameters(resolution: 300, pageSize: .longPage)))
+        #expect(pages.count == 2)
+    }
+
     /// The iX500 is sent the cropping block at the automatic size, and as a long page below 600 dpi; Home's block
     /// otherwise (byte 5 is 1 for the cropping block, byte 9 `C8` against Home's `80`).
     @Test func theCroppingBlockGoesAtTheAutomaticSize() async throws {
@@ -255,7 +268,7 @@ import ScanSnipProtocol
         let settings: [VENS.ScanParameters] = [
             .init(resolution: 300), .init(resolution: 300, cropsToPaper: false), .init(resolution: 150),
             .init(resolution: 600), .init(resolution: 300, pageSize: .a4), .init(resolution: 200),
-            .init(resolution: 300, pageSize: .longPage), .init(resolution: 600, pageSize: .longPage),
+            .init(resolution: 300, pageSize: .longPage),
         ]
         for parameters in settings {
             let scanner = await iX500([(front1, back1)])
@@ -265,8 +278,8 @@ import ScanSnipProtocol
             let d4 = await scanner.lastParameters
             sent.append((d4[5], d4[9]))
         }
-        // 300; 300 off; 150; 600; 300 A4; 200; 300 long; 600 long
-        #expect(sent.map(\.0) == [1, 0, 1, 1, 0, 1, 1, 0])
-        #expect(sent.map(\.1) == [0xC8, 0x80, 0xC8, 0xC8, 0x80, 0xC8, 0xC8, 0x80])
+        // 300; 300 off; 150; 600; 300 A4; 200; 300 long (a long page at 600 dpi is refused, below)
+        #expect(sent.map(\.0) == [1, 0, 1, 1, 0, 1, 1])
+        #expect(sent.map(\.1) == [0xC8, 0x80, 0xC8, 0xC8, 0x80, 0xC8, 0xC8])
     }
 }

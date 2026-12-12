@@ -260,8 +260,8 @@ extension VENS {
     /// Checked on hardware (iX500, firmware 0U00): 300 dpi at the automatic size on 2026-12-12; on 2026-12-13 150 and
     /// 200 dpi, a long page, a Scan-button hold, three sheets in a job, blank-page removal at 300 dpi, and **600 dpi at
     /// the automatic size**, one sheet and three, each side cropped to the sheet (docs/PROTOCOL-iX500-WiFi.md).
-    /// A long page at 600 dpi and a fixed size get Home's block: the long page at 600 dpi has not been run, and the
-    /// iX1500 refused it. The iX1500 itself hung on the block at 600 dpi (2026-12-11); this is the iX500 only.
+    /// A fixed size gets Home's block. A long page at 600 dpi jammed the iX500 with Home's block (sense 3/80/01,
+    /// 2026-12-13); `WiFiScanner` refuses it. The iX1500 itself hung on the block at 600 dpi; this is the iX500 only.
     public static func iX500CropsToPaper(_ parameters: ScanParameters) -> Bool {
         guard parameters.colorMode == .color, parameters.cropsToPaper else { return false }
         switch parameters.pageSize {

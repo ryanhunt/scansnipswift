@@ -1302,9 +1302,22 @@ unplugged in that time, so the cause, the USB session or the cable, is not known
   and 2410 × 3452 back: the width cropped (the whole window is 5224), the length the sheet's. Three marked sheets in one
   job: six sides in order, 2360 to 2556 × 3452 to 3600, no hang.
 
-`WiFiScanner` therefore sends the block at 600 dpi at the automatic size. A long page at 600 dpi (the iX1500 refused it,
-05/26/00) is not run, so it keeps Home's block: a hold at 600 dpi is still a long page with Home's block. Not checked:
-a stack longer than three sheets, or another sheet size, at 600 dpi.
+`WiFiScanner` therefore sends the block at 600 dpi at the automatic size. Not checked: a stack longer than three sheets,
+or another sheet size, at 600 dpi.
+
+### A long page at 600 dpi jams the iX500 (2026-12-13)
+
+Home's block (`D4` as `VENS.parameterBlock`, long window `E9` at 600 dpi, `scan --resolution 600 --paper long`), automatic
+colour, one strip of paper no longer than about 30 cm: `D4` and `E9` were taken (status 0, where the iX1500 refused
+`D4` with 05/26/00), the strip fed (`E0`), and the first image read ended 10 s later in CHECK CONDITION sense **03/80/01**,
+a paper jam. No image came back; `D6` on a new connection ended the job; the scanner did not hang. The strip had to be
+taken out by hand. Why was not found: PFU's help caps a long page at 600 dpi at about 360 mm, and the library's window is
+863 mm, but the strip was short, so the window's size and not the strip's length is the likely cause. The crop-block
+variant was not tried (it would very likely jam the same way).
+
+`WiFiScanner` therefore refuses a long page at 600 dpi in colour (`scan` and `standby`, before anything is sent), and a
+Scan-button hold at 600 dpi scans a long page at 300 dpi (`Job.forLongPage`), as the iX1500's hold does. A hold with
+`onHold` naming 600 dpi and a long page is refused. 300 dpi and below, and the automatic size at 600 dpi, are unchanged.
 
 ### The iX500 crops over USB with page `3C` `80 80 80 80` (2026-12-13)
 

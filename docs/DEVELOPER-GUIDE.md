@@ -272,8 +272,8 @@ Things worth knowing (details in [docs/PROTOCOL-iX500-WiFi.md](PROTOCOL-iX500-Wi
 - **Sessions expire.** Send a heartbeat probe (`VENS.heartbeatFlag`) at least every 10 seconds, or the
   scanner drops the session about 40 seconds after registering. `VENS.ControlCommand.release` ends it.
 - **The iX500 always scans colour, both sides.** Grey and single-sided output are done on the host, and so is
-  cropping on the iX500 over Wi-Fi only for a long page at 600 dpi: over Wi-Fi the scanner crops at every resolution
-  at the automatic size, and over USB at every resolution (see "Cropping to the paper" below).
+  cropping on the iX500 only where it is not asked for: over Wi-Fi the scanner crops at every resolution at the
+  automatic size, and over USB at every resolution (see "Cropping to the paper" below).
   So is blank-page removal in ScanSnap Home, which sends the same USB commands with it on or off; over Wi-Fi the
   scanner can drop blank sides itself (`ScanParameters.removesBlankPages`, off by default): a receipt's blank back
   is dropped and its front kept (checked 2026-11-30). Pages came upright over Wi-Fi and USB with the sheet loaded top edge first (ScanSnack's
@@ -397,7 +397,7 @@ width at 600 dpi too (2434 of 5224 pixels, 2026-12-13).
 Turn it off to get the whole window's width, as ScanSnap Home asks for it (Home crops on the computer). A fixed page
 size (A4, Letter and so on) is never cropped. The iX100 crops at its automatic page size over Wi-Fi
 (`VENS.IX100ScanParameters`). The iX500 over Wi-Fi crops at 150, 200, 300 and 600 dpi at the automatic size, and as a long page below 600 dpi (`VENS.iX500ParameterBlock`, the iX1500's iOS-app
-block; checked 2026-12-12 and 2026-12-13: a slip 1731 × 1202 of 2608 at 300 dpi, 609 and 642 pixels wide of 1296 at 150, 843 and 819 of 1728 at 200, a long page and a Scan-button hold 780 to 980 wide of 2608, three sheets in one job; 600 dpi: 2414 and 2410 wide of 5216, and three sheets; blank-page removal below 600 dpi together with it), and gets Home's whole width at a fixed size and as a long page at 600 dpi (not run; the iX1500 refused it and hung on this block at 600 dpi). The iX500
+block; checked 2026-12-12 and 2026-12-13: a slip 1731 × 1202 of 2608 at 300 dpi, 609 and 642 pixels wide of 1296 at 150, 843 and 819 of 1728 at 200, a long page and a Scan-button hold 780 to 980 wide of 2608, three sheets in one job; 600 dpi: 2414 and 2410 wide of 5216, and three sheets; blank-page removal below 600 dpi together with it), and gets Home's whole width at a fixed size. A long page at 600 dpi is refused (it jammed the iX500, 2026-12-13), and a Scan-button hold at 600 dpi scans a long page at 300 dpi. The iX500
 over USB crops at 150, 300 and 600 dpi and on a Scan-button hold (2026-12-13: a sheet 1206 × 1728 of 2608 at 300 dpi, 2434 of 5224 at 600 dpi, a long page 987 wide); the iX100 over USB is not yet checked with a crop setting and gets Home's whole width whatever
 `cropsToPaper` says (`ScanSnapModel.cropsToPaperOverUSB`, true for the iX1500 and the iX500). Over USB, the
 automatic-width bit with Home's overscan left on hung an iX1500 until it was turned off and on; the library never
@@ -406,7 +406,7 @@ sends that.
 **The iX500's page length over Wi-Fi** (checked from a Mac, 2026-12-12): at 300 dpi the JPEG already has the sheet's
 length (2608 × 1424 for a small slip); at 600 dpi it has the whole 373 mm window (5224 × 8808, grey below a 2768-line
 sheet). `WiFiScanner` reads the image information after each sheet and cuts both sides to the sheet's lines (at
-600 dpi the width stays the window's when the scanner does not crop: a long page at 600 dpi, or `cropsToPaper` off). Pages are never lengthened.
+600 dpi the width stays the window's only with `cropsToPaper` off or at a fixed size). Pages are never lengthened.
 
 **600 dpi colour over Wi-Fi** (checked from a Mac, 2026-12-11): the iX1500 refuses a long page there, cropping on or off, and
 the cropping settings hung it until it was turned off and on. `IX1500Scanner` sends every 600 dpi scan through
