@@ -71,11 +71,12 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
     public let usbSequence: USBSequence?
     /// Whether the scanner picks the next sheet while reading one, so over USB its feeder sensor can read empty with
     /// a sheet still to scan (hardware status byte 2 bit 7 then marks the picked sheet). Seen on the iX1500
-    /// (2026-12-06); assumed for its untested siblings.
+    /// (2026-12-06); assumed for its untested siblings. The iX500 sets the same bit for a picked sheet, which
+    /// `USBScanner` takes as paper too, but its job ends and stops as Home's do (no extra feed, no discharge loop).
     public let picksNextSheetEarly: Bool
     /// Whether the scanner crops each side to the paper over USB when asked (`FujitsuUSB.DuplexJPEGWindow.cropsToPaper`,
-    /// `USBScanner.Configuration.cropsToPaper`). Only models where it was seen on hardware: the iX1500 (2026-12-09).
-    /// Elsewhere `USBScanner` sends ScanSnap Home's setup, which brings the whole window's width.
+    /// `USBScanner.Configuration.cropsToPaper`). Only models where it was seen on hardware: the iX1500 (2026-12-09) and
+    /// the iX500 (2026-12-13). Elsewhere `USBScanner` sends ScanSnap Home's setup, which brings the whole window's width.
     public let cropsToPaperOverUSB: Bool
     /// Whether `USBScanner.readInfo()` reads its page counters over USB (`FujitsuUSB.PageCount`, `READ COUNT`): only
     /// models where ScanSnap Home was seen sending it and it was read on hardware, the iX500 and the iX1500.
@@ -131,6 +132,7 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         wiFi: .vens,
         rollerSetReplacementSheets: 200_000,
         usbSequence: .duplexJPEG,
+        cropsToPaperOverUSB: true,
         readsPageCountOverUSB: true,
         hardwareCheck: .checked
     )

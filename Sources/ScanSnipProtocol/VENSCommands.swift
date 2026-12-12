@@ -168,8 +168,8 @@ extension VENS {
         public var removesBlankPages: Bool
         /// Whether the scanner crops each side to the paper at `.automatic` and `.longPage` size, leaving out the grey
         /// backing beside it. On by default. Off, a side has the whole window's width, as ScanSnap Home asks for it.
-        /// The iX1500 does it (`SSNR.parameterBlock`); the iX500 over Wi-Fi does it at 300 dpi and the automatic size
-        /// only (`iX500ParameterBlock`), and has no setting for other resolutions yet.
+        /// The iX1500 does it (`SSNR.parameterBlock`), except in colour at 600 dpi; the iX500 over Wi-Fi does it at every
+        /// resolution at the automatic size, and as a long page below 600 dpi (`iX500CropsToPaper`, `iX500ParameterBlock`).
         /// A fixed page size is never cropped. Black and white is always cropped: it has only the iOS app's block.
         public var cropsToPaper: Bool
 
@@ -256,11 +256,19 @@ extension VENS {
     }
 
     /// Whether an iX500 over Wi-Fi is sent the iOS app's cropping block (`SSNR.croppingParameterBlock`) for
-    /// `parameters`: colour, `cropsToPaper` on, 300 dpi and the automatic size. Checked on hardware at that setting
-    /// only (iX500, firmware 0U00, 2026-12-12); other resolutions, a fixed size and a long page get Home's block.
+    /// `parameters`: colour, `cropsToPaper` on, and the automatic size, or a long page below 600 dpi.
+    /// Checked on hardware (iX500, firmware 0U00): 300 dpi at the automatic size on 2026-12-12; on 2026-12-13 150 and
+    /// 200 dpi, a long page, a Scan-button hold, three sheets in a job, blank-page removal at 300 dpi, and **600 dpi at
+    /// the automatic size**, one sheet and three, each side cropped to the sheet (docs/PROTOCOL-iX500-WiFi.md).
+    /// A fixed size gets Home's block. A long page at 600 dpi jammed the iX500 with Home's block (sense 3/80/01,
+    /// 2026-12-13); `WiFiScanner` refuses it. The iX1500 itself hung on the block at 600 dpi; this is the iX500 only.
     public static func iX500CropsToPaper(_ parameters: ScanParameters) -> Bool {
-        parameters.colorMode == .color && parameters.cropsToPaper && parameters.resolution == 300
-            && parameters.pageSize == .automatic
+        guard parameters.colorMode == .color, parameters.cropsToPaper else { return false }
+        switch parameters.pageSize {
+        case .automatic: return true
+        case .longPage: return parameters.resolution != 600
+        default: return false
+        }
     }
 
     /// `setParameters` data for the iX500 over Wi-Fi: the cropping block when `iX500CropsToPaper`, else ScanSnap Home's

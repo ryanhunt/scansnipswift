@@ -145,6 +145,32 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
         }
     }
 
+    /// A long page at 600 dpi jammed the iX500 (2026-12-13): a hold there scans 300 dpi (`01 2C` at 34), a press stays
+    /// at 600 dpi (`02 58`) and the automatic size.
+    @Test func aHoldAt600DpiScansALongPageAt300() async throws {
+        for (byte, expected, dpi, height) in [(UInt8(0x21), "long scan started (held)", [UInt8(0x01), 0x2C], [UInt8(0), 0, 0x9F, 0x44]),
+                                              (0x01, "scan started", [0x02, 0x58], [0, 0, 0x44, 0xDC])] {
+            let scanner = SimulatedScanner()
+            await scanner.setModel("ScanSnap iX500")
+            let client = try await standbyClient(scanner)
+            let recorder = Recorder()
+            let task = record(await client.standby(scanOnButton: .iX500(.init(resolution: 600)), noticePort: 0),
+                              into: recorder)
+            try await waitFor(recorder, line: "listening 61000")
+            await scanner.setDuplexSheets([(front: jpeg, back: jpeg)])
+            await scanner.setButtonByte(byte)
+            await scanner.sendNotice(0x01)
+            try await waitFor(recorder, line: "scan ended")
+            task.cancel()
+            _ = await task.result
+            await client.waitUntilIdle()
+            #expect(await recorder.lines.contains(expected))
+            let sent = await scanner.lastParameters
+            #expect(Array(sent[34..<36]) == dpi)
+            #expect(Array(sent[46..<50]) == height)
+        }
+    }
+
     @Test func onHoldChoosesTheJobForAHold() async throws {
         // A hold scanned like a press (Each Sheet as a Separate Document): standard height, reported as held;
         // a press still scans the press job.

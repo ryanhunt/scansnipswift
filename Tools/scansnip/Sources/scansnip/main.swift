@@ -45,6 +45,7 @@ let usage = """
            scansnip usb scan [options]              scan over USB (--color color|gray|bw, --gray-from-color,
                                                     --resolution 150|200|300|600, --out, --next-sheet, --trace,
                                                     --front-only to drop the iX500's backs, --sheets n,
+                                                    --no-crop for the whole window's width,
                                                     --metadata)
            scansnip usb wifi [--networks] [--reveal]
                                                     read the Wi-Fi setup over USB, changing nothing
@@ -893,6 +894,7 @@ do {
         var configuration = USBScanner.Configuration(resolution: resolution, colorMode: colorMode)
         configuration.grayFromScanner = !arguments.contains("--gray-from-color")
         configuration.includeBacks = !arguments.contains("--front-only")
+        configuration.cropsToPaper = !arguments.contains("--no-crop")
         configuration.maximumSheets = option("--sheets", in: arguments).flatMap(Int.init)
         configuration.panelUser = panelUser
         if let seconds = option("--next-sheet", in: arguments).flatMap(Int.init) { configuration.nextSheetTimeout = .seconds(seconds) }

@@ -46,9 +46,10 @@ public actor USBScanner {
         public var includeBacks = true
         /// Have the scanner crop each side to the paper, leaving out the grey backing beside it. On by default; off,
         /// a side has the whole window's width, as ScanSnap Home asks for it. Only on models that do it
-        /// (`ScanSnapModel.cropsToPaperOverUSB`: the iX1500); the iX500 and iX100 are not yet checked and are sent
+        /// (`ScanSnapModel.cropsToPaperOverUSB`: the iX1500 and the iX500); the iX100 is not yet checked and is sent
         /// Home's setup either way. At 600 dpi the iX1500 cuts only the length: each side keeps the window's whole width
-        /// (checked twice on one sheet, 2026-12-12), so crop the width in the app.
+        /// (checked twice on one sheet, 2026-12-12), so crop the width in the app; the iX500 crops the width at 600 dpi
+        /// too (2026-12-13).
         public var cropsToPaper = true
         /// End the scan after this many sheets; nil scans until none is left. On the iX500 a sheet left in the
         /// feeder may already have started to feed: the scan ends with halt and cancel, which ejects it unscanned
@@ -1020,7 +1021,8 @@ public actor USBScanner {
             s1500Sequence = try await usbModel()?.usbSequence == .s1500
             picksAhead = false
             hasTouchPanel = false
-            cropsOnScanner = false
+            let model = try await usbModel()
+            cropsOnScanner = configuration.cropsToPaper && model?.cropsToPaperOverUSB == true
             try await endCloudWaiting()
             continuation.yield(.standingBy)
             lastStatus = []
@@ -1620,8 +1622,10 @@ public actor USBScanner {
             // A stop asked for while waiting wins over a sheet that is loaded at the same moment.
             if stopRequested { return false }
             // The iX1500 sets byte 2 bit 7 for a sheet it has already picked from the feeder, which then reads empty
-            // (2026-12-06, on an iPad: `00 00 80 80` while reading the second of three sheets). The iX500 leaves it clear.
-            let picked = picksAhead && status.count > 2 && status[2] & 0x80 != 0
+            // (2026-12-06, on an iPad: `00 00 80 80` while reading the second of three sheets). So does the iX500, at
+            // least with the crop page (2026-12-13, twice): the same reading after the second of three sheets, and the
+            // job ended with the third pushed out unscanned. Without the crop page three sheets came through.
+            let picked = (picksAhead || duplexJPEG) && status.count > 2 && status[2] & 0x80 != 0
             let ready = duplexJPEG || s1500Sequence ? VENS.hopperHasPaper(status) == true || picked
                 : status.count > 2 && status[2] & 0x80 != 0
             if ready {

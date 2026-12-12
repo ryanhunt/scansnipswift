@@ -91,7 +91,8 @@ extension FujitsuUSB {
         /// hung the scanner**: the first READ timed out after 33 s and every command after it failed until the
         /// scanner was turned off and on. Never send one without the other. At 600 dpi the iX1500 cut only the length:
         /// the page size read gave the window's width (5224 pixels) twice, where 300 dpi on the same sheet cropped it
-        /// (2026-12-12).
+        /// (2026-12-12). The iX500 (firmware 0U00, 2026-12-13) took the same pages at 150, 300 and 600 dpi and cropped
+        /// the width at all three (2434 of 5224 pixels at 600 dpi).
         public static let croppingModePages: [[UInt8]] =
             [Window.modePage(0x3C, [0x80, 0x80, 0x80, 0x80, 0, 0])] + modePages.dropFirst()
 

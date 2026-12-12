@@ -1259,9 +1259,92 @@ could have hung the scanner, as the iX1500's did at 600 dpi. It did not.
   300 dpi, then 1722 × 1210. The JPEG is 1731 × 1202 (deskewed, so not those numbers exactly): its height is below the
   information's lines, so the cut to the sheet's lines (above) leaves it alone. Over Home's block the sheet's width in
   the information is the window's.
-- `WiFiScanner` sends the block when `cropsToPaper` (on by default) is set, in colour, at 300 dpi and the automatic
-  size (`VENS.iX500CropsToPaper`, `VENS.iX500ParameterBlock`). Everything else (150, 200 and 600 dpi, a fixed size, a
-  long page) still gets Home's block: those have not been tried on the iX500, and 600 dpi hung the iX1500. Never send
-  it at 600 dpi without a check on hardware.
-- Not checked: 150 and 200 dpi, a long page, several sheets in a job, and standby (a hold is a long page, so Home's
-  block). Whether the iOS app's own iX500 block differs from the iX1500's is not known.
+- `WiFiScanner` sends the block when `cropsToPaper` (on by default) is set, in colour (`VENS.iX500CropsToPaper`,
+  `VENS.iX500ParameterBlock`): first at 300 dpi and the automatic size only, since 2026-12-13 at every resolution at
+  the automatic size, and as a long page below 600 dpi (next sections). A fixed size and a long page at 600 dpi get
+  Home's block. The iX1500 hung on the block at 600 dpi; the iX500 did not (below).
+- Whether the iOS app's own iX500 block differs from the iX1500's is not known.
+
+### The crop at 150 and 200 dpi, as a long page, on a hold, and in a stack (2026-12-13)
+
+Checked from a Mac over Wi-Fi (iX500, firmware 0U00, factory name and password), with the trace on, the same cropping
+block as above with only the resolution and the window's height changed (`00 96` or `00 C8` twice, `44 DC` automatic or
+`9F 44` long page; `SSNR.croppingParameterBlock`, byte 13 `00`). Marked blank sheets, except the long page and the hold
+(a receipt strip, deleted unseen). Nothing hung.
+
+| Setting | Window (image information) | Each side's JPEG |
+|---|---|---|
+| 150 dpi, automatic, one sheet | 1296 × 2200 (`0510 0898`), sheet 656 × 872 | 609 × 867 front, 642 × 872 back |
+| 200 dpi, automatic, one sheet | 1728 × 2936 (`06C0 0B78`), sheet 832 × 1152 | 843 × 1152 front, 819 × 1146 back |
+| 300 dpi, long page, one strip | 2608 × 10192 (`0A30 27D0`), sheet 976 × 8816 | 976 × 8812 front, 964 × 8816 back |
+| 300 dpi, Scan-button hold (long page), one strip | 2608 × 10192, sheet 896 × 8752 | 782 × 8752 front, 888 × 8751 back |
+| 300 dpi, automatic, three sheets in one job | not read | six sides in order, 1190 to 1224 × 1713 to 1747 |
+
+Each side comes back cropped to the sheet (the window's width is 2608 pixels at 300 dpi) and at the sheet's own length,
+so the cut to the information's lines leaves it alone. The width is a few pixels off the information's sheet width,
+as at 300 dpi before (deskew). The back of a sheet is a few pixels narrower or wider than its front. The hold came
+through `standby(scanOnButton:)`, which makes it a long page. Not checked:
+a fixed page size, which is Home's block; a long page at 600 dpi (never run on the iX500; the iX1500 refused it).
+
+### Blank-page removal with the crop block, and the crop block at 600 dpi (2026-12-13)
+
+Same setup, Mac over Wi-Fi, trace on. Straight after the USB runs one registration was refused as busy (status 6) and
+discovery's state word read `02`; within about a minute it read `01` again and registration worked (the USB cable was
+unplugged in that time, so the cause, the USB session or the cable, is not known).
+
+- **Blank-page removal below 600 dpi** (`--remove-blank`, `D4` byte 8 `E0` inside the cropping block): 300 dpi,
+  automatic size, a marked sheet and a fully blank one. The marked sheet came back both sides cropped (2472 × 3496 and
+  2475 × 3493, an A4 sheet in a 2608-pixel window), and both sides of the blank one came back with no image (the client
+  reports them as skipped). Nothing hung. Blank removal at 600 dpi stays refused (`ScanParameters.invalidReason`).
+- **The crop block at 600 dpi, automatic size, no blank removal** (the block as `croppingBlockHeader` builds it, byte 13
+  `80`, `E9` sent): the scanner took it and scanned, where the iX1500 hung. One marked sheet, 19 s: the image
+  information read `1460 2268 0970 0D80` (window 5216 × 8808, sheet 2416 × 3456), and the JPEGs were 2414 × 3425 front
+  and 2410 × 3452 back: the width cropped (the whole window is 5224), the length the sheet's. Three marked sheets in one
+  job: six sides in order, 2360 to 2556 × 3452 to 3600, no hang.
+
+`WiFiScanner` therefore sends the block at 600 dpi at the automatic size. Not checked: a stack longer than three sheets,
+or another sheet size, at 600 dpi.
+
+### A long page at 600 dpi jams the iX500 (2026-12-13)
+
+Home's block (`D4` as `VENS.parameterBlock`, long window `E9` at 600 dpi, `scan --resolution 600 --paper long`), automatic
+colour, one strip of paper no longer than about 30 cm: `D4` and `E9` were taken (status 0, where the iX1500 refused
+`D4` with 05/26/00), the strip fed (`E0`), and the first image read ended 10 s later in CHECK CONDITION sense **03/80/01**,
+a paper jam. No image came back; `D6` on a new connection ended the job; the scanner did not hang. The strip had to be
+taken out by hand. Why was not found: PFU's help caps a long page at 600 dpi at about 360 mm, and the library's window is
+863 mm, but the strip was short, so the window's size and not the strip's length is the likely cause. The crop-block
+variant was not tried (it would very likely jam the same way).
+
+`WiFiScanner` therefore refuses a long page at 600 dpi in colour (`scan` and `standby`, before anything is sent), and a
+Scan-button hold at 600 dpi scans a long page at 300 dpi (`Job.forLongPage`), as the iX1500's hold does. A hold with
+`onHold` naming 600 dpi and a long page is refused. 300 dpi and below, and the automatic size at 600 dpi, are unchanged.
+
+### The iX500 crops over USB with page `3C` `80 80 80 80` (2026-12-13)
+
+Checked from a Mac over USB (iX500, firmware 0U00, IOUSBHost, the iX1500 also on the bus and left alone), with the
+trace on: ScanSnap Home's setup with only MODE SELECT page `3C` changed to automatic width, automatic length, deskew and
+overscan off (`FujitsuUSB.DuplexJPEGWindow.croppingModePages`, the iX1500's pages of 2026-12-09). Never automatic width
+with overscan on: it hung the iX1500. Marked blank sheets, except the hold (a receipt strip, deleted unseen). Nothing
+hung or stalled. The page size read after the sheet (16 bytes, window then sheet, big-endian u32s):
+
+| Setting | Page size read | Each side's JPEG |
+|---|---|---|
+| 150 dpi, one sheet | 1304 × 2224, then 640 × 872 (`0518 08B0 0280 0368`) | 638 × 872 front, 635 × 872 back |
+| 300 dpi, one sheet | 2608 × 4456, then 1208 × 1728 (`0A30 1168 04B8 06C0`) | 1206 × 1728 front, 1207 × 1728 back |
+| 600 dpi, one sheet | 5224 × 8912, then 2440 × 3488 (`1468 22D0 0988 0DA0`) | 2434 × 3488 front, 2445 × 3488 back |
+| 300 dpi, Scan-button hold (long page) | 2608 × 10192, then 992 × 8824 (`0A30 27D0 03E0 2278`) | 987 × 8824 front, 973 × 8824 back |
+| 300 dpi, three sheets in one job | not read | six sides in order, 1207 to 1287 × 1736 to 1760 |
+
+So the iX500 crops the width at 600 dpi over USB, which the iX1500 does not (it cuts only the length there). Without
+the crop page the same stack came back 2608 pixels wide (1904 to 1920 lines), as Home's pages always did.
+
+**A third sheet was lost with the crop page, then fixed.** Twice, with three sheets loaded, only two were scanned and
+the third was fed and pushed out unscanned. The trace showed the iX1500's pattern: after the second sheet the hardware
+status read `00 00 80 80` (byte 2 bit 7, a sheet already picked; byte 3 bit 7, the feeder sensor empty), and
+`USBScanner` took the empty sensor as the end and ended the job with the feed that pulled the picked sheet through. The
+iX500 sets byte 2 bit 7 as the iX1500 does, so `USBScanner` now takes it as paper on every duplex JPEG model
+(`waitForSheet`); the iX500 keeps its own end of job and early stop (no extra feed, no discharge loop:
+`ScanSnapModel.picksNextSheetEarly` is still the iX1500's). The nine-sheet job of 2026-11-30 had come through by timing.
+With the fix, three sheets with the crop page gave six sides. Not checked: an early stop (`maximumSheets`) with the
+fix, which is unchanged for the iX500.
+

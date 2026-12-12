@@ -33,6 +33,11 @@ The iX1500 has a touch panel. The panel shows the Scan button only to the comput
 panel. The packages add their own user to the panel, then scan from the tile of that user. On Wi-Fi, they can also
 show one Scan button for this device, as the ScanSnap iOS app does.
 
+The iX500 and the iX1500 crop each side to the paper on the scanner, so pages arrive without the grey backing.
+`cropsToPaper` is on by default. The iX500 crops over Wi-Fi and over USB. Over Wi-Fi it crops at the automatic page
+size at every resolution, and a long page below 600 dpi. A long page at 600 dpi jams the iX500, so the packages
+refuse it. A Scan-button hold at 600 dpi scans a long page at 300 dpi.
+
 The [roadmap](docs/ROADMAP.md#where-each-path-stands) shows each path that is tested on hardware, and the date of
 the test.
 
@@ -93,7 +98,7 @@ Add the package to `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.0")),
+    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.1")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "ScanSnipScanner", package: "scansnipswift")]),

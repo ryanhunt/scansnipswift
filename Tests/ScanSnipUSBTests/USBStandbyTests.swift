@@ -76,6 +76,21 @@ import ScanSnipScanner
         #expect(Array(await device.opcodes.suffix(2)) == [0x31, 0x03])
     }
 
+    /// The button's scan asks the iX500 to crop to the paper as `scan()` does (page `3C` `80 80 80 80`), and Home's
+    /// pages when `cropsToPaper` is off.
+    @Test func aButtonScanCropsLikeScan() async throws {
+        for (crops, expected) in [(true, FujitsuUSB.DuplexJPEGWindow.croppingModePages),
+                                  (false, FujitsuUSB.DuplexJPEGWindow.modePages)] {
+            let device = SimulatedIX500(sheets: [40])
+            await device.pressButton([0, 0, 0x01, 0])
+            var configuration = configuration()
+            configuration.cropsToPaper = crops
+            _ = try await standby(USBScanner(channel: device, configuration: configuration), until: ended(1))
+            let sent = await device.dataOut.filter { $0.count >= 6 && $0[0..<4] == [0, 0, 0, 0] && (0x34...0x3C).contains($0[4]) }
+            #expect(sent == expected)
+        }
+    }
+
     @Test func aHoldScansAnIX500AsALongPage() async throws {
         // Over 14.86 in at 150 dpi (2228 lines): only the long window holds it.
         let device = SimulatedIX500(sheets: [3000])

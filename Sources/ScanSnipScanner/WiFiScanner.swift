@@ -131,6 +131,9 @@ public actor WiFiScanner {
                 return self
             }
             parameters.pageSize = .longPage
+            // A long page at 600 dpi jammed the iX500 (sense 3/80/01, 2026-12-13), so a hold there scans 300 dpi, as the
+            // iX1500's does.
+            if parameters.resolution == 600 { parameters.resolution = 300 }
             return .iX500(parameters, includeBacks: includeBacks)
         }
     }
@@ -168,7 +171,8 @@ public actor WiFiScanner {
     /// are the app's to make, as ScanSnap Home makes them. Ends once the feeder has been empty for
     /// `nextSheetTimeout` after a sheet, then ends the job on a new connection and releases the scanner. Checked
     /// on hardware at 150 dpi (2026-11-30), 300 and 600 dpi (2026-12-04, from a Mac and an iPhone); 200 dpi and sides
-    /// larger than one read (3 MB) are not yet. Blank-page removal at 600 dpi is refused (`ScanParameters.invalidReason`).
+    /// larger than one read (3 MB) are not yet. Blank-page removal at 600 dpi is refused (`ScanParameters.invalidReason`), and so is a long page
+    /// at 600 dpi (it jams the iX500).
     ///
     /// Stopping (`stopAfterCurrentSheet()` or cancelling) with paper left in the feeder ends the job with `D6` on a
     /// new connection. Over USB the iX500 had already started picking the next sheet by then, and a job left open
@@ -182,10 +186,15 @@ public actor WiFiScanner {
         return start(.iX500(parameters, includeBacks: includeBacks))
     }
 
-    /// Why the iX500 cannot scan `parameters`: `ScanParameters.invalidReason`, or black and white, which it does not
-    /// make (only the iX1500 does, `IX1500Scanner`).
+    /// Why the iX500 cannot scan `parameters`: `ScanParameters.invalidReason`, black and white, which it does not
+    /// make (only the iX1500 does, `IX1500Scanner`), or a long page at 600 dpi: the scanner took the settings, fed the
+    /// sheet and stopped with a paper jam (sense 3/80/01; firmware 0U00, 2026-12-13, Home's block). Use 300 dpi or less,
+    /// or the automatic size.
     static func iX500Refusal(_ parameters: VENS.ScanParameters) -> String? {
         if parameters.colorMode == .blackAndWhite { return "black and white (the iX500 scans colour only)" }
+        if parameters.pageSize == .longPage, parameters.resolution == 600 {
+            return "a long page at 600 dpi (it jams the iX500; use 300 dpi or less, or the automatic size)"
+        }
         return parameters.invalidReason
     }
 
