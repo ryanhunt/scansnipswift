@@ -8,13 +8,14 @@ The packages have no user interface. Your app supplies the interface.
 
 - Find a scanner on the local network.
 - Scan pages over Wi-Fi or over USB.
+- Read the firmware version and the page count of the scanner.
 - Start a scan when a person pushes the Scan button on the scanner.
 - Read and change the settings of the scanner: Wi-Fi network, IP address, name, pairing and automatic power-off.
 - Write scan information into the page files (optional).
 
 ## Status
 
-This is version 0.3. Until version 1.0, a minor version (for example 0.4) can change the API.
+This is version 0.5. Until version 1.0, a minor version (for example 0.6) can change the API.
 
 The maintainer tests with three scanners: the **iX500**, the **iX100** and the **iX1500**. The packages also
 operate some other models from public information. Nobody has tested these models with the packages. See
@@ -80,7 +81,10 @@ scanner.
 - iOS 16, iPadOS 16 or macOS 13, or a later version.
 - Swift 6.
 - For USB on an iPad: an iPad with an M-series chip. Your app must include the driver extension in
-  [Drivers/ScanSnipUSBDriver](Drivers/ScanSnipUSBDriver/README.md). USB on an iPhone is not possible.
+  [Drivers/ScanSnipUSBDriver](Drivers/ScanSnipUSBDriver/README.md). Connect one scanner at a time: with two
+  scanners on a hub, the app opens the first one that the driver lists. USB on an iPhone is not possible.
+- For USB in a sandboxed Mac app: the `com.apple.security.device.usb` entitlement. Apple does not have to approve
+  it.
 - No third-party dependencies.
 
 ## Install
@@ -89,14 +93,14 @@ Add the package to `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.3.0")),
+    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.0")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "ScanSnipScanner", package: "scansnipswift")]),
 ]
 ```
 
-Use `.upToNextMinor`. It gets 0.2 fixes only. A plain `from:` also gets 0.3, which can change the API.
+Use `.upToNextMinor`. It gets 0.5 fixes only. A plain `from:` also gets 0.6, which can change the API.
 
 ## Quick start
 
@@ -141,8 +145,11 @@ For the iX1500, USB on an iPad, the Scan button and the scanner settings, read t
 
 1. Ask Apple for the multicast networking entitlement. A broadcast search for scanners needs it. Without it, the
    packages use the remembered address, or they probe each address on the subnet.
-2. For USB on an iPad, ask Apple for the DriverKit USB Transport entitlement for vendor ID `0x04C5`. Apple can ask
-   for permission from PFU.
+2. For USB on an iPad, ask Apple for the DriverKit USB Transport entitlement for vendor ID `0x04C5`. Apple staff
+   say that a driver for the vendor ID of another company does not usually need that company's permission. Nobody
+   has made this request for these packages yet. If you may need a USB driver on the Mac later, ask for macOS in
+   the same request. Read the [research](docs/research/mac-app-sandbox-usb-and-app-review.md) and the
+   [plan for a Mac driver](docs/plans/macos-driver-extension.md).
 3. Include the text of the [LICENSE](LICENSE) file in your app.
 
 ## Documentation
@@ -154,6 +161,8 @@ For the iX1500, USB on an iPad, the Scan button and the scanner settings, read t
 | Protocol notes: [iX500](docs/PROTOCOL-iX500-WiFi.md), [iX100](docs/PROTOCOL-iX100-WiFi.md), [iX1500](docs/PROTOCOL-iX1500-WiFi.md) | The messages of each scanner, as found on hardware. |
 | [iPad driver](Drivers/ScanSnipUSBDriver/README.md) | How to build, sign and turn on the USB driver extension. |
 | [USB captures](docs/CAPTURING-USB.md) | How to record ScanSnap Home on USB, for new findings. |
+| [USB in a sandboxed Mac app](docs/research/mac-app-sandbox-usb-and-app-review.md) | What needs approval from Apple, and what App Review is likely to accept. |
+| [Plan for a Mac driver](docs/plans/macos-driver-extension.md) | A DriverKit driver on macOS as a third USB path, if Apple restricts IOUSBLib. Not built. |
 
 ## Development
 
