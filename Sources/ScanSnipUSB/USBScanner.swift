@@ -54,7 +54,8 @@ public actor USBScanner {
         /// (`ScanSnapModel.cropsToPaperOverUSB`: the iX1500 and the iX500); the iX100 is not yet checked and is sent
         /// Home's setup either way. At 600 dpi the iX1500 cuts only the length: each side keeps the window's whole width
         /// (checked twice on one sheet, 2026-12-12), so crop the width in the app; the iX500 crops the width at 600 dpi
-        /// too (2026-12-13).
+        /// too (2026-12-13). Black and white made here from the iX1500 at 600 dpi is cut to the paper's width first
+        /// (`PaperEdges`), as its backing turns white once thresholded; colour and grey there keep the whole width.
         public var cropsToPaper = true
         /// End the scan after this many sheets; nil scans until none is left. On the iX500 a sheet left in the
         /// feeder may already have started to feed: the scan ends with halt and cancel, which ejects it unscanned
@@ -224,6 +225,8 @@ public actor USBScanner {
     private var hasTouchPanel = false
     /// Whether this scan asks the scanner to crop to the paper: `Configuration.cropsToPaper` on a model that does it.
     private var cropsOnScanner = false
+    /// The iX1500 at 600 dpi cuts only the length, so black and white made here is cut to the paper's width first.
+    private var cropsWidthOnDevice = false
     /// The job already ended with a feed answered 3/80/03, so `finish` sends no other.
     private var jobEndedByFeed = false
     /// Whether `Progress.untestedModel` has been reported.
@@ -908,6 +911,7 @@ public actor USBScanner {
             picksAhead = model?.picksNextSheetEarly == true
             hasTouchPanel = model?.touchPanel == true
             cropsOnScanner = configuration.cropsToPaper && model?.cropsToPaperOverUSB == true
+            cropsWidthOnDevice = cropsOnScanner && model == .iX1500
             try await endCloudWaiting()
             try await scanSheets(firstSheetTimeout: configuration.firstSheetTimeout,
                                  nextSheetTimeout: configuration.nextSheetTimeout, longPage: false) {
@@ -1030,6 +1034,7 @@ public actor USBScanner {
             hasTouchPanel = false
             let model = try await usbModel()
             cropsOnScanner = configuration.cropsToPaper && model?.cropsToPaperOverUSB == true
+            cropsWidthOnDevice = cropsOnScanner && model == .iX1500
             try await endCloudWaiting()
             continuation.yield(.standingBy)
             lastStatus = []
@@ -1276,6 +1281,7 @@ public actor USBScanner {
         picksAhead = model.picksNextSheetEarly
         hasTouchPanel = model.touchPanel
         cropsOnScanner = configuration.cropsToPaper && model.cropsToPaperOverUSB
+        cropsWidthOnDevice = cropsOnScanner && model == .iX1500
         let hostID = SSNR.hostID(mac: user.identity.mac)
         do {
             try await connectPanel(user, reconnecting: false, continuation)
@@ -1953,7 +1959,7 @@ public actor USBScanner {
             throw ScannerError.commandFailed("READ (not a JPEG)", nil)
         }
         let resolution = configuration.resolution
-        func page(_ format: PixelFormat, _ bytes: [UInt8]) -> Page {
+        func page(_ format: PixelFormat, _ bytes: [UInt8], width: Int = width) -> Page {
             Page(index: index, width: width, height: height, resolution: resolution, format: format, data: Data(bytes),
                  side: side, sheet: sheet)
         }
@@ -1968,6 +1974,13 @@ public actor USBScanner {
         case .blackAndWhite(let threshold):
             guard let gray = JPEGDecoding.gray(file, width: width, height: height) else {
                 throw ScannerError.commandFailed("decoding the JPEG", nil)
+            }
+            if cropsWidthOnDevice, resolution == 600,
+               let columns = PaperEdges.columns(gray: gray, width: width, height: height, resolution: resolution),
+               columns.count < width {
+                let cut = PaperEdges.cropped(gray: gray, width: width, columns: columns)
+                return page(.blackAndWhite1, PixelConversion.blackAndWhite(fromGray: cut, width: columns.count,
+                                                                           threshold: threshold), width: columns.count)
             }
             return page(.blackAndWhite1, PixelConversion.blackAndWhite(fromGray: gray, width: width, threshold: threshold))
         }
