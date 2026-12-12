@@ -265,25 +265,41 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
     }
 
     /// The iX500 over Wi-Fi took the iX1500's cropping block at 300 dpi and the automatic size (2026-12-12): a slip came
-    /// back 922 pixels wide of the 2608-pixel window. Every other setting is sent Home's block, worked out by hand:
-    /// `00 03 00 00 D0 00 C1 80 80 80 90 80 80 00`, `30` at 31, then `00 10 01 2C 01 2C 05 81 00 00` and the window.
-    @Test func theIX500CropsAtThreeHundredDpiOnly() {
-        var cropping = [UInt8](repeating: 0, count: 80)
-        cropping.replaceSubrange(0..<14, with: [0, 3, 1, 1, 0xD0, 1, 0xC1, 0x80, 0x80, 0xC8, 0x80, 0x80, 0x80, 0])
-        cropping[31] = 0x30
-        cropping.replaceSubrange(32..<57, with: [0x00, 0x10, 0x01, 0x2C, 0x01, 0x2C, 5, 0x82, 0x0B, 0,
-                                                 0, 0, 0x28, 0xD0, 0, 0, 0x44, 0xDC, 4, 0, 0, 0, 1, 1, 1])
-        #expect(VENS.iX500ParameterBlock(VENS.ScanParameters()) == cropping)
-        // Home's block: 150 dpi, a fixed size, a long page and cropping off, and the one for 300 dpi.
+    /// back 922 pixels wide of the 2608-pixel window. It gets the same block, with only the resolution and height
+    /// changed, at 150 and 200 dpi and as a long page; never at 600 dpi, and a fixed size gets Home's block. Worked out
+    /// by hand: `00 03 01 01 D0 01 C1 80 80 C8 80 80 80 00`, `30` at 31, then `00 10`, the resolution twice,
+    /// `05 82 0B 00`, width `28D0`, height (`44DC` automatic, `9F44` long page) and `04 00 00 00 01 01 01`.
+    @Test func theIX500CropsBelow600Dpi() {
+        // The window's width and height are u32s after `05 82 0B 00`: `00 00 28 D0`, then `00 00 44 DC` or `00 00 9F 44`.
+        func full(dpi: [UInt8], height: [UInt8]) -> [UInt8] {
+            var expected = [UInt8](repeating: 0, count: 80)
+            expected.replaceSubrange(0..<14, with: [0, 3, 1, 1, 0xD0, 1, 0xC1, 0x80, 0x80, 0xC8, 0x80, 0x80, 0x80, 0])
+            expected[31] = 0x30
+            expected.replaceSubrange(32..<57, with: [0x00, 0x10] + dpi + dpi + [5, 0x82, 0x0B, 0, 0, 0, 0x28, 0xD0]
+                                     + height + [4, 0, 0, 0, 1, 1, 1])
+            return expected
+        }
+        #expect(VENS.iX500ParameterBlock(VENS.ScanParameters()) == full(dpi: [0x01, 0x2C], height: [0, 0, 0x44, 0xDC]))
+        #expect(VENS.iX500ParameterBlock(VENS.ScanParameters(resolution: 150))
+                == full(dpi: [0x00, 0x96], height: [0, 0, 0x44, 0xDC]))
+        #expect(VENS.iX500ParameterBlock(VENS.ScanParameters(resolution: 200))
+                == full(dpi: [0x00, 0xC8], height: [0, 0, 0x44, 0xDC]))
+        #expect(VENS.iX500ParameterBlock(VENS.ScanParameters(pageSize: .longPage))
+                == full(dpi: [0x01, 0x2C], height: [0, 0, 0x9F, 0x44]))
+        #expect(VENS.iX500ParameterBlock(VENS.ScanParameters(resolution: 150, pageSize: .longPage))
+                == full(dpi: [0x00, 0x96], height: [0, 0, 0x9F, 0x44]))
+        // Home's block: cropping off, a fixed size, and 600 dpi (automatic size or long page).
         let home = VENS.iX500ParameterBlock(VENS.ScanParameters(cropsToPaper: false))
         #expect(Array(home[0..<14]) == [0, 3, 1, 1, 0xD0, 0, 0xC1, 0x80, 0x80, 0x80, 0x90, 0x80, 0x80, 0])
         #expect(Array(home[38...40]) == [5, 0x81, 0])
         #expect(home == VENS.parameterBlock(VENS.ScanParameters(cropsToPaper: false)))
-        for other in [VENS.ScanParameters(resolution: 150), .init(resolution: 200), .init(resolution: 600),
-                      .init(pageSize: .a4), .init(pageSize: .longPage)] {
+        for other in [VENS.ScanParameters(resolution: 600), .init(resolution: 600, pageSize: .longPage),
+                      .init(pageSize: .a4), .init(resolution: 150, pageSize: .a4), .init(cropsToPaper: false),
+                      .init(resolution: 150, cropsToPaper: false)] {
             #expect(!VENS.iX500CropsToPaper(other))
             #expect(VENS.iX500ParameterBlock(other) == VENS.parameterBlock(other))
-            #expect(VENS.iX500ParameterBlock(other)[5] == 0 || other.pageSize == .longPage)
+            #expect(VENS.iX500ParameterBlock(other)[5] == 0)
+            #expect(VENS.iX500ParameterBlock(other)[9] == 0x80)
         }
     }
 

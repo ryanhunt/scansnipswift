@@ -183,7 +183,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 - The iX500 always scans colour and both sides, as JPEGs. ScanSnack's notes say Wi-Fi pages arrive rotated by
   180°, but a slip loaded top edge first came upright over Wi-Fi and USB (2026-11-30); over Wi-Fi the scanner's
   password is the settings file's `PwdCode`. The JPEG has the sheet's height at 300 dpi but the whole 373 mm window's at
-  600 dpi (5224 × 8808; 2026-12-12): `WiFiScanner` reads the image information after each sheet and cuts to its lines. At 300 dpi and the automatic size the iX500 crops to the paper with the iX1500's iOS-app block (2026-12-12; a slip came back 1731 × 1202 of 2608), which `WiFiScanner` sends when `cropsToPaper` is on; other settings get Home's block (unchecked).
+  600 dpi (5224 × 8808; 2026-12-12): `WiFiScanner` reads the image information after each sheet and cuts to its lines. Over Wi-Fi the iX500 crops to the paper with the iX1500's iOS-app block (`cropsToPaper`, on by default), in colour at 150, 200 and 300 dpi, at the automatic size and as a long page, a Scan-button hold included (checked 2026-12-13, firmware 0U00: a slip came back 1731 × 1202 of 2608 at 300 dpi; 609 and 642 of 1296 at 150, 843 and 819 of 1728 at 200; a long page and a hold 780 to 980 wide of 2608; three sheets in a job). **Never at 600 dpi** (the iX1500 hung there), where `WiFiScanner` sends Home's block and cuts the length only; over USB the iX500 is not cropped (untried).
   The image index is one byte counting sides, so start a new job before 128 sheets (`VENS.maximumSheetsPerJob` is 120).
 - A feed that reports "feeder empty" (3/80/03) is also how a job ends: check the hopper bit in the hardware
   status before telling the user the feeder is empty.

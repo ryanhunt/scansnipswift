@@ -1259,9 +1259,30 @@ could have hung the scanner, as the iX1500's did at 600 dpi. It did not.
   300 dpi, then 1722 × 1210. The JPEG is 1731 × 1202 (deskewed, so not those numbers exactly): its height is below the
   information's lines, so the cut to the sheet's lines (above) leaves it alone. Over Home's block the sheet's width in
   the information is the window's.
-- `WiFiScanner` sends the block when `cropsToPaper` (on by default) is set, in colour, at 300 dpi and the automatic
-  size (`VENS.iX500CropsToPaper`, `VENS.iX500ParameterBlock`). Everything else (150, 200 and 600 dpi, a fixed size, a
-  long page) still gets Home's block: those have not been tried on the iX500, and 600 dpi hung the iX1500. Never send
-  it at 600 dpi without a check on hardware.
-- Not checked: 150 and 200 dpi, a long page, several sheets in a job, and standby (a hold is a long page, so Home's
-  block). Whether the iOS app's own iX500 block differs from the iX1500's is not known.
+- `WiFiScanner` sends the block when `cropsToPaper` (on by default) is set, in colour (`VENS.iX500CropsToPaper`,
+  `VENS.iX500ParameterBlock`): first at 300 dpi and the automatic size only, since 2026-12-13 at every resolution but
+  600 dpi, at the automatic size and as a long page (next section). A fixed size and 600 dpi get Home's block. Never send
+  it at 600 dpi without a check on hardware: it hung the iX1500.
+- Whether the iOS app's own iX500 block differs from the iX1500's is not known.
+
+### The crop at 150 and 200 dpi, as a long page, on a hold, and in a stack (2026-12-13)
+
+Checked from a Mac over Wi-Fi (iX500, firmware 0U00, factory name and password), with the trace on, the same cropping
+block as above with only the resolution and the window's height changed (`00 96` or `00 C8` twice, `44 DC` automatic or
+`9F 44` long page; `SSNR.croppingParameterBlock`, byte 13 `00`). Marked blank sheets, except the long page and the hold
+(a receipt strip, deleted unseen). Nothing hung.
+
+| Setting | Window (image information) | Each side's JPEG |
+|---|---|---|
+| 150 dpi, automatic, one sheet | 1296 × 2200 (`0510 0898`), sheet 656 × 872 | 609 × 867 front, 642 × 872 back |
+| 200 dpi, automatic, one sheet | 1728 × 2936 (`06C0 0B78`), sheet 832 × 1152 | 843 × 1152 front, 819 × 1146 back |
+| 300 dpi, long page, one strip | 2608 × 10192 (`0A30 27D0`), sheet 976 × 8816 | 976 × 8812 front, 964 × 8816 back |
+| 300 dpi, Scan-button hold (long page), one strip | 2608 × 10192, sheet 896 × 8752 | 782 × 8752 front, 888 × 8751 back |
+| 300 dpi, automatic, three sheets in one job | not read | six sides in order, 1190 to 1224 × 1713 to 1747 |
+
+Each side comes back cropped to the sheet (the window's width is 2608 pixels at 300 dpi) and at the sheet's own length,
+so the cut to the information's lines leaves it alone. The width is a few pixels off the information's sheet width,
+as at 300 dpi before (deskew). The back of a sheet is a few pixels narrower or wider than its front. The hold came
+through `standby(scanOnButton:)`, which makes it a long page. Not checked:
+a fixed page size, which is Home's block; 600 dpi, which is never sent the cropping block; the same block with blank-page
+removal on (`D4` byte 8 `E0`) below 600 dpi.
