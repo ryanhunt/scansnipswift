@@ -520,7 +520,7 @@ byte 16 stayed `80` for 2 minutes: Cloud mode was off. **Hardware status byte 6 
 mode was on** (2026-11-30 and 12-12) **and `00` after**, so bit 5 is probably the Cloud setting (one change seen).
 `USBScanner.turnOffCloudMode()` and `scansnip usb cloud-off` send exactly this (`FujitsuUSB.NetworkSetup`'s
 `maintenanceRequest(on:)` and `eraseCloudTokenRequest`), on an iX100 only. `0xF003` runs any program it is given:
-never send it another path. Turning Cloud mode back on is ScanSnap Cloud's own setup with PFU's apps; not tried.
+never send it another path. Afterwards page `2C` `07`, which restarts the wait in Cloud mode, was answered GOOD but byte 16 stayed `80` for 8 s (2026-12-13): it starts no wait once Cloud mode is off. Turning Cloud mode back on is ScanSnap Cloud's own setup with PFU's apps; not tried.
 
 ## Wi-Fi setup over Wi-Fi (control 0x40)
 

@@ -210,7 +210,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   order of the writes is the cause (it looked like a library bug; it was not). The fix is to turn Cloud mode off:
   `USBScanner.turnOffCloudMode()` (`scansnip usb cloud-off`) runs ScanSnap Home's `erase_token` (`SETUP NET CMD`
   `0xF001` 1, `0xF003` with that path only, `0xF001` 0); after a power cycle the button stayed blue, byte 16 `80`, and
-  hardware status byte 6 went from `20` to `00`. Only PFU's apps turn it back on.
+  hardware status byte 6 went from `20` to `00`. Page `2C` `07` then starts no wait (GOOD, byte 16 stayed `80`); only PFU's apps turn it back on.
 - **iX500 over USB** (checked 2026-11-30, firmware 0U00): `04C5:132B`, one vendor-class interface with no driver
   attached, USB 3 on the Mac. INQUIRY, the limits page and hardware status answer as on the iX100. The feeder
   sensor is hardware status byte 3 bit 7 (set while empty, as over Wi-Fi); the iX100's byte 2 "loaded" bit
