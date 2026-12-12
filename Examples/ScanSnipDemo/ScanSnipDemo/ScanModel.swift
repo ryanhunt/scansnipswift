@@ -618,6 +618,10 @@ final class ScanModel: ObservableObject {
                     write(String(format: "USB: largest page %.2f x %.2f in", limits.maximumWidthInches,
                                  limits.maximumLengthInches))
                 }
+                if let count = info.pageCount {
+                    write("USB: pages fed \(count.total), roller set "
+                          + count.rollerSet.map(String.init).joined(separator: " and "))
+                }
                 write("USB: hardware status " + info.hardwareStatus.map { String(format: "%02x", $0) }.joined(separator: " ")
                       + (info.isWaitingToScan ? " (waiting for ScanSnap Cloud)" : ""))
                 write(String(format: "USB: info took %.0f ms", Date().timeIntervalSince(started) * 1000))
