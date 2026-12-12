@@ -361,6 +361,9 @@ public enum SSNR {
         /// The tile's own colour (one of `userColorIDs`), or nil for its user's. The panel draws each tile in its
         /// own colour and the user's icon in the user's (checked 2026-12-06: a pink user with a green tile).
         public var colorID: Int?
+        /// The settings the panel shows on the tile (and a person can change there before a scan), or nil for
+        /// ScanSnap Home's template: automatic colour and quality, both sides. A nil field keeps the template's value.
+        public var scanSettings: ScanSettings?
 
         /// The icon for a name's first letter (A = 66 to Z = 91, either case), or nil if it starts with no letter A to Z.
         public static func letterIconID(for name: String) -> Int? {
@@ -369,18 +372,20 @@ public enum SSNR {
             return 66 + Int(first.value - UnicodeScalar("A").value)
         }
 
-        public init(id: String, name: String, iconID: Int, description: String = "", colorID: Int? = nil) {
+        public init(id: String, name: String, iconID: Int, description: String = "", colorID: Int? = nil,
+                    scanSettings: ScanSettings? = nil) {
             self.id = id
             self.name = name
             self.iconID = iconID
             self.description = description
             self.colorID = colorID
+            self.scanSettings = scanSettings
         }
     }
 
     /// `JSONCall.writeProfiles`' JSON for one user: the user (as `conn_user`, with the current selection) and its
-    /// profiles, laid out as ScanSnap Home writes it. The settings are the Healthcare template's that ScanSnap Home
-    /// wrote for a new profile (automatic colour and resolution, both sides); the computer applies its own settings.
+    /// profiles, laid out as ScanSnap Home writes it. Each tile's settings are its `scanSettings`, else the Healthcare
+    /// template's that ScanSnap Home wrote for a new profile (automatic colour and resolution, both sides).
     public static func profileWriteJSON(userName: String, userID: String, hostID: String, colorID: Int,
                                         hostAddress: String, selection: ProfileList.Selection,
                                         profiles: [PanelProfile]) -> [UInt8] {
@@ -397,19 +402,20 @@ public enum SSNR {
             return out + "\""
         }
         let entries = profiles.enumerated().map { index, profile in
-            """
+            let settings = profile.scanSettings
+            return """
                 {
                   "scan_info" : [
                     {
                       "service_name" : "",
-                      "paper_handling" : "both",
+                      "paper_handling" : "\(settings?.sides?.rawValue ?? "both")",
                       "doc_type" : "document",
-                      "resolution" : "auto",
+                      "resolution" : "\(settings?.quality?.rawValue ?? "auto")",
                       "color_mode_select" : [ "auto", "color", "gray", "monochrome" ],
                       "long_page" : true,
                       "paper_handling_select" : [ "both", "single" ],
                       "resolution_select" : [ "auto", "normal", "fine", "superfine", "excellent" ],
-                      "color_mode" : "auto"
+                      "color_mode" : "\(settings?.colorMode?.rawValue ?? "auto")"
                     }
                   ],
                   "operate_limit" : 0,

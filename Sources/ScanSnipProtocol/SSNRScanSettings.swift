@@ -37,6 +37,15 @@ extension SSNR {
         public enum Quality: String, Sendable, Equatable {
             case automatic = "auto", normal, better = "fine", best = "superfine", excellent
 
+            /// The level whose resolution is `resolution` dpi (colour and grey 150, 200, 300, 600; black and white 300,
+            /// 400, 600), or nil for any other: to show an app's resolution on a tile.
+            public init?(resolution: Int, blackAndWhite: Bool) {
+                let levels: [Quality] = blackAndWhite ? [.normal, .better, .best] : [.normal, .better, .best, .excellent]
+                guard let level = levels.first(where: { $0.resolution(blackAndWhite: blackAndWhite) == resolution })
+                else { return nil }
+                self = level
+            }
+
             /// The resolution of the level in dpi, or nil for automatic. Black and white is twice colour's, up to
             /// 600: the iX1500 has no 1200 dpi (2026-12-12).
             public func resolution(blackAndWhite: Bool) -> Int? {

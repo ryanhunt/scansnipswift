@@ -80,3 +80,42 @@ struct SSNRTileSettingsTests {
         #expect(SSNR.ScanSettings(colorMode: .blackAndWhite, sides: nil, quality: nil).applied(to: fixed).parameters == fixed)
     }
 }
+
+/// Tiles written with the app's settings, so the panel shows them; and the level for an app's resolution.
+@Suite struct SSNRTileWriteSettingsTests {
+    private func scanInfo(_ profiles: [SSNR.PanelProfile]) throws -> [[String: Any]] {
+        let body = SSNR.profileWriteJSON(userName: "Desk", userID: "FEDCBA9876543210FEDCBA9876543210",
+                                         hostID: "02aabbccddee0000", colorID: 2, hostAddress: "192.0.2.20",
+                                         selection: SSNR.ProfileList.Selection(id: "02aabbccddee0000", kind: 1),
+                                         profiles: profiles)
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(body)) as? [String: Any])
+        let written = try #require(object["profiles"] as? [[String: Any]])
+        return try written.map { try #require(($0["scan_info"] as? [[String: Any]])?.first) }
+    }
+
+    @Test func aTileIsWrittenWithItsSettings() throws {
+        let tiles = [
+            SSNR.PanelProfile(id: "0123456789ABCDEF0123456789ABCD01", name: "Grey", iconID: 68,
+                              scanSettings: SSNR.ScanSettings(colorMode: .gray, sides: .front, quality: .excellent)),
+            // Only the colour given: the rest is the template's.
+            SSNR.PanelProfile(id: "0123456789ABCDEF0123456789ABCD02", name: "Mono", iconID: 69,
+                              scanSettings: SSNR.ScanSettings(colorMode: .blackAndWhite, sides: nil, quality: nil)),
+            SSNR.PanelProfile(id: "0123456789ABCDEF0123456789ABCD03", name: "Plain", iconID: 70),
+        ]
+        let entries = try scanInfo(tiles)
+        #expect(entries.map { $0["color_mode"] as? String } == ["gray", "monochrome", "auto"])
+        #expect(entries.map { $0["paper_handling"] as? String } == ["single", "both", "both"])
+        #expect(entries.map { $0["resolution"] as? String } == ["excellent", "auto", "auto"])
+        // The choices offered on the panel stay as Home writes them.
+        #expect(entries.allSatisfy { ($0["resolution_select"] as? [String])?.count == 5 })
+    }
+
+    @Test func anAppsResolutionGivesItsLevel() {
+        typealias Quality = SSNR.ScanSettings.Quality
+        #expect([150, 200, 300, 600].map { Quality(resolution: $0, blackAndWhite: false) }
+                == [.normal, .better, .best, .excellent])
+        #expect([300, 400, 600].map { Quality(resolution: $0, blackAndWhite: true) } == [.normal, .better, .best])
+        #expect(Quality(resolution: 150, blackAndWhite: true) == nil)
+        #expect(Quality(resolution: 400, blackAndWhite: false) == nil)
+    }
+}

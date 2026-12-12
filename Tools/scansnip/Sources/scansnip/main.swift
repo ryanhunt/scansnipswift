@@ -31,7 +31,8 @@ let usage = """
            scansnip ix1500 update-user <scanner address> --identity <file> [--name <user name>] [--color <id>] [tile options] [--trace]
            scansnip ix1500 remove-user <scanner address> --identity <file> [--trace]
            scansnip ix1500 listen <scanner address> --identity <file> [--color <id>] [tile options] [--out <dir>] [--front-only] [--trace]
-             tile options: [--tile-name <name>] [--icon <id>] [--tile-color <id>] | --no-tile
+             tile options: [--tile-name <name>] [--icon <id>] [--tile-color <id>] [--tile-mode auto|color|gray|monochrome]
+                           [--tile-sides both|single] [--tile-quality auto|normal|fine|superfine|excellent] | --no-tile
            scansnip ix1500 listen <scanner address> --scan-button --identity <file> [--name <name>] [--dpi 150|200|300|600] [--automatic-size] [--out <dir>] [--front-only] [--trace]
                 (as the ScanSnap iOS app: no panel user or tiles; the panel shows one Scan button while it runs)
            scansnip ix1500 listen <scanner address> --scan-button --black-and-white --identity <file> [--dpi 300|400|600] [...]
@@ -386,7 +387,24 @@ func panelTiles(for identity: IX1500Scanner.Identity, in arguments: [String]) ->
                                       fail("--tile-color takes 1 to 8")
                                   }
                                   return value
-                              })]
+                              },
+                              scanSettings: tileScanSettings(in: arguments))]
+}
+
+/// --tile-mode auto|color|gray|monochrome, --tile-sides both|single, --tile-quality auto|normal|fine|superfine|excellent:
+/// the settings the panel shows on the tile (the panel's raw values); nil when none is given.
+func tileScanSettings(in arguments: [String]) -> SSNR.ScanSettings? {
+    func value<T: RawRepresentable>(_ name: String, _: T.Type) -> T? where T.RawValue == String {
+        option(name, in: arguments).map { text in
+            guard let value = T(rawValue: text) else { fail("\(name): unknown value \(text)") }
+            return value
+        }
+    }
+    let mode = value("--tile-mode", SSNR.ScanSettings.ColorMode.self)
+    let sides = value("--tile-sides", SSNR.ScanSettings.Sides.self)
+    let quality = value("--tile-quality", SSNR.ScanSettings.Quality.self)
+    guard mode != nil || sides != nil || quality != nil else { return nil }
+    return SSNR.ScanSettings(colorMode: mode, sides: sides, quality: quality)
 }
 
 var arguments = Array(CommandLine.arguments.dropFirst())
