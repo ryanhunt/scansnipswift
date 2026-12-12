@@ -9,8 +9,8 @@ let package = Package(
         .library(name: "ScanSnipProtocol", targets: ["ScanSnipProtocol"]),
         // Talks to a scanner over Wi-Fi with Network.framework: discovery and scan sessions.
         .library(name: "ScanSnipScanner", targets: ["ScanSnipScanner"]),
-        // Talks to a scanner over USB: IOUSBHost on macOS, the ScanSnip driver extension (Drivers/ScanSnipUSBDriver)
-        // on iPadOS.
+        // Talks to a scanner over USB: IOUSBHost or IOUSBLib (sandboxed apps) on macOS, the ScanSnip driver extension
+        // (Drivers/ScanSnipUSBDriver) on iPadOS.
         .library(name: "ScanSnipUSB", targets: ["ScanSnipUSB"]),
         // Reads USB captures (pcap/pcapng from USBPcap or Linux usbmon) and rebuilds the scanner commands in them,
         // for learning what an app sends. Tooling, not needed by apps.
@@ -37,7 +37,15 @@ let package = Package(
         // C client for the iPadOS driver extension: IOKit has no Swift module on iOS.
         .target(name: "CScanSnipDriverKit",
                 linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreFoundation")]),
-        .target(name: "ScanSnipUSB", dependencies: ["ScanSnipProtocol", "ScanSnipScanner", "ScanSnipMetadata", "CScanSnipDriverKit"]),
+        // macOS only: IOKit's IOUSBLib plug-in, the USB route the App Sandbox allows (IOUSBHost is refused there).
+        // COM-style C, so a thin C layer calls it.
+        .target(name: "CScanSnipIOUSBLib",
+                linkerSettings: [.linkedFramework("IOKit", .when(platforms: [.macOS])),
+                                 .linkedFramework("CoreFoundation", .when(platforms: [.macOS]))]),
+        .target(name: "ScanSnipUSB", dependencies: [
+            "ScanSnipProtocol", "ScanSnipScanner", "ScanSnipMetadata", "CScanSnipDriverKit",
+            .target(name: "CScanSnipIOUSBLib", condition: .when(platforms: [.macOS])),
+        ]),
         .testTarget(name: "ScanSnipUSBTests", dependencies: ["ScanSnipUSB", "ScanSnipMetadata"]),
         .target(name: "ScanSnipCapture", dependencies: ["ScanSnipProtocol"]),
         .testTarget(name: "ScanSnipCaptureTests", dependencies: ["ScanSnipCapture"]),

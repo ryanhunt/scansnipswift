@@ -13,13 +13,14 @@ import ScanSnipScanner
 /// The iX500 scans both sides of each sheet at once and compresses them itself, as ScanSnap Home has it do
 /// (`FujitsuUSB.DuplexJPEGWindow`): each side becomes a page, colour pages are JPEG files (`PixelFormat.jpeg`), and
 /// grey and black-and-white pages are made on this device from them. The model comes from INQUIRY unless
-/// `Configuration.model` names it. The caller opens and closes the channel (`IOUSBHostChannel` on macOS).
+/// `Configuration.model` names it. The caller opens and closes the channel (`USBChannel.open()` on macOS, sandboxed or
+/// not; `DriverKitChannel` on iPadOS).
 ///
 /// Models not yet checked on hardware (the iX1600, iX1400, iX1300 and iX500 EE) are scanned with the iX500's sequence
 /// from public information only, with a warning (`Progress.untestedModel`); setup writes are refused on them.
 ///
 /// ```swift
-/// let channel = try IOUSBHostChannel.open()
+/// let channel = try USBChannel.open()
 /// let scanner = USBScanner(channel: channel, configuration: .init(resolution: 300))
 /// for try await page in await scanner.scan() {
 ///     save(page.data, format: page.format, width: page.width, height: page.height)
