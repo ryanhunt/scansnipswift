@@ -295,13 +295,7 @@ public actor IX1500Scanner {
             return stream
         }
         running = true
-        var hold = configuration.parameters
-        hold.pageSize = .longPage
-        // The iX1500 refuses a long page at 600 dpi (2026-12-11), and a hold is for a sheet longer than the automatic size.
-        // Black and white's window is at most 300 dpi.
-        if hold.colorMode == .color, hold.resolution == 600 { hold.resolution = 300 }
-        let jobs = ButtonParameters(press: SSNR.wiFiParameters(configuration.parameters),
-                                    hold: SSNR.wiFiParameters(onHold ?? hold))
+        let jobs = ButtonParameters(press: configuration.parameters, onHold: onHold)
         let task = Task { await self.runStandby(jobs, continuation) }
         continuation.onTermination = { _ in task.cancel() }
         return stream
@@ -503,7 +497,7 @@ public actor IX1500Scanner {
     /// The scan settings for a press and for a hold, fixed when standing by starts.
     struct ButtonParameters: Sendable {
         let press: VENS.ScanParameters
-        let hold: VENS.ScanParameters
+        let onHold: VENS.ScanParameters?
     }
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -806,13 +800,9 @@ public actor IX1500Scanner {
         let status = try? await command(stream, SSNR.hardwareStatus, inputLength: 0x30).data
         try Task.checkCancellation()
         let held = status.flatMap(VENS.scanButton) == .held
-        var parameters = held ? jobs.hold : jobs.press
-        var includeBacks = configuration.includeBacks
-        if configuration.followsPanelSettings, let settings = profile?.scanSettings {
-            let followed = settings.applied(to: parameters)
-            parameters = SSNR.wiFiParameters(followed.parameters)
-            includeBacks = followed.includeBacks ?? includeBacks
-        }
+        let (parameters, includeBacks) = SSNR.buttonScanParameters(
+            jobs.press, includeBacks: configuration.includeBacks, held: held, onHold: jobs.onHold,
+            tile: configuration.followsPanelSettings ? profile?.scanSettings : nil)
         continuation.yield(.scanStarted(profile, longPage: parameters.pageSize == .longPage, held: held))
         do {
             try await scanJob(stream, parameters, includeBacks: includeBacks) { continuation.yield(.page($0)) }
