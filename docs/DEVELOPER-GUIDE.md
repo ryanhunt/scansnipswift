@@ -145,8 +145,13 @@ An iX100 in ScanSnap Cloud mode (its Scan button purple) refuses to feed over US
 for the cloud. `scan` does that first, as ScanSnap Home does (checked on an iX100, 2026-11-29), and puts the
 scanner back to waiting when it ends (`Configuration.resumesCloudWaiting`), as Home does when it quits, so the
 Scan button sends to the cloud again (both checked on an iX100, 2026-11-29). If the scanner still refuses, `scan` throws `ScannerError.paper`
-with `SCSISense.PaperProblem.heldByCloudOrMobile`. ScanSnap Home's background helper holds the USB connection
-while it runs, so quit ScanSnap Home first.
+with `SCSISense.PaperProblem.heldByCloudOrMobile`. Just after the scanner is turned on in Cloud mode a USB scan can
+fail that way, or hang the scanner mid-read until it is restarted with its cable unplugged; the same scan works
+minutes later (checked on an iX100, 2026-12-12). For USB scanning, turn Cloud mode off: `USBScanner.turnOffCloudMode()`
+(`scansnip usb cloud-off`) runs the scanner's own `erase_token`, as ScanSnap Home's Wi-Fi tool does, and from the next
+power-on the Scan button stays blue and `scan` has no wait to end (checked on an iX100, 2026-12-12). Only PFU's apps
+set ScanSnap Cloud up again. ScanSnap Home's background helper holds the USB connection while it runs, so quit
+ScanSnap Home first.
 
 On an iPad, iPadOS gives apps no USB access of their own: the app embeds the driver extension in
 [Drivers/ScanSnipUSBDriver](../Drivers/ScanSnipUSBDriver/README.md), the user turns it on in Settings > General >
@@ -480,6 +485,7 @@ The scanner's own ports are fixed (`VENS`): discovery and heartbeats on UDP **52
 | Scanner name | in the read (`[system] ScannerName`) | `USBScanner.rename(to:)`, `restoreFactoryName()`, `scansnip usb rename <name>`, `--factory` | iX500 and iX100, `--factory` on both (2026-12-05) |
 | Scanner password | in the read (`password`) | not yet: Home sends it in the same write (`0x1002`), captured | — |
 | Startup-notice port | in the read (`[conn] ReadyNotificationPort`) | sent unchanged with a rename (`0x100A`); not changed on its own yet | — |
+| ScanSnap Cloud mode (iX100) | `FujitsuUSB.isWaitingToScan` in the hardware status (the wait, not the setting) | `USBScanner.turnOffCloudMode()`, `scansnip usb cloud-off` (off only) | iX100 (2026-12-12) |
 | Wi-Fi mode, the scanner's own access point, reset | in the read (`WifiMode`, `[ap]`) | not planned without a capture; opcodes are never tried blind | — |
 
 All writes go over USB except the power-off time, which a mobile registration can also set over Wi-Fi. Blank-page
