@@ -531,7 +531,15 @@ public enum SSNR {
             guard let have = ours[wanted.id] else { return true }
             return have.name != wanted.name || have.iconID != wanted.iconID
                 || have.colorID != (wanted.colorID ?? colorID) || (have.description ?? "") != wanted.description
+                || wanted.scanSettings.map { settingsDiffer(have.scanSettings, $0) } == true
         }
+    }
+
+    /// Whether a tile's settings on the scanner differ from the ones wanted; a nil wanted field is not compared.
+    static func settingsDiffer(_ have: ScanSettings?, _ wanted: ScanSettings) -> Bool {
+        guard let have else { return true }
+        return wanted.colorMode.map { $0 != have.colorMode } == true || wanted.sides.map { $0 != have.sides } == true
+            || wanted.quality.map { $0 != have.quality } == true
     }
 
     // MARK: Notices
