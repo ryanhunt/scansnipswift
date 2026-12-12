@@ -145,10 +145,15 @@ with the same `BulkCommand`).
 IOUSBHost is refused the scanner's interface in the App Sandbox, even with the USB entitlement:
 `IOUSBHostInterface` gets `kIOReturnNotPermitted` (`0xE00002E2`) from `IOServiceOpen` and throws an error with
 `kIOReturnInternalError` (`0xE00002C9`). The sandbox logs no denial, so it looks like another app holds the scanner.
-IOKit's older IOUSBLib plug-in (`IOUSBInterfaceInterface300`) opens the same interface sandboxed. Checked on an iX1500
-(firmware AB00, macOS 27.2, 2026-12-12): a sandboxed app read info, the page count and the Wi-Fi MAC over IOUSBLib and
-scanned a sheet, both sides at 150 dpi; unsandboxed, the same reads worked over both transports. The iX500 and iX100
-are not yet checked over IOUSBLib.
+IOKit's older IOUSBLib plug-in (`IOUSBInterfaceInterface300`) opens the same interface sandboxed. Checked from a
+sandboxed app over IOUSBLib (macOS 27.2, 2026-12-12): the iX1500 (firmware AB00) and the iX500 (0U00) read info, the
+page count and the Wi-Fi MAC and scanned a sheet, both sides at 150 dpi; the iX100 (0V00) read info and the MAC.
+Unsandboxed, the same reads worked over both transports on all three. The iX100's scan is not yet checked over IOUSBLib:
+it refused to end its ScanSnap Cloud wait (`3/80/33` to the first page `2C` write) over IOUSBHost as well.
+
+A Wi-Fi client holding the scanner blocks USB scans: an iX500 held by a mobile registration (another app on the Mac
+standing by over Wi-Fi) answered every feed over USB with `3/80/33`, the same refusal as an iX100 waiting for the cloud.
+`WiFiScanner.owner()` or discovery (`VENS.Announcement.holder`) names the holder.
 
 `USBChannel.open()` (`transport: .automatic`, the default) picks for you: IOUSBLib when the process is sandboxed
 (`USBChannel.isSandboxed`), otherwise IOUSBHost, and IOUSBLib if IOUSBHost is still refused as the sandbox refuses it

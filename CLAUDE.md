@@ -241,10 +241,15 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   (`0xE00002C9`, `IOUSBHostErrorDomain`, nothing under it), not `0xE00002E2`: a fallback keyed to that code never fired
   until the real error was read. IOUSBLib (`IOCreatePlugInInterfaceForService` with `kIOUSBInterfaceUserClientTypeID`,
   `IOUSBInterfaceInterface300`, `USBInterfaceOpen`, `ReadPipeTO`/`WritePipeTO`) opens it and scans, sandboxed and not
-  (iX1500: info, page count, MAC and a two-sided scan from a sandboxed `.app`; the iX500 and iX100 not yet checked).
+  (iX1500 and iX500: info, page count, MAC and a two-sided scan from a sandboxed `.app`; iX100: info and MAC).
   `USBChannel.open()` picks `IOUSBLibChannel` when sandboxed (or on that refusal) and `IOUSBHostChannel` otherwise;
   keep both. A bare CLI signed with app-sandbox dies with SIGTRAP at launch: test sandboxed code from an `.app`, and
   have that app delete its own output (its container is closed to other processes).
+- **A Wi-Fi holder blocks USB feeds with 3/80/33** (iX500, 2026-12-12): while ChockaDocs's agent held it with a mobile
+  registration (discovery state `03`, holder this Mac), every USB feed answered 3/80/33, which reads like an iX100's
+  cloud wait. Check discovery's holder before blaming USB. The same day the iX100 (0V00), not held, reported its cloud
+  wait (`C2` byte 16 `84`) and refused the first page `2C` write that ended it on 2026-11-29, over both transports and
+  after a power cycle: cause unknown, so no iX100 USB scan since.
 - **ScanSnap Home's helper `SshResident` holds the USB interface** from login; quit ScanSnap Home rather than
   killing it (killing it while it held the scanner left the iX100 answering nothing until power-cycled, as
   did a run aborted mid-command). An iX100 asleep drops off USB entirely; the first command after waking can
