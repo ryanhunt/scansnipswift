@@ -661,6 +661,25 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         #expect(try !differs(scanner([]), []))
     }
 
+    /// A tile's settings are compared only where the app gives one: the scanner then shows the app's again after a
+    /// person changed them on the panel.
+    @Test func changedTileSettingsNeedAWrite() throws {
+        var mono = tile
+        mono.scanSettings = SSNR.ScanSettings(colorMode: .blackAndWhite, sides: .front, quality: .best)
+        #expect(try !differs(scanner([mono]), [mono]))
+        // Written with Home's template (automatic, both sides): every wanted field differs.
+        #expect(try differs(scanner([tile]), [mono]))
+        var changedOnPanel = mono
+        changedOnPanel.scanSettings = SSNR.ScanSettings(colorMode: .blackAndWhite, sides: .both, quality: .best)
+        #expect(try differs(scanner([changedOnPanel]), [mono]))
+        // Only the colour wanted: the sides and quality on the scanner are left alone.
+        var colourOnly = tile
+        colourOnly.scanSettings = SSNR.ScanSettings(colorMode: .blackAndWhite, sides: nil, quality: nil)
+        #expect(try !differs(scanner([changedOnPanel]), [colourOnly]))
+        // No settings wanted: the panel's changes are kept.
+        #expect(try !differs(scanner([changedOnPanel]), [tile]))
+    }
+
     @Test func aUserTheListLacksDiffers() throws {
         let list = try decode(scanner([tile]))
         #expect(SSNR.differs(list, hostID: "0299999999990000", userID: userID, userName: "ScanSnip", colorID: 8,
