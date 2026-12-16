@@ -9,9 +9,9 @@ one image for each scanned side. They can also read scanner information and add 
 
 ## Status
 
-This is version 0.5. Before version 1.0, a new minor version can change the API.
-The latest changes on `main` can be newer than the last release. Use a local checkout of
-`main` to try the new scanner support.
+Version **0.5.6** adds direct Wi-Fi scans from an app on the iX1500. It also adds
+[experimental support](#other-models) for the iX110, iX2400 and iX2500 and recognises
+more Ricoh USB devices. Before version 1.0, a new minor version can change the API.
 
 ## Supported models
 
@@ -93,11 +93,11 @@ GitHub issue. Keep serial numbers, addresses, passwords, logs and scans private.
 
 ## Install
 
-For releases in the 0.5 series, add the package to `Package.swift`.
+To use version 0.5.6 and later fixes in the 0.5 series, add the package to `Package.swift`.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.3")),
+    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.6")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "ScanSnipScanner", package: "scansnipswift")]),
