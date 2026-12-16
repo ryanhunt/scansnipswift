@@ -1,5 +1,7 @@
 # Developer guide
 
+To check your connection first, [set up the scanner and make a test scan](SETUP.md).
+
 For developers and AI coding agents who integrate scansnipswift into an app. It holds the full API, what each path
 does on each model, the client settings, the scanner's stored settings, and how to test. The
 [README](../README.md) gives the overview; [ROADMAP.md](ROADMAP.md) gives what was checked on hardware, and when; the
@@ -115,6 +117,10 @@ Keep raw responses private. See [protocol details and limits](PROTOCOL-iX2500-Wi
 Requires iOS 16 / macOS 13 or later and Swift 6.
 
 ## Usage
+
+This example uses an iX100 over Wi-Fi. For an iX500, use the
+[duplex scan example](../README.md#scan-over-wi-fi-with-an-ix100-or-ix500).
+For other models, see [the iX1500](#the-ix1500) or [experimental iX2500 Wi-Fi](#experimental-ix2500-wi-fi).
 
 ```swift
 import ScanSnipProtocol
@@ -595,14 +601,22 @@ for try await event in await scanner.standby() {
 
 ## Configuration and setup
 
-Two kinds of setting: the client's own (timeouts, ports it listens on, how it registers), which live in your app
-and change nothing on the scanner, and the scanner's stored settings (network, address, pairing, power-off), which
-it keeps until changed and which ScanSnap Home also writes. Writes to the scanner are explicit calls; nothing in
-this package changes a stored setting as a side effect of scanning.
+For a first scan, follow the [setup guide](SETUP.md). Store the client settings in your app.
+These include timeouts and the details that identify the app to the scanner. The scanner keeps
+its own settings, such as the network name and power-off time. Use the
+[settings API](#the-scanners-stored-settings) to change them.
+
+Choose the Wi-Fi client for the model that discovery reports.
+
+| Scanner | Client | How to start a scan |
+|---|---|---|
+| iX100, iX500, experimental iX110 | `WiFiScanner` | Use the scan parameters for that model. The iX110 must answer with the iX100 protocol. |
+| iX1500, experimental iX1600 | `IX1500Scanner` | Set `mode` to `.scanButton` and call `scan` to start from the app. Use `standby` to wait for a button press. |
+| Experimental iX2500 | `IX2500Scanner` | Use the [HTTPS client](#experimental-ix2500-wi-fi). A device code or profile may be necessary. |
 
 ### Client settings: timeouts and registration
 
-`WiFiScanner.Configuration` (Wi-Fi):
+The next table applies to `WiFiScanner.Configuration`.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -625,11 +639,11 @@ timeout:)` (10 s at one address); `BroadcastBrowser().browse(timeout:)` (5 s).
 
 | Setting | Default | What it does |
 |---|---|---|
-| `resolution` | 150 | 150, 200, 300 or 600 dpi. |
+| `resolution` | 150 | 150, 200, 300 or 600 dpi. On the iX2400 and iX2500, 150 and 200 select 300 dpi. |
 | `colorMode` | `.color` | `.color`, `.gray` or `.blackAndWhite(threshold:)` (made on the device from grey). |
 | `grayFromScanner` | true | Ask the scanner for grey (a third of colour's data); the iX500 always sends colour. |
 | `model` | nil | Picks the command sequence; nil reads it from INQUIRY. |
-| `includeBacks` | true | iX500: return each sheet's back after its front. |
+| `includeBacks` | true | On a duplex scanner, return the back of each sheet after the front. |
 | `maximumSheets` | nil | End after this many sheets (the iX500 ejects one it had started to pick; the iX1500 ejects every sheet left). |
 | `commandTimeout` | 10 s | An ordinary command. |
 | `readTimeout` | 30 s | One image read (the first waits while the sheet feeds). |
@@ -641,12 +655,13 @@ timeout:)` (10 s at one address); `BroadcastBrowser().browse(timeout:)` (5 s).
 | `resumesCloudWaiting` | true | iX100: put ScanSnap Cloud's wait back after a scan that ended it. |
 | `onProgress` | nil | As over Wi-Fi. |
 
-The `scansnip` tool takes `--password`, `--paired <mac>` and `--next-sheet <seconds>` on its Wi-Fi commands.
+For the VENS Wi-Fi client, `scansnip` accepts `--password`, `--paired <mac>` and `--next-sheet <seconds>`.
 
 ### Ports
 
-The scanner's own ports are fixed (`VENS`): discovery and heartbeats on UDP **52217**, the scan channel on TCP
-**53218**, control commands on TCP **53219**. Two more are ports the scanner sends to:
+Discovery uses UDP **52217**. The iX2500 uses HTTPS on TCP **443** for the scan.
+The VENS and ssNR clients use TCP **53218** for scans and TCP **53219** for control.
+VENS also uses UDP **52217** for heartbeats. The following ports receive notices.
 
 - **The notification port** (`VENS.notificationPort`, 55265, ScanSnap Home's): where the scanner sends the Scan
   button, the lid closing and notice `0x11` (taken by another client) to the client holding it. The client names it

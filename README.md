@@ -2,84 +2,69 @@
 
 Swift packages for Fujitsu/Ricoh **ScanSnap** document scanners. Use them in iOS, iPadOS and macOS apps.
 
-The packages have no user interface. Your app supplies the interface.
+Your app supplies the user interface. The packages find the scanner, start a scan and return
+one image for each scanned side. They can also read scanner information and add scan details to files.
 
-## What the packages do
-
-- Find a scanner on the local network.
-- Scan pages over Wi-Fi or over USB.
-- Read the firmware version and the page count of the scanner.
-- Start a scan when a person pushes the Scan button on the scanner.
-- Read and change the settings of the scanner: Wi-Fi network, IP address, name, pairing and automatic power-off.
-- Write scan information into the page files (optional).
+**[Set up a scanner and make a test scan](docs/SETUP.md)**
 
 ## Status
 
-This is version 0.5. Until version 1.0, a minor version (for example 0.6) can change the API.
-
-The maintainer tests with three scanners: the **iX500**, the **iX100** and the **iX1500**. The packages also
-include experimental paths for other models based on public information, ScanSnap Home and firmware.
-These paths are not yet checked on hardware. See
-[Other models](#other-models).
+This is version 0.5. Before version 1.0, a new minor version can change the API.
+The latest changes on `main` can be newer than the last release. Use a local checkout of
+`main` to try the new scanner support.
 
 ## Supported models
 
-| Model | Wi-Fi | USB on a Mac | USB on an iPad | Scan button | Scanner settings |
-|---|---|---|---|---|---|
-| iX500 | Mac, iPhone, iPad | Yes | Yes | Wi-Fi and USB | Wi-Fi network, IP address, name, pairing, power-off |
-| iX100 | Mac, iPhone, iPad | Yes | Yes | Wi-Fi | Read; join the network again; name |
-| iX1500 | Mac, iPhone | Yes | Yes | Wi-Fi and USB, from the touch panel | Read only; touch-panel users |
+The maintainers have tested these models on hardware. The table lists the connections they used.
 
-On the iX1500 an app can [start a Wi-Fi scan directly](docs/DEVELOPER-GUIDE.md#foreground-scan-action-over-wi-fi)
-without a profile or button press. Load paper and tap **Scan** in the demo, or run
-`scansnip ix1500 scan <address> --out scans/`. The client temporarily takes the idle panel as a mobile
-device and releases it after the job. The separate standby action waits for a press on the scanner,
-either on a user's tile or on a single mobile Scan button.
+| Scanner | Wi-Fi | USB | What you can do |
+|---|---|---|---|
+| iX100 | Mac, iPhone, iPad | Mac, M-series iPad | Scan one side of one sheet at a time. Start from the app or use the scanner button over Wi-Fi. |
+| iX500 | Mac, iPhone, iPad | Mac, M-series iPad | Scan both sides of a stack. Start from the app or the scanner. |
+| iX1500 | Mac, iPhone | Mac, M-series iPad | Scan both sides. Start from the app, use the mobile Scan button or select a tile on the touch panel. |
 
-The iX500 and the iX1500 crop each side to the paper on the scanner, so pages arrive without the grey backing.
-`cropsToPaper` is on by default. The iX500 crops over Wi-Fi and over USB. Over Wi-Fi it crops at the automatic page
-size at every resolution, and a long page below 600 dpi. A long page at 600 dpi jams the iX500, so the packages
-refuse it. A Scan-button hold at 600 dpi scans a long page at 300 dpi.
+**iX1500 Wi-Fi.** Load paper and leave the panel idle. Tap **Scan** in the demo app or use
+`scansnip ix1500 scan <address> --out scans/` on a Mac. The app registers as a mobile device
+for one job. You do not need a profile or a button press. The panel returns to the previous
+user when the job ends. We tested this [direct scan](docs/DEVELOPER-GUIDE.md#foreground-scan-action-over-wi-fi)
+on a Mac with firmware AB00. You can still use [standby](docs/DEVELOPER-GUIDE.md#scanning-from-the-panel)
+to wait for a button press.
 
-The [roadmap](docs/ROADMAP.md#where-each-path-stands) shows each path that is tested on hardware, and the date of
-the test.
+**Scanner settings.** The iX500 supports Wi-Fi setup, pairing, network addresses, names and
+automatic power-off. The iX100 can rejoin its network and change its name. On the iX1500 you
+can read the setup and manage touch panel users. See [scanner settings](docs/DEVELOPER-GUIDE.md#the-scanners-stored-settings).
+
+**Page size.** The iX500 and iX1500 can crop images to the paper. Some settings limit cropping
+at 600 dpi. Use 300 dpi for long pages. The iX500 can jam on a long page at 600 dpi over Wi-Fi,
+so the package refuses that request. See [cropping limits](docs/DEVELOPER-GUIDE.md#cropping-to-the-paper).
+
+The [roadmap](docs/ROADMAP.md#where-each-path-stands) lists the hardware tests and dates.
 
 ## Other models
 
-These models are **not yet checked on hardware**. A scan can fail, jam or feed incorrectly.
-Start with a single disposable sheet.
+These models are **experimental and not yet checked on hardware**. We used information from
+ScanSnap Home, scanner firmware and related models. A scan can fail or jam. Start with one
+spare sheet. Show the user the `untestedWarning` before a scan.
 
-| Model | Operated as | Wi-Fi | USB on a Mac and an iPad |
+| Scanner | USB on a Mac or M-series iPad | Wi-Fi | Limits |
 |---|---|---|---|
-| iX2500 | Extended duplex JPEG | [Experimental HTTPS scanning](docs/PROTOCOL-iX2500-WiFi.md) | Yes, start from the app |
-| iX2400 | Extended duplex JPEG | No | Yes |
-| iX110 (provisional identification) | iX100 | Experimental, with a VENS reply | Yes |
-| iX1600 | iX1500 | Yes | Yes |
-| iX1400 | iX1500 | No | Yes |
-| iX1300 | iX500 | No (protocol unknown) | Yes, feeder only |
-| iX500 EE | iX500 | No | Yes |
-| S1500, S510, S500 | S1500 (from Scan, see below) | No | Yes |
+| iX2500 | Both sides, 300 or 600 dpi | [HTTPS](docs/PROTOCOL-iX2500-WiFi.md), both sides at 300 dpi | Start from the app. No panel control. A profile may be necessary. |
+| iX2400 | Both sides, 300 or 600 dpi | None | USB only. |
+| iX110 | One side, as on the iX100 | Only if it answers with the iX100 protocol (`VENS`) | The USB ID also identifies the Ricoh iX100 family. |
+| iX1600 | Both sides | Uses the iX1500 commands | Direct scans and panel use need a hardware test. |
+| iX1400 | Both sides | None | USB only. |
+| iX1300 | Both sides | Unavailable | Use the feeder. The return slot is unavailable. |
+| iX500 EE | Uses the iX500 commands | No separate support | Use USB. |
+| S1500, S510, S500 and their M versions | Both sides | None | Raw colour or grey images. |
 
-The S1500, S510 and S500 use the S1500 commands of [holgerkrupp/Scan](https://github.com/holgerkrupp/Scan). Its
-author tested them on an S1500 and an S510M. They give raw colour or grey, not JPEG.
+The package also recognises Ricoh USB IDs for the iX1300, iX1400 and iX1600.
+See [how we identified these models](docs/ROADMAP.md#scansnap-home-and-firmware-findings).
+The older S models use commands from [holgerkrupp/Scan](https://github.com/holgerkrupp/Scan).
+Its author tested the S1500 and S510M. The S1300i, S1300, S1100 and S300 need firmware
+that this package cannot supply.
 
-For these models:
-
-- The packages give a warning before the first scan (`untestedWarning`, `USBScanner.Progress.untestedModel`).
-  Show it to the user.
-- The packages do not change the settings of the scanner.
-
-The iX2500 and iX2400 use extended USB windows at 300 or 600 dpi. For iX2500 Wi-Fi, use
-[`IX2500Scanner`](docs/DEVELOPER-GUIDE.md#experimental-ix2500-wi-fi) or
-`scansnip ix2500 scan <address> --out <dir>`. This requests 300 dpi colour duplex JPEG from the app.
-The iX2500 panel is unavailable.
-The iX110 entry covers Ricoh's iX100 family (`05CA:03C8`). The USB ID alone cannot confirm the marketing name.
-The iX1300, iX1400 and iX1600 also match their Ricoh USB IDs.
-See [what ScanSnap Home and the iX2500 firmware tell us](docs/ROADMAP.md#scansnap-home-and-firmware-findings).
-The S1300i, S1300, S1100 and S300 need firmware from PFU, which the packages cannot supply.
-
-If you own one of these models, please report what works in a GitHub issue. Do not include the serial number of the
-scanner.
+If you test a scanner, please report the model, firmware version, connection and result in a
+GitHub issue. Keep serial numbers, addresses, passwords, logs and scans private.
 
 ## Packages
 
@@ -97,20 +82,19 @@ scanner.
 
 - iOS 16, iPadOS 16 or macOS 13, or a later version.
 - Swift 6.
-- For USB on an iPad: an iPad with an M-series chip. Your app must include the driver extension in
-  [Drivers/ScanSnipUSBDriver](Drivers/ScanSnipUSBDriver/README.md). Connect one scanner at a time: with two
-  scanners on a hub, the app opens the first one that the driver lists. USB on an iPhone is not possible.
-- For USB in a sandboxed Mac app: the `com.apple.security.device.usb` entitlement. Apple does not have to approve
-  it.
+- USB on an iPad requires an M-series chip. Include the [driver extension](Drivers/ScanSnipUSBDriver/README.md)
+  in your app. Connect one scanner at a time. If you connect two, the app opens the first one
+  the driver lists. On an iPhone, use Wi-Fi.
+- A sandboxed Mac app needs the `com.apple.security.device.usb` entitlement for USB.
 - No third-party dependencies.
 
 ## Install
 
-Add the package to `Package.swift`:
+For releases in the 0.5 series, add the package to `Package.swift`.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.1")),
+    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.3")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "ScanSnipScanner", package: "scansnipswift")]),
@@ -121,7 +105,11 @@ Use `.upToNextMinor`. It gets 0.5 fixes only. A plain `from:` also gets 0.6, whi
 
 ## Quick start
 
-### Scan over Wi-Fi (iX500 or iX100)
+### Scan over Wi-Fi with an iX100 or iX500
+
+Save a random client MAC address once with `WiFiScanner.Configuration.randomClientMAC()`.
+Use that value for `savedClientMAC`. Set `savedScanner` to `nil` on the first search.
+This example assumes that discovery finds an iX100 or iX500.
 
 ```swift
 import ScanSnipScanner
@@ -130,13 +118,17 @@ let scanner = try await ScannerDiscovery.locate(remembered: savedScanner)
 savedScanner = scanner.remembered
 let client = WiFiScanner(transport: NetworkTransport(host: scanner.host), scanner: scanner,
                          configuration: .init(clientMAC: savedClientMAC))
-for try await page in await client.scan(.init(colorMode: .automatic)) {
+let pages = scanner.model == .iX500
+    ? await client.scan(.init(resolution: 300), includeBacks: true)
+    : await client.scan()
+for try await page in pages {
     save(page)
 }
 await client.waitUntilIdle()
 ```
 
-On iOS, add `NSLocalNetworkUsageDescription` to `Info.plist`.
+On iOS, add `NSLocalNetworkUsageDescription` to `Info.plist`. The iX1500 and iX2500 use
+different Wi-Fi clients. See the [setup guide](docs/SETUP.md).
 
 ### Scan over USB on a Mac
 
@@ -173,9 +165,11 @@ For the iX1500, USB on an iPad, the Scan button and the scanner settings, read t
 
 | Document | Contents |
 |---|---|
-| [Developer guide](docs/DEVELOPER-GUIDE.md) | The full API, the behaviour of each model, the client settings, the stored settings of the scanner, and the tests. Written for developers and AI coding agents. |
+| [Setup guide](docs/SETUP.md) | Choose a connection, build the tool and check a test scan. |
+| [iX2500 Wi-Fi](docs/PROTOCOL-iX2500-WiFi.md) | Experimental HTTPS requests, image transfer and limits. |
+| [Developer guide](docs/DEVELOPER-GUIDE.md) | How to use the API, change settings and test your app. |
 | [Roadmap](docs/ROADMAP.md) | What is tested on hardware, and what is next. |
-| Protocol notes: [iX500](docs/PROTOCOL-iX500-WiFi.md), [iX100](docs/PROTOCOL-iX100-WiFi.md), [iX1500](docs/PROTOCOL-iX1500-WiFi.md) | The messages of each scanner, as found on hardware. |
+| [iX500](docs/PROTOCOL-iX500-WiFi.md), [iX100](docs/PROTOCOL-iX100-WiFi.md), [iX1500](docs/PROTOCOL-iX1500-WiFi.md) | The Wi-Fi messages we checked on hardware. |
 | [iPad driver](Drivers/ScanSnipUSBDriver/README.md) | How to build, sign and turn on the USB driver extension. |
 | [USB captures](docs/CAPTURING-USB.md) | How to record ScanSnap Home on USB, for new findings. |
 | [USB in a sandboxed Mac app](docs/research/mac-app-sandbox-usb-and-app-review.md) | What needs approval from Apple, and what App Review is likely to accept. |
@@ -196,7 +190,7 @@ them.
 The licence is MIT. Read [LICENSE](LICENSE). The packages contain no GPL or LGPL code, so closed-source apps can use
 them.
 
-The packages use work from these MIT-licensed projects:
+The following projects use the MIT licence. We used their work in these packages.
 
 - [holgerkrupp/Scan](https://github.com/holgerkrupp/Scan) by Holger Krupp. The Wi-Fi code in `ScanSnipProtocol`
   comes from its `VENSProtocol.swift`.
