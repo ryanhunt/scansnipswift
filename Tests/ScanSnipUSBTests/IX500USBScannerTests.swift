@@ -312,14 +312,17 @@ extension IX500USBScannerTests {
         #expect(await device.ejected == 1)
     }
 
-    @Test func anIX1500EndedByAnErrorEjectsTheSheetsLeft() async throws {
-        let device = SimulatedIX500(sheets: [30, 20, 10], product: "ScanSnap iX1500", revision: "AB00")
+    @Test(arguments: [ScanSnapModel.iX1500, .iX2400, .iX2500])
+    func earlyPickingModelsCancelAndEjectAfterAnError(model: ScanSnapModel) async throws {
+        let device = SimulatedIX500(sheets: [30, 20, 10], product: model.description, revision: "AB00")
         await device.setPicking(nextSheet: true, showsPickedSheet: true)
         await device.setFaults(shortPageSize: true)
         await #expect(throws: ScannerError.commandFailed("READ page size", nil)) {
             _ = try await pages(USBScanner(channel: device, configuration: configuration()))
         }
-        #expect(await afterCancel(device) == Self.loadAndDischarge + [FujitsuUSB.Command.hardwareStatus, Self.jobEnded])
+        let panel = model == .iX1500 ? [Self.jobEnded] : [[0x15, 0x10, 0, 0, 24, 0]]
+        #expect(await afterCancel(device) == Self.loadAndDischarge + [FujitsuUSB.Command.hardwareStatus] + panel)
+        #expect(await device.panelModes == (model == .iX1500 ? [0x05] : [0x04, 0x05]))
         #expect(await !device.jammed)
         #expect(await device.sheetsLeft == 0)
     }
@@ -350,17 +353,52 @@ extension IX500USBScannerTests {
         return configuration
     }
 
-    @Test func anIX1600FoundByInquiryTakesTheIX500sSequenceWithAWarning() async throws {
-        let device = SimulatedIX500(sheets: [300, 120], product: "ScanSnap iX1600", revision: "0A00")
+    @Test(arguments: [ScanSnapModel.iX1600, .iX2400, .iX2500])
+    func inquirySelectsDuplexJPEGAndWarnsOnce(model: ScanSnapModel) async throws {
+        let device = SimulatedIX500(sheets: [300, 120], product: model.description, revision: "0A00")
         let reports = Reports()
         let scanner = USBScanner(channel: device, configuration: reporting(reports))
         let pages = try await pages(scanner)
         #expect(pages.map(\.side) == [.front, .back, .front, .back])
         #expect(pages.map(\.height) == [300, 300, 120, 120])
-        #expect(reports.all.filter { $0 == .untestedModel(.iX1600) }.count == 1)
+        #expect(reports.all.filter { $0 == .untestedModel(model) }.count == 1)
         // A second scan on the same scanner warns no more.
         _ = try? await self.pages(scanner)
-        #expect(reports.all.filter { $0 == .untestedModel(.iX1600) }.count == 1)
+        #expect(reports.all.filter { $0 == .untestedModel(model) }.count == 1)
+    }
+
+    @Test(arguments: [ScanSnapModel.iX2400, .iX2500])
+    func ricohUsesExtendedWindowsAndNoPreReadOrJPEGTables(model: ScanSnapModel) async throws {
+        let device = SimulatedIX500(sheets: [100], product: model.description, revision: "0V00")
+        let result = try await pages(USBScanner(channel: device, configuration: configuration(150)))
+        let outputs = await device.dataOut
+        #expect(result.map(\.resolution) == [300, 300])
+        #expect(outputs.first == [0, 0, 0, 0, 44, 18, 4] + [UInt8](repeating: 0, count: 17))
+        #expect(outputs.last == [0, 0, 0, 0, 44, 18, 5] + [UInt8](repeating: 0, count: 17))
+        #expect(await device.cdbs.contains([0xF1, 0, 0, 0, 1, 0, 0, 0, 0, 0]))
+        #expect(!outputs.contains { $0.starts(with: "SET PRE READMODE".utf8) })
+        #expect(!outputs.contains { $0.count == 138 })
+        let block = try #require(outputs.first { $0.count == 200 })
+        #expect(block[7] == 96 && block[8] == 0 && block[104] == 128)
+        #expect(Array(block[10..<14]) == [1, 44, 1, 44])
+        #expect(Array(block[22..<30]) == [0, 0, 0x28, 0x80, 0, 0, 0x44, 0x10])
+        #expect(block[40] == 0x82 && block[41] == 4)
+        #expect(Array(block[72..<76]) == [0xC1, 0x80, 1, 5])
+        #expect(Array(block[86..<94]) == Array(block[22..<30]))
+        #expect(Array(block[9..<104]) == Array(block[105..<200]))
+        let gamma = try #require(outputs.first { $0.count == 266 })
+        #expect(gamma[10] == 0 && gamma[11] == 12 && gamma[265] == 255)
+    }
+
+    @Test func ricohKeeps600DPIAndChangesTheFeedMode() async throws {
+        let device = SimulatedIX500(sheets: [100], product: "ScanSnap iX2500", revision: "0V00")
+        let result = try await pages(USBScanner(channel: device, configuration: configuration(600)))
+        let outputs = await device.dataOut
+        let block = try #require(outputs.first { $0.count == 200 })
+        #expect(Array(block[10..<14]) == [2, 88, 2, 88])
+        let mode = try #require(outputs.first { $0.count == 22 && $0[4] == 0x2B })
+        #expect(Array(mode[6...8]) == [0x80, 0xC0, 0x80])
+        #expect(result.map(\.resolution) == [600, 600])
     }
 
     @Test func aCheckedModelGivesNoWarning() async throws {
@@ -378,25 +416,19 @@ extension IX500USBScannerTests {
         #expect(reports.all.contains(.untestedModel(.iX500EE)))
     }
 
-    @Test func aModelWithUnknownUSBCommandsIsRefused() async throws {
-        let device = SimulatedIX500(sheets: [10])
-        await #expect(throws: ScannerError.self) {
-            _ = try await self.pages(USBScanner(channel: device, configuration: self.reporting(Reports(), model: .iX2400)))
-        }
-        #expect(await !device.opcodes.contains(0x28))
-    }
-
-    @Test func setupWritesAreRefusedOnAnUntestedModel() async throws {
+    @Test(arguments: [ScanSnapModel.iX1400, .iX2400, .iX2500])
+    func setupWritesAreRefusedOnAnUntestedModel(model: ScanSnapModel) async throws {
         let device = SimulatedIX500(sheets: [])
-        let scanner = USBScanner(channel: device, configuration: reporting(Reports(), model: .iX1400))
+        let scanner = USBScanner(channel: device, configuration: reporting(Reports(), model: model))
         await #expect(throws: ScannerError.self) { _ = try await scanner.rename(to: "Front-desk") }
         // Refused before the setup session starts: no SEND DIAGNOSTIC.
         #expect(await !device.opcodes.contains(0x1D))
     }
 
-    @Test func aTouchPanelModelsScanButtonIsRefusedOverUSB() async throws {
+    @Test(arguments: [ScanSnapModel.iX1600, .iX2500])
+    func aTouchPanelModelsScanButtonIsRefusedOverUSB(model: ScanSnapModel) async throws {
         let device = SimulatedIX500(sheets: [])
-        let scanner = USBScanner(channel: device, configuration: reporting(Reports(), model: .iX1600))
+        let scanner = USBScanner(channel: device, configuration: reporting(Reports(), model: model))
         await #expect(throws: ScannerError.self) {
             for try await _ in await scanner.standby(scanOnButton: true) {}
         }

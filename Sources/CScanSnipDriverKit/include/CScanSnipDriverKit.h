@@ -30,7 +30,7 @@ int ssusb_describe_services(const char *serverName, char *out, size_t capacity);
 
 /// Opens a connection to the driver's user client. Returns kIOReturnNotFound (0xE00002F0) when no driver service
 /// is registered: no scanner is plugged in, or the driver is not enabled.
-ssusb_return_t ssusb_open(const char *serverName, ssusb_connection_t *connection);
+ssusb_return_t ssusb_open(const char *serverName, ssusb_connection_t *connection, uint16_t *vendor, uint16_t *product);
 
 /// One bulk OUT transfer of `length` bytes.
 ssusb_return_t ssusb_write(ssusb_connection_t connection, const void *bytes, size_t length, uint32_t timeoutMs);

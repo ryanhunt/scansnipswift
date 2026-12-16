@@ -96,8 +96,10 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
         #expect(await scanner.registeredMAC == [0x02, 0x99, 0x99, 0x99, 0x99, 0x99])
     }
 
-    @Test func theScanButtonScansOnTheSameRegistration() async throws {
+    @Test(arguments: ["ScanSnap iX100", "ScanSnap iX110"])
+    func theScanButtonScansOnTheSameRegistration(model: String) async throws {
         let scanner = SimulatedScanner()
+        await scanner.setModel(model)
         // The first press's sheet is loaded before the press, so the first poll finds it; the second has none.
         let client = try await standbyClient(scanner, firstSheetTimeout: emptyFeederWait)
         let recorder = Recorder()

@@ -86,6 +86,19 @@ private let ourPanelTile = SimulatedIX500.Tile(id: ourTile.id, name: ourTile.nam
         #expect(await device.panelModes.isEmpty)
     }
 
+    @Test func ix2500NeverWritesPanelProfilesEvenWithAnIdentity() async throws {
+        let device = SimulatedIX500(sheets: [], product: "ScanSnap iX2500", revision: "0V00")
+        let scanner = scanner(device)
+        await #expect(throws: ScannerError.self) { _ = try await scanner.addPanelUser() }
+        await #expect(throws: ScannerError.self) { _ = try await scanner.updatePanelUser() }
+        await #expect(throws: ScannerError.self) { _ = try await scanner.removePanelUser() }
+        await #expect(throws: ScannerError.self) {
+            for try await _ in await scanner.standby() {}
+        }
+        #expect(await !device.opcodes.contains(0x1D))
+        #expect(await device.panelModes.isEmpty)
+    }
+
     @Test func readingThePanelOfAScannerWithoutOneIsRefused() async throws {
         let device = SimulatedIX500(sheets: [])
         await #expect(throws: ScannerError.self) { try await scanner(device).readPanel() }

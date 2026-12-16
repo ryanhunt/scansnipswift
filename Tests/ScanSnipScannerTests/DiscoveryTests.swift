@@ -80,6 +80,27 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
         #expect(!BroadcastBrowser.broadcastLooksSilent(rounds: 5, found: 1))
     }
 
+    @Test func ix2500UsesDatagramSourceWhenAddressIsMissing() throws {
+        var reply = [UInt8](repeating: 0, count: 164)
+        reply.replaceSubrange(0..<4, with: "ssNR".utf8)
+        reply.replaceSubrange(104..<120, with: "ScanSnap iX2500 ".utf8)
+        let sender: [UInt8] = [192, 0, 2, 21]
+        func accept(_ bytes: [UInt8]) -> DiscoveredScanner? {
+            BroadcastBrowser.accept(bytes, from: sender, interfaces: [lan], probedOneByOne: [])
+        }
+        let found = try #require(accept(reply))
+        #expect(found.host == "192.0.2.21")
+        #expect(found.model == .iX2500)
+        #expect(found.untestedWarning != nil)
+        reply.replaceSubrange(0..<4, with: "V2ss".utf8)
+        #expect(accept(reply)?.model == .iX2500)
+        #expect(accept(Array(reply.dropLast())) == nil)
+        reply.replaceSubrange(16..<20, with: [192, 0, 2, 99])
+        #expect(accept(reply) == nil)
+        reply.replaceSubrange(104..<120, with: "ScanSnap iX1500 ".utf8)
+        #expect(accept(reply) == nil)
+    }
+
     @Test func repliesMustComeFromTheAddressTheyAnnounce() throws {
         #expect(BroadcastBrowser.accept([0x56, 0x45], from: [192, 0, 2, 20], interfaces: [lan], probedOneByOne: []) == nil)
         var bytes = [UInt8](repeating: 0, count: 132)
@@ -100,6 +121,34 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
 }
 
 @Suite struct LocateTests {
+    @Test func rememberedIX110NeedsAVENSReply() async throws {
+        var reply = [UInt8](repeating: 0, count: 144)
+        reply.replaceSubrange(0..<4, with: "ssNR".utf8)
+        reply.replaceSubrange(16..<20, with: [192, 0, 2, 20])
+        reply.replaceSubrange(104..<120, with: "ScanSnap iX110  ".utf8)
+        let found = DiscoveredScanner(announcement: try #require(VENS.Announcement(reply)), localIPv4: [192, 0, 2, 10])
+        #expect(found.model == .iX110)
+        let browser = FakeBrowser([found])
+        await #expect(throws: ScannerError.noAnswer) {
+            try await ScannerDiscovery.locate(remembered: .init(host: "", name: found.announcement.name), browser: browser)
+        }
+    }
+
+    @Test func ix2500NeedsExplicitOptInEvenWhenRemembered() async throws {
+        let transport = IX2500Probe()
+        let found = try await ScannerDiscovery.find(using: transport)
+        #expect(found.model == .iX2500 && found.host == "192.0.2.25")
+        #expect(await transport.closed)
+        let other = broadcastFound(ip: [192, 0, 2, 99])
+        let browser = FakeBrowser([found, other])
+        let preferred = try await ScannerDiscovery.locate(remembered: nil, wiFiProtocols: [.iX2500], browser: browser)
+        #expect(preferred == found)
+        let scan = try await ScannerDiscovery.locate(remembered: found.remembered,
+                                                       transport: { _ in IX2500Probe() }, browser: browser)
+        #expect(scan == other)
+        #expect(throws: ScannerError.self) { try IX2500Scanner(scanner: other) }
+    }
+
     @Test func theRememberedAddressIsTriedFirst() async throws {
         let scanner = SimulatedScanner()
         let browser = FakeBrowser([broadcastFound(ip: [192, 0, 2, 99])])
@@ -204,4 +253,32 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
         let decoded = try JSONDecoder().decode(RememberedScanner.self, from: JSONEncoder().encode(remembered))
         #expect(decoded == remembered)
     }
+}
+
+
+/// A connected UDP peer whose extended discovery response has no embedded address.
+private actor IX2500Probe: VENSTransport, VENSDatagramSocket {
+    let localIPv4: [UInt8] = [192, 0, 2, 10]
+    let localPort: UInt16 = 55264
+    let remoteIPv4: [UInt8]? = [192, 0, 2, 25]
+    private var probed = false
+    private(set) var closed = false
+
+    func datagramSocket(port: UInt16) async throws -> any VENSDatagramSocket {
+        #expect(port == 52217)
+        return self
+    }
+    func connect(port: UInt16) async throws -> any VENSStream { throw ScannerError.noAnswer }
+    func send(_ bytes: [UInt8]) {
+        if bytes.starts(with: "V2ss".utf8) { probed = true }
+    }
+    func receive(timeout: Duration) async throws -> [UInt8]? {
+        guard probed else { throw ScannerError.noAnswer }
+        var reply = [UInt8](repeating: 0, count: 164)
+        reply.replaceSubrange(0..<4, with: "V2ss".utf8)
+        reply.replaceSubrange(40..<44, with: "Desk".utf8)
+        reply.replaceSubrange(104..<120, with: "ScanSnap iX2500 ".utf8)
+        return reply
+    }
+    func close() { closed = true }
 }

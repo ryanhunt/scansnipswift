@@ -54,7 +54,7 @@ it. `USBScanner` runs on that channel unchanged.
 (PID `0x132B` = 4907) or the iX1500 (PID `0x159F` = 5535; checked on the same iPad, 2026-12-06: scans, and its touch panel from the demo
 app on 2026-12-08), one personality
 each in `Info.plist`; the models not yet checked on hardware (iX1300 `0x162C`, iX1400 `0x1630`, iX1600 `0x1632`,
-iX500 EE `0x13F3`, S1500 `0x11A2`, S500 `0x10FE`, S500M `0x1135`, S510 `0x1155`, S510M `0x116F`, from SANE's list) have one each too, assuming the same interface 0 in configuration 1. It opens it, takes its bulk OUT and bulk IN pipes (`0x02`
+iX500 EE `0x13F3`, S1500 `0x11A2`, S500 `0x10FE`, S500M `0x1135`, S510 `0x1155`, S510M `0x116F`, from SANE's list) and Ricoh iX110 (iX100 family), iX1300, iX1400, iX1600 (`05CA:03C8` through `05CA:03CB`), iX2400 and iX2500 (`05CA:03E3`, `05CA:031A` from ScanSnap Home 4.2.0) have one each too, assuming the same interface 0 in configuration 1. It opens it, takes its bulk OUT and bulk IN pipes (`0x02`
 and `0x81` on the iX100; the driver takes the first of each it finds), and clears any halt left on them. `ScanSnipUSBUserClient` is the app's connection, with three calls
 defined in `Sources/CScanSnipDriverKit/include/ScanSnipUSBDriverProtocol.h`:
 
@@ -100,7 +100,7 @@ The driver is adapted from [phastphotoswift](https://github.com/ryanhunt/phastph
    `driverBundleID:` for another.
 4. **Entitlements.**
    - **Driver:** `com.apple.developer.driverkit`, and `com.apple.developer.driverkit.transport.usb` with `idVendor`
-     1221, both in `ScanSnipUSBDriver.entitlements`.
+     1221 and 1482 in `ScanSnipUSBDriver.entitlements`.
    - **App:** `com.apple.developer.driverkit.communicates-with-drivers`. The app and the driver must be signed by
      the same team.
 5. **Settings bundle.** Add one to the app (`Settings.bundle` here). iPadOS shows the app's Drivers switch under
@@ -112,7 +112,7 @@ The driver is adapted from [phastphotoswift](https://github.com/ryanhunt/phastph
 **Signing.** A paid team is needed: a Personal Team cannot sign DriverKit, and "Sign to Run Locally" does not work
 for drivers. Development profiles allow any USB vendor ID. The first build must be in Xcode's GUI, which creates the
 DriverKit profiles; after that `xcodebuild -allowProvisioningUpdates` works. TestFlight and the App Store need
-Apple's DriverKit USB Transport grant for vendor ID `0x04C5` (Fujitsu/PFU's). Apple staff wrote in Aug 2026 that a
+Apple's DriverKit USB Transport grant for vendor IDs `0x04C5` (Fujitsu/PFU) and `0x05CA` (Ricoh). Apple staff wrote in Aug 2026 that a
 driver for another company's vendor ID does not normally need that company's authorisation; no request has been made
 for this driver yet (docs/research/mac-app-sandbox-usb-and-app-review.md). Ask for macOS in the same request if the
 driver may ship on the Mac (docs/plans/macos-driver-extension.md).

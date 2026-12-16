@@ -66,10 +66,22 @@ bool ssusb_driver_present(const char *serverName) {
     return true;
 }
 
-ssusb_return_t ssusb_open(const char *serverName, ssusb_connection_t *connection) {
+static uint16_t personality_id(io_service_t service, CFStringRef key) {
+    CFTypeRef value = IORegistryEntryCreateCFProperty(service, key, kCFAllocatorDefault, 0);
+    int result = 0;
+    if (value) {
+        if (CFGetTypeID(value) == CFNumberGetTypeID()) CFNumberGetValue(value, kCFNumberIntType, &result);
+        CFRelease(value);
+    }
+    return result > 0 && result <= UINT16_MAX ? (uint16_t)result : 0;
+}
+
+ssusb_return_t ssusb_open(const char *serverName, ssusb_connection_t *connection, uint16_t *vendor, uint16_t *product) {
     *connection = 0;
     io_service_t service = find_service(serverName);
     if (service == IO_OBJECT_NULL) return kIOReturnNotFound;
+    *vendor = personality_id(service, CFSTR("idVendor"));
+    *product = personality_id(service, CFSTR("idProduct"));
     io_connect_t connect = IO_OBJECT_NULL;
     kern_return_t kr = IOServiceOpen(service, mach_task_self(), 0, &connect);
     IOObjectRelease(service);

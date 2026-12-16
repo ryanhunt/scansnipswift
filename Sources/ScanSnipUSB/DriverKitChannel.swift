@@ -42,14 +42,16 @@ public final class DriverKitChannel: SCSIChannel, BulkPipes, @unchecked Sendable
     /// Connects to the driver. Only one connection at a time: a second gets "in use".
     public static func open(driverBundleID: String? = defaultDriverBundleID) throws -> DriverKitChannel {
         var connection: ssusb_connection_t = 0
-        let code = ssusb_open(driverBundleID, &connection)
+        var vendor: UInt16 = 0, product: UInt16 = 0
+        let code = ssusb_open(driverBundleID, &connection, &vendor, &product)
         guard code == 0 else {
             if UInt32(bitPattern: code) == IOReturn.notFound { throw ScannerError.network(notConnectedMessage) }
             throw error("open the ScanSnip driver", code)
         }
-        return DriverKitChannel(connection: connection)
+        return DriverKitChannel(connection: connection, model: ScanSnapModel.matching(usbVendorID: vendor, productID: product))
     }
 
+    public let connectedModel: ScanSnapModel?
     private let connection: ssusb_connection_t
     private let queue = DispatchQueue(label: "scansnip.driverkit")
     private let closed = LockedFlag()
@@ -66,7 +68,8 @@ public final class DriverKitChannel: SCSIChannel, BulkPipes, @unchecked Sendable
         return dropped
     }
 
-    private init(connection: ssusb_connection_t) {
+    private init(connection: ssusb_connection_t, model: ScanSnapModel?) {
+        self.connectedModel = model
         self.connection = connection
     }
 

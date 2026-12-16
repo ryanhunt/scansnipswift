@@ -18,7 +18,8 @@ The packages have no user interface. Your app supplies the interface.
 This is version 0.5. Until version 1.0, a minor version (for example 0.6) can change the API.
 
 The maintainer tests with three scanners: the **iX500**, the **iX100** and the **iX1500**. The packages also
-operate some other models from public information. Nobody has tested these models with the packages. See
+include experimental paths for other models based on public information, ScanSnap Home and firmware.
+These paths are not yet checked on hardware. See
 [Other models](#other-models).
 
 ## Supported models
@@ -29,9 +30,11 @@ operate some other models from public information. Nobody has tested these model
 | iX100 | Mac, iPhone, iPad | Yes | Yes | Wi-Fi | Read; join the network again; name |
 | iX1500 | Mac, iPhone | Yes | Yes | Wi-Fi and USB, from the touch panel | Read only; touch-panel users |
 
-The iX1500 has a touch panel. The panel shows the Scan button only to the computer that a person selects on the
-panel. The packages add their own user to the panel, then scan from the tile of that user. On Wi-Fi, they can also
-show one Scan button for this device, as the ScanSnap iOS app does.
+On the iX1500 an app can [start a Wi-Fi scan directly](docs/DEVELOPER-GUIDE.md#foreground-scan-action-over-wi-fi)
+without a profile or button press. Load paper and tap **Scan** in the demo, or run
+`scansnip ix1500 scan <address> --out scans/`. The client temporarily takes the idle panel as a mobile
+device and releases it after the job. The separate standby action waits for a press on the scanner,
+either on a user's tile or on a single mobile Scan button.
 
 The iX500 and the iX1500 crop each side to the paper on the scanner, so pages arrive without the grey backing.
 `cropsToPaper` is on by default. The iX500 crops over Wi-Fi and over USB. Over Wi-Fi it crops at the automatic page
@@ -43,11 +46,14 @@ the test.
 
 ## Other models
 
-The packages operate these models with the commands of the most similar tested model. Nobody has tested them
-with the packages. A scan can fail, jam or feed incorrectly. Test with blank sheets first.
+These models are **not yet checked on hardware**. A scan can fail, jam or feed incorrectly.
+Start with a single disposable sheet.
 
 | Model | Operated as | Wi-Fi | USB on a Mac and an iPad |
 |---|---|---|---|
+| iX2500 | Extended duplex JPEG | [Experimental HTTPS scanning](docs/PROTOCOL-iX2500-WiFi.md) | Yes, start from the app |
+| iX2400 | Extended duplex JPEG | No | Yes |
+| iX110 (provisional identification) | iX100 | Experimental, with a VENS reply | Yes |
 | iX1600 | iX1500 | Yes | Yes |
 | iX1400 | iX1500 | No | Yes |
 | iX1300 | iX500 | No (protocol unknown) | Yes, feeder only |
@@ -63,8 +69,14 @@ For these models:
   Show it to the user.
 - The packages do not change the settings of the scanner.
 
-The packages recognise the iX2400 and iX2500, but do not operate them. Their commands are not known. The S1300i,
-S1300, S1100 and S300 need firmware from PFU, which the packages cannot supply.
+The iX2500 and iX2400 use extended USB windows at 300 or 600 dpi. For iX2500 Wi-Fi, use
+[`IX2500Scanner`](docs/DEVELOPER-GUIDE.md#experimental-ix2500-wi-fi) or
+`scansnip ix2500 scan <address> --out <dir>`. This requests 300 dpi colour duplex JPEG from the app.
+The iX2500 panel is unavailable.
+The iX110 entry covers Ricoh's iX100 family (`05CA:03C8`). The USB ID alone cannot confirm the marketing name.
+The iX1300, iX1400 and iX1600 also match their Ricoh USB IDs.
+See [what ScanSnap Home and the iX2500 firmware tell us](docs/ROADMAP.md#scansnap-home-and-firmware-findings).
+The S1300i, S1300, S1100 and S300 need firmware from PFU, which the packages cannot supply.
 
 If you own one of these models, please report what works in a GitHub issue. Do not include the serial number of the
 scanner.
@@ -150,7 +162,7 @@ For the iX1500, USB on an iPad, the Scan button and the scanner settings, read t
 
 1. Ask Apple for the multicast networking entitlement. A broadcast search for scanners needs it. Without it, the
    packages use the remembered address, or they probe each address on the subnet.
-2. For USB on an iPad, ask Apple for the DriverKit USB Transport entitlement for vendor ID `0x04C5`. Apple staff
+2. For USB on an iPad, ask Apple for the DriverKit USB Transport entitlement for vendor IDs `0x04C5` and `0x05CA`. Apple staff
    say that a driver for the vendor ID of another company does not usually need that company's permission. Nobody
    has made this request for these packages yet. If you may need a USB driver on the Mac later, ask for macOS in
    the same request. Read the [research](docs/research/mac-app-sandbox-usb-and-app-review.md) and the

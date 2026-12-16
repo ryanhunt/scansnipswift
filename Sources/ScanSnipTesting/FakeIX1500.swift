@@ -25,6 +25,17 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
     private var commands: [UInt32] = []
     private var bodies: [[UInt8]] = []
     private var notices: [[UInt8]]
+    private var mobileRegistered = false
+    var isMobileRegistered: Bool { lock.withLock { mobileRegistered } }
+    private var closedChannels = 0
+    private var listeners = 0
+    var scanChannelsClosed: Int { lock.withLock { closedChannels } }
+    var noticeListenersOpened: Int { lock.withLock { listeners } }
+    private var refuseStart = false
+    var refusesStartJob: Bool {
+        get { lock.withLock { refuseStart } }
+        set { lock.withLock { refuseStart = newValue } }
+    }
 
     /// `notices` are handed to the notice listener once each, in order.
     /// Sheets in the feeder: each `E0` takes one; with none left it answers CHECK CONDITION, sense 3/80/03.
@@ -115,7 +126,10 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
     /// Each control command's body (after the 32-byte client header).
     public var controlBodies: [[UInt8]] { lock.withLock { bodies } }
 
-    public func noticeListener(port: UInt16) async throws -> any VENSNoticeListener { Listener(scanner: self, port: port) }
+    public func noticeListener(port: UInt16) async throws -> any VENSNoticeListener {
+        lock.withLock { listeners += 1 }
+        return Listener(scanner: self, port: port)
+    }
 
     fileprivate func nextNotice() -> [UInt8]? {
         lock.withLock { notices.isEmpty ? nil : notices.removeFirst() }
@@ -148,6 +162,9 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
                 return data
             }
             switch opcode {
+            case 0xD5:
+                if refusesStartJob { return Self.frame([UInt8](repeating: 0, count: 24), status: 8) }
+                lock.withLock { sidesRead.removeAll() }
             case 0xE0:
                 let fed: Bool = lock.withLock {
                     guard sheets > 0 else { return false }
@@ -179,7 +196,11 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
             let data: [UInt8] = switch opcode {
             case 0x12: Self.inquiry
             case 0xD9: Self.counters
-            case 0xC2: lock.withLock { status }
+            case 0xC2: lock.withLock {
+                var reply = status
+                if mobileRegistered, reply.count > 16 { reply[16] = 0xC0 }
+                return reply
+            }
             default: []
             }
             // 40-byte header (status at 12), then the data.
@@ -194,6 +215,11 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
             // The registration's host ID (76-83) against the chosen user's.
             let chosen = lock.withLock { Array(status[32..<40]) }
             if Array(body[76..<84]) != chosen { return Self.frame([0, 0, 0, 0], status: 0xFFFF_FFF9) }
+        }
+        if command == SSNR.ControlCommand.register.rawValue, body.count == 352, u32(body, 4) == 1 {
+            lock.withLock { mobileRegistered = true }
+        } else if command == SSNR.ControlCommand.cancel.rawValue {
+            lock.withLock { mobileRegistered = false }
         }
         // A JSON call: `u32 length | u16 call | 10 B zero | u32 LE JSON length | JSON` (`SSNR.jsonBody`).
         guard command == SSNR.ControlCommand.json.rawValue, body.count >= 20,
@@ -249,7 +275,9 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
             return Array(pending[0..<count])
         }
 
-        func close() async {}
+        func close() async {
+            if port == VENS.scanPort { scanner.lock.withLock { scanner.closedChannels += 1 } }
+        }
     }
 
     private struct Listener: VENSNoticeListener {

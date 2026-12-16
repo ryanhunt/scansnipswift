@@ -160,7 +160,7 @@ public struct BroadcastBrowser: ScannerBrowser {
     /// name, by a host on one of the searched subnets, count.
     static func accept(_ reply: [UInt8], from sender: [UInt8], interfaces: [IPv4Interface],
                        probedOneByOne: Set<String>) -> DiscoveredScanner? {
-        guard let announcement = VENS.Announcement(reply), announcement.ipAddress == sender,
+        guard let announcement = VENS.Announcement(reply, sender: sender), announcement.ipAddress == sender,
               let interface = interfaces.first(where: { sameSubnet(sender, $0) })
         else { return nil }
         return DiscoveredScanner(announcement: announcement, localIPv4: interface.address,

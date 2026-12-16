@@ -161,6 +161,18 @@ enum ChannelUnderTest: String, CaseIterable, Sendable {
         #expect(await device.sent == ["SETUP NET START ", "SETUP NET CMD   7", "SETUP NET END   "])
     }
 
+    @Test func ricohIX100FamilyCannotInheritCheckedWrites() async throws {
+        let device = SimulatedUSBScanner(sheets: [70])
+        let channel = IOUSBLibChannel(pipes: SimulatedPipes(device), model: .iX110)
+        var config = configuration()
+        config.model = .iX100
+        let scanner = USBScanner(channel: channel, configuration: config)
+        await #expect(throws: ScannerError.self) { _ = try await scanner.rename(to: "Front-desk") }
+        #expect(await device.dataOut.isEmpty)
+        let pages = try await pages(scanner)
+        #expect(pages.map(\.height) == [70])
+    }
+
     @Test(arguments: ChannelUnderTest.allCases)
     func scansAnIX100Sheet(_ under: ChannelUnderTest) async throws {
         // 70 lines: a full read, then a padded last read with CHECK CONDITION and end of medium.
@@ -304,6 +316,17 @@ enum ChannelUnderTest: String, CaseIterable, Sendable {
 
 /// Which macOS transport `USBChannel.open` uses.
 @Suite struct USBTransportChoiceTests {
+    @Test func ricohDiscoveryUsesTheVendorProductPair() {
+        for (product, model): (UInt16, ScanSnapModel) in [(0x031A, .iX2500), (0x03E3, .iX2400)] {
+            #expect(USBRegistry.matches(vendor: 0x05CA, product: product, interface: 0))
+            #expect(!USBRegistry.matches(vendor: 0x04C5, product: product, interface: 0))
+            #expect(!USBRegistry.matches(vendor: 0x05CA, product: product, interface: 1))
+            #expect(USBChannel.Connected(vendorID: 0x05CA, productID: product, locationID: 0).model == model)
+        }
+        #expect(!USBRegistry.matches(vendor: 0x05CA, product: 0x159F, interface: 0))
+        #expect(USBChannel.Connected(productID: 0x159F, locationID: 0).model == .iX1500)
+    }
+
     /// Opens with `transport`, `failures` saying what each transport throws, and returns what opened and the order
     /// tried.
     private func open(_ transport: USBTransport, sandboxed: Bool,
