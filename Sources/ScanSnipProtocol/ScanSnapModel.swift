@@ -159,13 +159,12 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         hardwareCheck: .checked
     )
 
-    /// ScanSnap iX1500 (2018): duplex sheet feeder with a touch panel, USB and Wi-Fi. Over Wi-Fi it speaks the
-    /// `ssNR` dialect (`IX1500Scanner`; firmware AB00, checked 2026-12-05 and 2026-12-06): discovery, INQUIRY, the
-    /// page counters, the panel's users and profiles, and a scan from our own tile. Over USB (`0x159F`, checked
-    /// 2026-12-06) `USBScanner` scans it with the iX500's sequence and reads its setup; its Scan button and setup
-    /// writes over USB are refused (the panel needs a panel user, not yet worked out over USB). Its resolutions are
-    /// the iX500's, not yet checked on hardware beyond 300 dpi; its roller replacement interval is not in ScanSnap
-    /// Manager's help, so nil here.
+    /// ScanSnap iX1500 (2018). This duplex scanner has a touch panel. On Wi-Fi, use
+    /// `IX1500Scanner` with a mobile registration to scan from the app without a profile
+    /// or a button press (firmware AB00, checked on a Mac on 2026-12-16).
+    /// On USB (`0x159F`), `USBScanner` can scan and read the setup. The panel needs a
+    /// panel user for button scans (checked on a Mac and an iPad on 2026-12-08).
+    /// The package does not write network settings on this model.
     public static let iX1500 = ScanSnapModel(
         name: "iX1500",
         usbProductIDs: [0x159F],

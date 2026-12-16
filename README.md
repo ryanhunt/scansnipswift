@@ -20,8 +20,11 @@ The maintainers have tested these models on hardware. The table lists the connec
 | Scanner | Wi-Fi | USB | What you can do |
 |---|---|---|---|
 | iX100 | Mac, iPhone, iPad | Mac, M-series iPad | Scan one side of one sheet at a time. Start from the app or use the scanner button over Wi-Fi. |
-| iX500 | Mac, iPhone, iPad | Mac, M-series iPad | Scan both sides of a stack. Start from the app or the scanner. |
+| iX500 | Mac, iPhone | Mac, M-series iPad | Scan both sides of a stack. Start from the app or the scanner. |
 | iX1500 | Mac, iPhone | Mac, M-series iPad | Scan both sides. Start from the app, use the mobile Scan button or select a tile on the touch panel. |
+
+The iPad can also run the iX500 and iX1500 Wi-Fi clients. We have no hardware test results
+for those combinations.
 
 **iX1500 Wi-Fi.** Load paper and leave the panel idle. Tap **Scan** in the demo app or use
 `scansnip ix1500 scan <address> --out scans/` on a Mac. The app registers as a mobile device
