@@ -4,13 +4,17 @@
 <dict>
 	<key>com.apple.developer.driverkit</key>
 	<true/>
-	<!-- Fujitsu/PFU's vendor ID 0x04C5. Development profiles allow any vendor; distribution needs Apple's grant
-	     for this vendor ID. -->
+	<!-- Fujitsu/PFU 0x04C5 and Ricoh 0x05CA. Development profiles allow any vendor; distribution needs Apple's grant
+	     for both vendor IDs. -->
 	<key>com.apple.developer.driverkit.transport.usb</key>
 	<array>
 		<dict>
 			<key>idVendor</key>
 			<integer>1221</integer>
+		</dict>
+		<dict>
+			<key>idVendor</key>
+			<integer>1482</integer>
 		</dict>
 	</array>
 	<key>com.apple.security.app-sandbox</key>

@@ -18,6 +18,8 @@ public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable
     private let queue = DispatchQueue(label: "scansnip.usb")
     private let closed = LockedFlag()
 
+    public let connectedModel: ScanSnapModel?
+
     /// A ScanSnap on USB, found without opening it (the same for both macOS transports).
     public typealias Connected = USBChannel.Connected
 
@@ -26,18 +28,18 @@ public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable
         USBChannel.connected()
     }
 
-    /// The product IDs of ScanSnaps connected now (vendor `FujitsuUSB.vendorID`).
+    /// The product IDs of ScanSnaps connected now.
     public static func connectedProductIDs() -> [UInt16] {
         connected().map(\.productID)
     }
 
-    /// Opens the first connected ScanSnap with one of `productIDs` (any Fujitsu device if empty) and, if given, at
+    /// Opens the first connected ScanSnap with one of `productIDs` (any listed device if empty) and, if given, at
     /// `locationID`.
     ///
     /// In the App Sandbox this fails: IOUSBHost is refused the interface (`kIOReturnNotPermitted` inside, reported as
     /// `kIOReturnInternalError`) even with
     /// `com.apple.security.device.usb`. Use `USBChannel.open()`, which picks `IOUSBLibChannel` there.
-    public static func open(productIDs: [UInt16] = ScanSnapModel.usb.flatMap(\.usbProductIDs),
+    public static func open(productIDs: [UInt16] = ScanSnapModel.allUSBProductIDs,
                             locationID: UInt32? = nil) throws -> IOUSBHostChannel {
         try open(productIDs: productIDs, locationID: locationID, reportingNotPermitted: false)
     }
@@ -47,7 +49,8 @@ public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable
     static func open(productIDs: [UInt16], locationID: UInt32?, reportingNotPermitted: Bool) throws -> IOUSBHostChannel {
         var found = USBRegistry.interfaces()
         defer { for candidate in found { IOObjectRelease(candidate.service) } }
-        let service = try USBRegistry.take(from: &found, productIDs: productIDs, locationID: locationID)
+        let candidate = try USBRegistry.take(from: &found, productIDs: productIDs, locationID: locationID)
+        let service = candidate.service
         defer { IOObjectRelease(service) }
         let interface: IOUSBHostInterface
         do {
@@ -70,10 +73,11 @@ public final class IOUSBHostChannel: SCSIChannel, BulkPipes, @unchecked Sendable
         // aborted run, every transfer timing out, needed turning off and on; this did not recover it.)
         try? bulkOut.clearStall()
         try? bulkIn.clearStall()
-        return IOUSBHostChannel(interface: interface, bulkIn: bulkIn, bulkOut: bulkOut)
+        return IOUSBHostChannel(model: candidate.model, interface: interface, bulkIn: bulkIn, bulkOut: bulkOut)
     }
 
-    private init(interface: IOUSBHostInterface, bulkIn: IOUSBHostPipe, bulkOut: IOUSBHostPipe) {
+    private init(model: ScanSnapModel?, interface: IOUSBHostInterface, bulkIn: IOUSBHostPipe, bulkOut: IOUSBHostPipe) {
+        self.connectedModel = model
         self.interface = interface
         self.bulkIn = bulkIn
         self.bulkOut = bulkOut

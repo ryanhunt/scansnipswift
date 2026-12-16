@@ -31,8 +31,8 @@ public struct DiscoveredScanner: Sendable, Equatable {
     /// app to show its user; nil for a checked or unknown model. `ScannerDiscovery.locate` also logs it.
     public var untestedWarning: String? { model?.untestedWarning }
 
-    /// The dialect it answered in: `WiFiScanner` speaks `.vens` (iX500, iX100), `IX1500Scanner` `.ssnr` (iX1500,
-    /// and the iX1600, not yet checked on hardware).
+    /// The dialect it answered in: `WiFiScanner` speaks `.vens` (iX500, iX100, iX110), `IX1500Scanner` `.ssnr` (iX1500,
+    /// and the iX1600, not yet checked on hardware). The iX2500 uses its own HTTPS client.
     public var wiFiProtocol: ScanSnapModel.WiFiProtocol { announcement.wiFiProtocol }
 
     /// The scanner's IPv4 address as text, for `NetworkTransport(host:)`.
@@ -63,9 +63,8 @@ public enum ScannerDiscovery {
     /// Save the result's `remembered` for next time.
     ///
     /// With nothing remembered, only a known model speaking one of `wiFiProtocols` is taken: `.vens` by default,
-    /// for `WiFiScanner`; add `.ssnr` to find an iX1500 too (for `IX1500Scanner`). A model with an undocumented
-    /// dialect (the iX1300, iX2500) is never taken. When the scanner found is a model not yet checked on hardware (the
-    /// iX1600), a warning is logged; show the result's `untestedWarning` to the user.
+    /// for `WiFiScanner`; add `.ssnr` for `IX1500Scanner`. Include `.iX2500` explicitly for experimental HTTPS,
+    /// even when remembering a scanner. Show the result's `untestedWarning` to the user.
     public static func locate(
         remembered: RememberedScanner?, addressTimeout: Duration = .seconds(4), browseTimeout: Duration = .seconds(6),
         wiFiProtocols: Set<ScanSnapModel.WiFiProtocol> = [.vens],
@@ -74,6 +73,14 @@ public enum ScannerDiscovery {
     ) async throws -> DiscoveredScanner {
         let usable: @Sendable (DiscoveredScanner) -> Bool = { scanner in
             scanner.model?.wiFi.map(wiFiProtocols.contains) == true
+                && (scanner.model != .iX110 || scanner.wiFiProtocol == .vens)
+        }
+        // A remembered scanner historically overrides the scan dialect preference. Never hand a
+        // scanner requiring HTTPS to a caller expecting a legacy scan client.
+        let wanted = remembered?.name
+        let matches: @Sendable (DiscoveredScanner) -> Bool = { scanner in
+            if scanner.wiFiProtocol == .iX2500 || scanner.model == .iX110, !usable(scanner) { return false }
+            return wanted == nil || scanner.announcement.name == wanted
         }
         if let remembered, !remembered.host.isEmpty {
             // The whole attempt is capped, connecting included: a moved scanner's old address has no route,
@@ -82,16 +89,14 @@ public enum ScannerDiscovery {
             let attempt = try? await withTimeout(addressTimeout) {
                 try await find(using: rememberedTransport, timeout: addressTimeout)
             }
-            if let found = attempt, remembered.name == nil || found.announcement.name == remembered.name {
+            if let found = attempt, matches(found) {
                 return warnIfUntested(found)
             }
             try Task.checkCancellation()
         }
-        let wanted = remembered?.name
-        let found = try await browser.browse(timeout: browseTimeout) { scanner in
-            wanted == nil ? usable(scanner) : scanner.announcement.name == wanted
-        }
-        if let match = found.first(where: { $0.announcement.name == wanted }) ?? found.first(where: usable) {
+        let preferred = wanted == nil ? usable : matches
+        let found = try await browser.browse(timeout: browseTimeout, stopWhen: preferred)
+        if let match = found.first(where: preferred) ?? found.first(where: usable) {
             return warnIfUntested(match)
         }
         throw ScannerError.noAnswer
@@ -119,7 +124,8 @@ public enum ScannerDiscovery {
                 do {
                     let wait = min(interval, max(deadline - ContinuousClock.now, .milliseconds(1)))
                     while let reply = try await socket.receive(timeout: wait) {
-                        if let announcement = VENS.Announcement(reply) {
+                        if let announcement = VENS.Announcement(reply, sender: socket.remoteIPv4),
+                           announcement.ipAddress.contains(where: { $0 != 0 }) {
                             await socket.close()
                             return DiscoveredScanner(announcement: announcement, localIPv4: socket.localIPv4)
                         }

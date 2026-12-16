@@ -140,6 +140,14 @@ public actor WiFiScanner {
 
     private let transport: any VENSTransport
     private let scanner: DiscoveredScanner
+
+    // Home 4.2.0 groups iX110 and iX100. Borrow the job only on a VENS announcement.
+    // Keep the actual identity for settings guards, provenance and warnings.
+    private var jobModel: ScanSnapModel? {
+        guard scanner.wiFiProtocol == .vens else { return nil }
+        return scanner.model == .iX110 ? .iX100 : scanner.model
+    }
+
     private let configuration: Configuration
     private var scanning = false
     /// Sheets whose read came back with no image during the last scan (seen with blank sheets; they produce
@@ -310,7 +318,7 @@ public actor WiFiScanner {
             idleWaiters = []
             for waiter in waiters { waiter.resume() }
         }
-        guard scanner.model?.wiFi == .vens else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
+        guard jobModel?.wiFi == .vens else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
         guard let password = configuration.password ?? scanner.announcement.factoryPassword else {
             throw ScannerError.passwordRequired
         }
@@ -358,7 +366,7 @@ public actor WiFiScanner {
     /// a free-looking reply does not prove the scanner is free.
     public func owner() async throws -> Owner {
         if scanning { return .thisClient }
-        guard scanner.model?.wiFi == .vens else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
+        guard jobModel?.wiFi == .vens else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
         guard let password = configuration.password ?? scanner.announcement.factoryPassword else {
             throw ScannerError.passwordRequired
         }
@@ -566,7 +574,7 @@ public actor WiFiScanner {
 
     private func standbySession(_ jobs: ButtonJobs?, _ port: UInt16,
                                 _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws {
-        guard let model = scanner.model, model.wiFi == .vens, jobs == nil || jobs?.press.model == model else {
+        guard let model = jobModel, model.wiFi == .vens, jobs == nil || jobs?.press.model == model else {
             throw ScannerError.unsupportedModel(scanner.announcement.model)
         }
         endsJobOnNewConnection = model == .iX500
@@ -712,7 +720,7 @@ public actor WiFiScanner {
     // MARK: Session
 
     private func session(_ job: Job, _ continuation: AsyncThrowingStream<Page, Error>.Continuation) async throws {
-        guard scanner.model == job.model else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
+        guard jobModel == job.model else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
         // The iX500 answers the end of a job only on a new connection, once the scan connection is closed.
         endsJobOnNewConnection = job.model == .iX500
         guard let password = configuration.password ?? scanner.announcement.factoryPassword else {

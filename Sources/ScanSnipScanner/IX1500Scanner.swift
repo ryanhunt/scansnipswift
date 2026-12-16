@@ -15,7 +15,7 @@ import ScanSnipProtocol
 ///
 /// `Configuration.Mode.scanButton` works as the ScanSnap iOS app does instead: no panel user, no tiles, no pairing.
 /// It registers in mode 1 with the identity's name, the panel shows "Scan to the mobile device" and one Scan button
-/// while it stands by, and each press scans with `Configuration.parameters`.
+/// during registration. `standby()` waits for a press. `scan(onPage:)` starts the job directly.
 ///
 /// The iX1600 (`DiscoveredScanner.wiFiProtocol` `.ssnr`) is driven the same way, from public information only: it is
 /// not yet checked on hardware (`ScanSnapModel.iX1600.untestedWarning`), so show the user that warning first.
@@ -91,8 +91,8 @@ public actor IX1500Scanner {
             /// Scan comes here only while that user is chosen on the panel.
             case panelUser
             /// As the ScanSnap iOS app: the panel shows one Scan button and the identity's name while this client
-            /// stands by, whichever user was chosen, and goes back to that user when it leaves. Needs no `addUser()`
-            /// and writes nothing to the scanner; `profiles` and the identity's colour and user ID are not used.
+            /// holds the scanner, and goes back to the chosen user when it leaves. Both `scan(onPage:)` and
+            /// `standby()` skip pairing and profiles. The identity's colour and user ID are unused.
             case scanButton
         }
 
@@ -259,10 +259,15 @@ public actor IX1500Scanner {
     private func withScanChannel<T: Sendable>(_ body: (any VENSStream) async throws -> T) async throws -> T {
         guard !running else { throw ScannerError.alreadyScanning }
         running = true
-        defer { running = false }
+        defer { finishOperation() }
         let socket = try await transport.datagramSocket(port: VENS.discoveryPort)
         hostIP = socket.localIPv4
         await socket.close()
+        return try await onScanChannel(body)
+    }
+
+    /// One channel within an operation that already owns the client and knows its local address.
+    private func onScanChannel<T: Sendable>(_ body: (any VENSStream) async throws -> T) async throws -> T {
         let stream = try await openScanChannel()
         do {
             let result = try await body(stream)
@@ -272,6 +277,74 @@ public actor IX1500Scanner {
             await stream.close()
             throw error
         }
+    }
+
+    /// One explicit app-initiated job. In `.scanButton` mode, temporarily register as a mobile client
+    /// on an idle scanner with paper loaded. Never wait for a press or read or write profiles.
+    /// Checked from a Mac on the iX1500, firmware AB00, 2026-12-16.
+    /// The default `.panelUser` mode retains the experimental unregistered attempt, which the iX1500
+    /// refused at StartJob (2026-12-15). Neither mode falls back to the other.
+    ///
+    /// Delivers pages in order. Return promptly from onPage. Cancel the calling task to abort,
+    /// or use stopAfterCurrentSheet() to finish the current sheet. Returns after channel cleanup.
+    public func scan(onPage: @Sendable (WiFiScanner.Page) async throws -> Void) async throws {
+        try Task.checkCancellation()
+        let parameters = SSNR.wiFiParameters(configuration.parameters)
+        if let reason = parameters.invalidReason { throw ScannerError.commandFailed(reason, nil) }
+        if configuration.mode == .scanButton {
+            return try await mobileScan(parameters, onPage)
+        }
+        try await withScanChannel { stream in
+            try await self.checkPanel(stream, expecting: .idle, requirePaper: false)
+            try Task.checkCancellation()
+            try await self.scanJob(stream, parameters, includeBacks: self.configuration.includeBacks,
+                                   registered: false, onPage)
+        }
+    }
+
+    private func checkPanel(_ stream: any VENSStream, expecting panel: SSNR.PanelState,
+                            requirePaper: Bool) async throws {
+        let status = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
+        guard status.isGood else { throw ScannerError.unexpectedStatus("hardware status", status.status) }
+        guard status.data.count == 0x30, SSNR.PanelState(status: status.data) == panel else {
+            throw ScannerError.unexpectedReply("iX1500: cannot confirm the panel is \(panel)")
+        }
+        if requirePaper, VENS.hopperHasPaper(status.data) != true { throw ScannerError.noSheet }
+    }
+
+    private func mobileScan(_ parameters: VENS.ScanParameters,
+                            _ onPage: @Sendable (WiFiScanner.Page) async throws -> Void) async throws {
+        guard !running else { throw ScannerError.alreadyScanning }
+        running = true
+        defer { finishOperation() }
+        let socket = try await transport.datagramSocket(port: VENS.discoveryPort)
+        hostIP = socket.localIPv4
+        var heartbeat: Task<Void, Never>?
+        var registered = false
+        do {
+            // Mode 1 can take the panel from a connected computer. Check first, then verify the
+            // mobile panel on the job channel before StartJob. A button notice never triggers a feed.
+            try await onScanChannel { try await self.checkPanel($0, expecting: .idle, requirePaper: true) }
+            try Task.checkCancellation()
+            heartbeat = startHeartbeat(socket)
+            try await registerForScanButton()
+            registered = true
+            try await prepareMobileSession()
+            try await onScanChannel { stream in
+                try await self.checkPanel(stream, expecting: .scanButtonClient, requirePaper: true)
+                try Task.checkCancellation()
+                try await self.scanJob(stream, parameters, includeBacks: self.configuration.includeBacks,
+                                       registered: true, onPage)
+            }
+        } catch {
+            if registered { await Task { await self.leave() }.value }
+            heartbeat?.cancel()
+            await socket.close()
+            throw error
+        }
+        await Task { await self.leave() }.value
+        heartbeat?.cancel()
+        await socket.close()
     }
 
     /// Connects and stands by until the stream is cancelled, then leaves as ScanSnap Home does on quitting. Ends
@@ -398,7 +471,7 @@ public actor IX1500Scanner {
     ) async throws -> T {
         guard !running else { throw ScannerError.alreadyScanning }
         running = true
-        defer { running = false }
+        defer { finishOperation() }
 
         let socket = try await transport.datagramSocket(port: VENS.discoveryPort)
         hostIP = socket.localIPv4
@@ -487,7 +560,7 @@ public actor IX1500Scanner {
     private var scanning = false
     private var stopRequested = false
 
-    /// Returns once standing by has stopped and its clean-up (ending a job, leaving) is done.
+    /// Returns after the current operation and its clean-up (ending a job, closing channels, leaving).
     public func waitUntilIdle() async {
         guard running else { return }
         await withCheckedContinuation { idleWaiters.append($0) }
@@ -501,13 +574,15 @@ public actor IX1500Scanner {
     }
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
+    private func finishOperation() {
+        running = false
+        let waiters = idleWaiters
+        idleWaiters = []
+        for waiter in waiters { waiter.resume() }
+    }
+
     private func runStandby(_ jobs: ButtonParameters, _ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async {
-        defer {
-            running = false
-            let waiters = idleWaiters
-            idleWaiters = []
-            for waiter in waiters { waiter.resume() }
-        }
+        defer { finishOperation() }
         var notices: (any VENSNoticeListener)?
         var heartbeat: Task<Void, Never>?
         var heartbeatSocket: (any VENSDatagramSocket)?
@@ -518,13 +593,12 @@ public actor IX1500Scanner {
             let socket = try await transport.datagramSocket(port: VENS.discoveryPort)
             heartbeatSocket = socket
             hostIP = socket.localIPv4
-            let probe = SSNR.probe(hostIP: hostIP, hostMAC: mac, replyPort: socket.localPort,
-                                   flag: SSNR.heartbeatFlag, sequence: 1)
-            heartbeat = Task { await Self.beat(socket, probe: probe, every: configuration.heartbeatInterval) }
+            heartbeat = startHeartbeat(socket)
 
             let scanButton = configuration.mode == .scanButton
             if scanButton { try await registerForScanButton() } else { try await connect(continuation) }
             connected = true
+            if scanButton { try await prepareMobileSession() }
             continuation.yield(.connected)
             var poll = try await openScanChannel()
             var lastAnnounce = ContinuousClock.now
@@ -647,15 +721,14 @@ public actor IX1500Scanner {
         guard result == .accepted else {
             throw ScannerError.unexpectedReply("Register for the Scan button: refused (\(result))")
         }
-        let stream = try await openScanChannel()
-        do {
-            _ = try await command(stream, VENS.Command.inquiry, inputLength: 0x60)
-            _ = try await command(stream, [0x12, 0x01, 0xF0, 0x00, 0x90, 0x00], inputLength: 0x90)
-        } catch {
-            await stream.close()
-            throw error
+    }
+
+    /// Mark the reservation as ours before these reads so a failed INQUIRY still releases it.
+    private func prepareMobileSession() async throws {
+        try await onScanChannel { stream in
+            _ = try await self.command(stream, VENS.Command.inquiry, inputLength: 0x60)
+            _ = try await self.command(stream, [0x12, 0x01, 0xF0, 0x00, 0x90, 0x00], inputLength: 0x90)
         }
-        await stream.close()
         _ = try await control(.status)
     }
 
@@ -753,11 +826,17 @@ public actor IX1500Scanner {
         _ = try await json(.announce, announceJSON)
     }
 
-    /// As ScanSnap Home quits: `leave` with the announce's JSON, then `cancel`. Best effort.
+    /// Release with control command 0x12 only, including for mobile reservations. Best effort.
     private func leave() async {
         // Not JSON call 0x0410, though ScanSnap Home sends it on quitting: after this client sent it, the scanner
         // returned no profiles at all, every user's gone (2026-12-06). Until that is understood, only cancel.
         _ = try? await control(.cancel, extra: [0, 0, 0, 1], timeout: .milliseconds(500))
+    }
+
+    private func startHeartbeat(_ socket: any VENSDatagramSocket) -> Task<Void, Never> {
+        let probe = SSNR.probe(hostIP: hostIP, hostMAC: mac, replyPort: socket.localPort,
+                               flag: SSNR.heartbeatFlag, sequence: 1)
+        return Task { await Self.beat(socket, probe: probe, every: configuration.heartbeatInterval) }
     }
 
     private static func beat(_ socket: any VENSDatagramSocket, probe: [UInt8], every interval: Duration) async {
@@ -805,13 +884,13 @@ public actor IX1500Scanner {
             tile: configuration.followsPanelSettings ? profile?.scanSettings : nil)
         continuation.yield(.scanStarted(profile, longPage: parameters.pageSize == .longPage, held: held))
         do {
-            try await scanJob(stream, parameters, includeBacks: includeBacks) { continuation.yield(.page($0)) }
+            try await scanJob(stream, parameters, includeBacks: includeBacks, registered: true) {
+                continuation.yield(.page($0))
+            }
             continuation.yield(.scanEnded(nil))
         } catch let error as CancellationError {
-            await endJob(stream)
             throw error
         } catch {
-            await endJob(stream)
             continuation.yield(.scanEnded(error))
         }
     }
@@ -819,16 +898,32 @@ public actor IX1500Scanner {
     /// ScanSnap Home's panel scan: `D5`, `D8`, `E9`, `D4`, then per sheet `E0`, both sides and the image
     /// information, until the feeder is empty; then `D6` on the same connection. Black and white sends no `E9`, as the
     /// ScanSnap iOS app, and its pages are TIFFs, kept as they came.
-    private func scanJob(_ stream: any VENSStream, _ parameters: VENS.ScanParameters, includeBacks: Bool,
-                         _ emit: (WiFiScanner.Page) -> Void) async throws {
+    private func scanJob(_ stream: any VENSStream, _ parameters: VENS.ScanParameters, includeBacks: Bool, registered: Bool,
+                         _ emit: @Sendable (WiFiScanner.Page) async throws -> Void) async throws {
         scanning = true
         stopRequested = false
         defer {
             scanning = false
             stopRequested = false
         }
-        try await expectGood("StartJob", stream, SSNR.startJob, output: [UInt8](repeating: 0, count: 8),
-                             inputLength: 8)
+        // A registered standby already owns the session. Without a reservation, a refused
+        // StartJob may belong to a race with another client. Never send D6 for that job.
+        var ownsJob = registered
+        do {
+            try await expectGood("StartJob", stream, SSNR.startJob, output: [UInt8](repeating: 0, count: 8),
+                                 inputLength: 8)
+            ownsJob = true
+            try await scanSheets(stream, parameters, includeBacks: includeBacks, emit)
+            try await expectGood("EndJob", stream, VENS.Command.endJob)
+        } catch {
+            // Network operations in the cancelled caller may themselves be cancelled immediately.
+            if ownsJob { await Task { await self.endJob(stream) }.value }
+            throw error
+        }
+    }
+
+    private func scanSheets(_ stream: any VENSStream, _ parameters: VENS.ScanParameters, includeBacks: Bool,
+                            _ emit: @Sendable (WiFiScanner.Page) async throws -> Void) async throws {
         _ = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
         try await expectGood("CancelRead", stream, VENS.Command.cancelRead)
         if SSNR.sendsPreReadMode(parameters) {
@@ -857,13 +952,12 @@ public actor IX1500Scanner {
             let lines = FujitsuUSB.PageSize(data: info.data)?.lines ?? 0
             for (side, read) in [(FujitsuUSB.Side.front, front), (.back, back)]
             where !read.isEmpty && (side == .front || includeBacks) {
-                emit(Self.page(read, lines: lines, parameters, index: index, side: side, sheet: sheet))
+                try await emit(Self.page(read, lines: lines, parameters, index: index, side: side, sheet: sheet))
                 index += 1
             }
             _ = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
             sheet += 1
         }
-        try await expectGood("EndJob", stream, VENS.Command.endJob)
     }
 
     /// Ends a job after an error: on the same connection, else on a new one. Best effort.

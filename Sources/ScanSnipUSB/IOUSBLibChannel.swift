@@ -13,11 +13,13 @@ import ScanSnipScanner
 /// by its ScanSnap Cloud wait over IOUSBHost too). Unsandboxed, the same reads on all three.
 ///
 /// A sandboxed app needs `com.apple.security.app-sandbox` and `com.apple.security.device.usb`, nothing else.
-/// It finds the scanner as `IOUSBHostChannel` does (vendor `0x04C5`, by product ID and location ID), frames commands
+/// It finds the scanner as `IOUSBHostChannel` does (by vendor, product ID and location ID), frames commands
 /// the same way (`BulkCommand`), and clears halts the same way, so `USBScanner` runs on it unchanged. Transfers
 /// block, so they run on a serial queue of the channel's own, never on Swift's cooperative threads.
 /// `USBChannel.open()` picks this channel or `IOUSBHostChannel` for the process it runs in.
 public final class IOUSBLibChannel: SCSIChannel, @unchecked Sendable {
+    public let connectedModel: ScanSnapModel?
+
     /// A ScanSnap on USB, found without opening it (the same for both macOS transports).
     public typealias Connected = USBChannel.Connected
 
@@ -26,19 +28,20 @@ public final class IOUSBLibChannel: SCSIChannel, @unchecked Sendable {
         USBChannel.connected()
     }
 
-    /// Opens the first connected ScanSnap with one of `productIDs` (any Fujitsu device if empty) and, if given, at
+    /// Opens the first connected ScanSnap with one of `productIDs` (any listed device if empty) and, if given, at
     /// `locationID`.
-    public static func open(productIDs: [UInt16] = ScanSnapModel.usb.flatMap(\.usbProductIDs),
+    public static func open(productIDs: [UInt16] = ScanSnapModel.allUSBProductIDs,
                             locationID: UInt32? = nil) throws -> IOUSBLibChannel {
         var found = USBRegistry.interfaces()
         defer { for candidate in found { IOObjectRelease(candidate.service) } }
-        let service = try USBRegistry.take(from: &found, productIDs: productIDs, locationID: locationID)
+        let candidate = try USBRegistry.take(from: &found, productIDs: productIDs, locationID: locationID)
+        let service = candidate.service
         defer { IOObjectRelease(service) }
         var opened: OpaquePointer?
         var step = SSIOUSBLIB_STEP_NONE
         let code = ssiousblib_open(service, &opened, &step)
         guard code == 0, let opened else { throw openError(code, step: OpenStep(step)) }
-        return IOUSBLibChannel(pipes: LibInterface(opened))
+        return IOUSBLibChannel(pipes: LibInterface(opened), model: candidate.model)
     }
 
     private let pipes: any InterfacePipes
@@ -46,7 +49,8 @@ public final class IOUSBLibChannel: SCSIChannel, @unchecked Sendable {
     private let closed = LockedFlag()
 
     /// A channel on `pipes`: the IOUSBLib interface, or a fake in tests.
-    init(pipes: any InterfacePipes) {
+    init(pipes: any InterfacePipes, model: ScanSnapModel? = nil) {
+        self.connectedModel = model
         self.pipes = pipes
     }
 

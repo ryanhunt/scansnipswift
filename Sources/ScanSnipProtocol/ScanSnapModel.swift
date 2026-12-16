@@ -1,12 +1,11 @@
 /// A ScanSnap model this package knows about, and how it can be reached.
 ///
 /// The iX500, iX100 and iX1500 are run on hardware by the maintainers (`hardwareCheck` is `.checked`). The other
-/// models are listed from public information only (`.untested`): USB IDs from SANE's model list and
-/// holgerkrupp/Scan, families from Ricoh's manuals and ScanSnap Manager 7.2.70's files (docs/ROADMAP.md, "Other
-/// models"). An untested model is driven with the sequence of the checked model it most resembles, and the clients
-/// warn when they do (`untestedWarning`); it may jam, misfeed or be refused. USB product IDs come from
-/// holgerkrupp/Scan (`FujitsuScanSnapModelProfile.swift`, `FujitsuScanSnapDriverTests.swift`) and SANE; check them
-/// against `system_profiler SPUSBHostDataType` on real hardware before relying on them. Roller replacement intervals
+/// models are experimental (`.untested`). Sources include SANE's model list, holgerkrupp/Scan, Ricoh's manuals,
+/// ScanSnap Manager 7.2.70, ScanSnap Home 4.2.0 and bundled firmware (docs/ROADMAP.md). Show the model's
+/// `untestedWarning` before scanning. USB product IDs from holgerkrupp/Scan (`FujitsuScanSnapModelProfile.swift`,
+/// `FujitsuScanSnapDriverTests.swift`), SANE and Home need checking against `system_profiler SPUSBHostDataType`
+/// on hardware. Roller replacement intervals
 /// are from ScanSnap Manager 7.2.70's help (docs/PROTOCOL-iX100-WiFi.md, "What ScanSnap Manager's files say").
 public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
     /// How a model talks over Wi-Fi.
@@ -17,6 +16,8 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         /// The iX1500's dialect: the same framing and ports with the magic `ssNR`, registration and pairing on its
         /// touch panel, and JSON calls for the panel's users and profiles. See `SSNR` and `IX1500Scanner`.
         case ssnr
+        /// Extended discovery and the iX2500 HTTPS scan API, not yet checked on hardware.
+        case iX2500
         /// The model has Wi-Fi but nobody has documented its protocol yet. No client drives it over Wi-Fi.
         case undocumented
     }
@@ -37,13 +38,13 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
     public enum HardwareCheck: Sendable, Hashable {
         /// Run on hardware by the maintainers; what was checked, and when, is in docs/ROADMAP.md.
         case checked
-        /// Not yet checked on hardware: listed from public information, which `basis` names.
+        /// Not yet checked on hardware. `basis` gives the evidence for the experimental implementation.
         case untested(basis: String)
     }
 
     /// Fujitsu/PFU's USB vendor ID, used by most models listed here. Ricoh's later models use `ricohUSBVendorID`.
     public static let usbVendorID: UInt16 = 0x04C5
-    /// Ricoh's USB vendor ID, which SANE's model list gives the iX2400.
+    /// Ricoh's USB vendor ID, used by the iX2400 and iX2500.
     public static let ricohUSBVendorID: UInt16 = 0x05CA
 
     /// Marketing name, for example "iX500".
@@ -52,12 +53,18 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
     public let vendorID: UInt16
     /// USB product IDs, under `vendorID`. Empty where none is known.
     public let usbProductIDs: [UInt16]
+    /// All matching pairs, including Ricoh variants that ScanSnap Home 4.2.0 maps to the same hardware type.
+    public var usbIDs: [(vendorID: UInt16, productID: UInt16)] {
+        var ids = usbProductIDs.map { (vendorID, $0) }
+        if let ricohProductID { ids.append((Self.ricohUSBVendorID, ricohProductID)) }
+        return ids
+    }
+    private let ricohProductID: UInt16?
     /// Whether the scanner can read both sides of a sheet in one pass.
     public let duplex: Bool
     /// Whether it has a multi-sheet feeder (the iX100 takes one sheet at a time).
     public let sheetFeeder: Bool
-    /// Whether it has a touch panel, whose Scan button is offered only to a host holding a panel user: over USB that
-    /// is not worked out, so `USBScanner.standby` refuses such a model.
+    /// Whether it has a touch panel. USB standby needs a panel user and a compatible panel protocol.
     public let touchPanel: Bool
     /// Its Wi-Fi protocol, or nil if it has no Wi-Fi.
     public let wiFi: WiFiProtocol?
@@ -94,19 +101,21 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
     /// checked model. The clients report it too (`USBScanner.Progress.untestedModel`, and the log).
     public var untestedWarning: String? {
         guard case .untested(let basis) = hardwareCheck else { return nil }
-        return "\(self) has not been checked on hardware by scansnipswift's maintainers; its support is based on "
-            + "public information only (\(basis)). Scans may fail, jam or misfeed: test with blank sheets first."
+        return "\(self) has not been checked on hardware by scansnipswift's maintainers "
+            + "(\(basis)). Scans may fail, jam or misfeed. Try one disposable sheet first."
     }
 
     public var description: String { "ScanSnap \(name)" }
 
-    init(name: String, vendorID: UInt16 = usbVendorID, usbProductIDs: [UInt16], duplex: Bool, sheetFeeder: Bool,
+    init(name: String, vendorID: UInt16 = usbVendorID, usbProductIDs: [UInt16],
+         ricohProductID: UInt16? = nil, duplex: Bool, sheetFeeder: Bool,
          touchPanel: Bool = false, wiFi: WiFiProtocol?, resolutions: [Int] = [150, 200, 300, 600],
          rollerSetReplacementSheets: Int? = nil, usbSequence: USBSequence?, picksNextSheetEarly: Bool = false,
          cropsToPaperOverUSB: Bool = false, readsPageCountOverUSB: Bool = false, hardwareCheck: HardwareCheck) {
         self.name = name
         self.vendorID = vendorID
         self.usbProductIDs = usbProductIDs
+        self.ricohProductID = ricohProductID
         self.duplex = duplex
         self.sheetFeeder = sheetFeeder
         self.touchPanel = touchPanel
@@ -150,13 +159,12 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         hardwareCheck: .checked
     )
 
-    /// ScanSnap iX1500 (2018): duplex sheet feeder with a touch panel, USB and Wi-Fi. Over Wi-Fi it speaks the
-    /// `ssNR` dialect (`IX1500Scanner`; firmware AB00, checked 2026-12-05 and 2026-12-06): discovery, INQUIRY, the
-    /// page counters, the panel's users and profiles, and a scan from our own tile. Over USB (`0x159F`, checked
-    /// 2026-12-06) `USBScanner` scans it with the iX500's sequence and reads its setup; its Scan button and setup
-    /// writes over USB are refused (the panel needs a panel user, not yet worked out over USB). Its resolutions are
-    /// the iX500's, not yet checked on hardware beyond 300 dpi; its roller replacement interval is not in ScanSnap
-    /// Manager's help, so nil here.
+    /// ScanSnap iX1500 (2018). This duplex scanner has a touch panel. On Wi-Fi, use
+    /// `IX1500Scanner` with a mobile registration to scan from the app without a profile
+    /// or a button press (firmware AB00, checked on a Mac on 2026-12-16).
+    /// On USB (`0x159F`), `USBScanner` can scan and read the setup. The panel needs a
+    /// panel user for button scans (checked on a Mac and an iPad on 2026-12-08).
+    /// The package does not write network settings on this model.
     public static let iX1500 = ScanSnapModel(
         name: "iX1500",
         usbProductIDs: [0x159F],
@@ -193,6 +201,7 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
     public static let iX1600 = ScanSnapModel(
         name: "iX1600",
         usbProductIDs: [0x1632],
+        ricohProductID: 0x03CB,
         duplex: true,
         sheetFeeder: true,
         touchPanel: true,
@@ -207,6 +216,7 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
     public static let iX1400 = ScanSnapModel(
         name: "iX1400",
         usbProductIDs: [0x1630],
+        ricohProductID: 0x03CA,
         duplex: true,
         sheetFeeder: true,
         wiFi: nil,
@@ -221,6 +231,7 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
     public static let iX1300 = ScanSnapModel(
         name: "iX1300",
         usbProductIDs: [0x162C],
+        ricohProductID: 0x03C9,
         duplex: true,
         sheetFeeder: true,
         wiFi: .undocumented,
@@ -228,8 +239,21 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         hardwareCheck: .untested(basis: "USB ID from SANE; a Fujitsu SCSI scanner of the iX1500's generation")
     )
 
-    /// ScanSnap iX2400 (Ricoh, 2024): USB-C only, under Ricoh's vendor ID (`05CA:03E3`, from SANE's list). Its USB
-    /// commands are not known, so this package recognises it but does not drive it.
+    /// Ricoh iX100 family. Home 4.2.0 distinguishes the iX110 from the iX100 using the serial number.
+    /// Treat all 05CA:03C8 devices as untested even when INQUIRY reports iX100.
+    public static let iX110 = ScanSnapModel(
+        name: "iX110",
+        vendorID: ricohUSBVendorID,
+        usbProductIDs: [0x03C8],
+        duplex: false,
+        sheetFeeder: false,
+        wiFi: .vens,
+        usbSequence: .iX100,
+        hardwareCheck: .untested(basis: "ScanSnap Home 4.2.0 groups Ricoh 05CA:03C8 with the iX100")
+    )
+
+    /// ScanSnap iX2400 (Ricoh): USB-C only, under Ricoh's vendor ID (`05CA:03E3`, from SANE's list). Home uses its
+    /// iX1500 controller for both Ricoh models. Neither scan sequence has been verified (docs/ROADMAP.md).
     public static let iX2400 = ScanSnapModel(
         name: "iX2400",
         vendorID: ricohUSBVendorID,
@@ -237,22 +261,26 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         duplex: true,
         sheetFeeder: true,
         wiFi: nil,
-        usbSequence: nil,
-        hardwareCheck: .untested(basis: "USB ID from SANE; Ricoh's specifications")
+        resolutions: [300, 600],
+        usbSequence: .duplexJPEG,
+        picksNextSheetEarly: true,
+        hardwareCheck: .untested(basis: "USB ID from SANE, ScanSnap Home 4.2.0 uses its iX1500 controller")
     )
 
-    /// ScanSnap iX2500 (Ricoh, 2024): touch panel, USB-C, Wi-Fi 6 and Bluetooth for setup. Its USB ID and both
-    /// protocols are not known, so this package recognises it (by name) but does not drive it.
+    /// ScanSnap iX2500 (Ricoh): touch panel, USB-C, Wi-Fi 6 and Bluetooth for setup. USB ID from ScanSnap
+    /// Home 4.2.0 and VueScan. Firmware 0V00 gives discovery and HTTPS layouts (docs/ROADMAP.md).
     public static let iX2500 = ScanSnapModel(
         name: "iX2500",
         vendorID: ricohUSBVendorID,
-        usbProductIDs: [],
+        usbProductIDs: [0x031A],
         duplex: true,
         sheetFeeder: true,
         touchPanel: true,
-        wiFi: .undocumented,
-        usbSequence: nil,
-        hardwareCheck: .untested(basis: "Ricoh's specifications")
+        wiFi: .iX2500,
+        resolutions: [300, 600],
+        usbSequence: .duplexJPEG,
+        picksNextSheetEarly: true,
+        hardwareCheck: .untested(basis: "ScanSnap Home 4.2.0 and iX2500 firmware 0V00")
     )
 
     /// ScanSnap S1500 and S1500M (2009, one USB ID for both): duplex sheet feeder, USB only. Not yet checked on
@@ -299,14 +327,17 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
 
     /// Every model this package knows: the checked ones first, then those not yet checked on hardware.
     public static let all: [ScanSnapModel] = checked
-        + [.iX500EE, .iX1600, .iX1400, .iX1300, .s1500, .s510, .s500, .iX2400, .iX2500]
+        + [.iX500EE, .iX1600, .iX1400, .iX1300, .s1500, .s510, .s500, .iX2400, .iX2500, .iX110]
 
     /// The models this package drives over USB (`supportsUSB`), untested ones included.
     public static let usb: [ScanSnapModel] = all.filter(\.supportsUSB)
 
+    /// Product IDs across all supported USB vendors. Each product ID here identifies only one vendor.
+    public static let allUSBProductIDs = usb.flatMap { $0.usbIDs.map(\.productID) }
+
     /// The model behind a USB vendor and product ID, if it is one this package knows.
     public static func matching(usbVendorID vendor: UInt16, productID: UInt16) -> ScanSnapModel? {
-        all.first { $0.vendorID == vendor && $0.usbProductIDs.contains(productID) }
+        all.first { model in model.usbIDs.contains { $0.vendorID == vendor && $0.productID == productID } }
     }
 
     /// The model with this name, ignoring case, extra spaces and an optional "ScanSnap " in front: "ix500",

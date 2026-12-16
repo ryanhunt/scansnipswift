@@ -155,6 +155,10 @@ final class NetworkStream: VENSStream, @unchecked Sendable {
 
 final class NetworkDatagramSocket: VENSDatagramSocket, @unchecked Sendable {
     let localIPv4: [UInt8]
+    var remoteIPv4: [UInt8]? {
+        guard case .hostPort(.ipv4(let address), _)? = network.connection.currentPath?.remoteEndpoint else { return nil }
+        return Array(address.rawValue)
+    }
     let localPort: UInt16
     private let network: NetworkConnection
     private let queue = MessageQueue()

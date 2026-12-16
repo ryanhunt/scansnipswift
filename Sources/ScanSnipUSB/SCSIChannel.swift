@@ -17,6 +17,8 @@ public struct SCSIResult: Sendable, Equatable {
 /// 13-byte status packet. `IOUSBHostChannel` and `IOUSBLibChannel` are the macOS implementations (`USBChannel.open()`
 /// picks one), `DriverKitChannel` the iPadOS one; tests use a simulated scanner.
 public protocol SCSIChannel: Sendable {
+    /// The USB identity, when known. A Ricoh variant may return the older model's name in INQUIRY.
+    var connectedModel: ScanSnapModel? { get }
     /// One command. `inputLength` is the most data to read back (0 for none).
     func run(_ cdb: [UInt8], output: [UInt8], inputLength: Int, timeout: Duration) async throws -> SCSIResult
     func close() async
@@ -26,5 +28,6 @@ public protocol SCSIChannel: Sendable {
 }
 
 extension SCSIChannel {
+    public var connectedModel: ScanSnapModel? { nil }
     public func flush() async -> Int { 0 }
 }

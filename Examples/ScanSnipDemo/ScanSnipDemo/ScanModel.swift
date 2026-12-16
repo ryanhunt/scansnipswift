@@ -7,7 +7,7 @@ import ScanSnipUSB
 import UIKit
 import UniformTypeIdentifiers
 
-/// Finds a ScanSnap and scans from it with `WiFiScanner` (iX500, iX100), or stands by on an iX1500 with `IX1500Scanner`
+/// Finds a ScanSnap and scans from it with `WiFiScanner` (iX500, iX100) or `IX1500Scanner` (iX1500)
 /// in one-button mode, as the ScanSnap iOS app does. It remembers the scanner it used last and looks there
 /// first; with no address, or if the scanner is not there any more, it searches the local network.
 ///
@@ -379,7 +379,7 @@ final class ScanModel: ObservableObject {
         if scanner.wiFiProtocol == .ssnr { return await runIX1500Standby(scanner) }
         let settings: WiFiScanner.ButtonScan
         switch scanner.model {
-        case .iX100: settings = .iX100(.init(colorMode: mode, removesBlankPages: removeBlanks))
+        case .iX100, .iX110: settings = .iX100(.init(colorMode: mode, removesBlankPages: removeBlanks))
         case .iX500: settings = .iX500(.init(resolution: 300, removesBlankPages: removeBlanks))
         default: return write("This scanner is not supported.")
         }
@@ -433,16 +433,33 @@ final class ScanModel: ObservableObject {
         write("Scanner released")
     }
 
-    /// The iX1500 as the ScanSnap iOS app uses it (`IX1500Scanner`, `.scanButton`): no panel user or tiles. While this
-    /// runs the panel shows "Scan to the mobile device", this device's name and one Scan button, whichever computer is
-    /// chosen there; stopping gives the panel back. Both sides in colour at 300 dpi, the only resolution checked on
-    /// the iX1500 so far.
-    private func runIX1500Standby(_ scanner: DiscoveredScanner) async {
+    /// Both actions use a temporary mobile registration, with no panel user or profiles.
+    private func mobileClient(_ scanner: DiscoveredScanner) -> IX1500Scanner {
         var configuration = IX1500Scanner.Configuration(identity: ix1500Identity, profiles: [])
         configuration.mode = .scanButton
         configuration.parameters.resolution = 300
-        let client = IX1500Scanner(transport: NetworkTransport(host: scanner.host, connectTimeout: .seconds(60)),
-                                   configuration: configuration)
+        return IX1500Scanner(transport: NetworkTransport(host: scanner.host, connectTimeout: .seconds(60)),
+                             configuration: configuration)
+    }
+
+    private func runIX1500Scan(_ scanner: DiscoveredScanner) async {
+        let client = mobileClient(scanner)
+        activeIX1500 = client
+        defer { activeIX1500 = nil }
+        write("Starting a mobile scan at 300 dpi. No button press needed.")
+        do {
+            try await client.scan { page in await self.keep(page) }
+            write("Scan finished")
+        } catch ScannerError.noSheet {
+            write("Load paper and tap Scan again.")
+        } catch {
+            write("Scan ended: \(error)")
+        }
+    }
+
+    /// Standby keeps the mobile registration until stopped, scanning once per panel press.
+    private func runIX1500Standby(_ scanner: DiscoveredScanner) async {
+        let client = mobileClient(scanner)
         activeIX1500 = client
         defer { activeIX1500 = nil }
         do {
@@ -493,11 +510,11 @@ final class ScanModel: ObservableObject {
 
     private func run(host: String, mode: VENS.IX100ScanParameters.ColorMode, removeBlanks: Bool) async {
         guard let scanner = await find(host: host) else { return }
-        let transport = NetworkTransport(host: scanner.host, connectTimeout: .seconds(60))
-        if scanner.wiFiProtocol == .ssnr {
-            return write("The iX1500 scans from its panel: tap \"Scan with the scanner's button\", then press Scan on the panel.")
+        if scanner.wiFiProtocol == .ssnr, scanner.model == .iX1500 || scanner.model == .iX1600 {
+            return await runIX1500Scan(scanner)
         }
-        guard scanner.model == .iX100 || scanner.model == .iX500 else {
+        let transport = NetworkTransport(host: scanner.host, connectTimeout: .seconds(60))
+        guard scanner.model == .iX100 || scanner.model == .iX110 || scanner.model == .iX500 else {
             return write("This scanner is not supported.")
         }
 

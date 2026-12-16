@@ -234,6 +234,18 @@ private func waitForRead(_ scanner: SimulatedScanner) async throws {
         #expect(await scanner.events.isEmpty)
     }
 
+    @Test func ix110UsesTheIX100JobOnlyWithVENS() async throws {
+        let scanner = SimulatedScanner(sheets: [jpeg])
+        await scanner.setModel("ScanSnap iX110")
+        let wifi = try await client(scanner)
+        let pages = try await collect(wifi.scan())
+        #expect(pages.map(\.data) == [Data(jpeg)])
+        try await waitForRelease(scanner)
+        #expect(await scanner.events.contains("D6"))
+        await #expect(throws: ScannerError.unsupportedModel("ScanSnap iX110")) { try await wifi.readNetworkSetup() }
+        await #expect(throws: ScannerError.unsupportedModel("ScanSnap iX110")) { try await wifi.setPowerOff(.oneHour) }
+    }
+
     @Test func aScanReportsTheBatteryWhenItRegisters() async throws {
         let scanner = SimulatedScanner(sheets: [jpeg])
         await scanner.setBattery(42)

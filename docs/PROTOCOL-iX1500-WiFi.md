@@ -242,6 +242,56 @@ to the iX1500:
   registration, give the panel's state, the chosen user's host ID and every user's name: `IX1500Scanner.readStatus()`,
   `scansnip owner`. This is the iX1500's answer to `WiFiScanner.owner()`, which registers and releases.
 
+## App-initiated mobile scan without a profile
+
+**Worked over Wi-Fi from a Mac, 2026-12-16, iX1500 firmware AB00.** ScanSnap Home was closed,
+the panel was idle with an existing user selected, and the feeder held paper. With a fresh
+mobile identity and no profiles, `scansnip ix1500 scan <address> --out scans/ --trace` fed one
+sheet and returned both sides as 300 dpi colour JPEGs. Both decoded in ImageIO. No one needed
+to press Scan. The client opened no notice listener and sent no JSON command (`0x41`).
+
+1. Check `C2` on its own scan channel. Require a complete 48-byte reply, idle panel (`80`
+   at byte 16) and paper (byte 3 bit 7 clear). Close the channel.
+2. Start UDP heartbeats. Register with `0x11`, mode 1, a name and a zero host ID. The reply
+   had status `01000000`. Read INQUIRY and page `F0` on a new channel, close it and ask
+   for control status (`0x30`).
+3. Open the job channel. Check `C2` for the mobile panel (`C0`) and paper. Send `D5 00 00 01 08 08`
+   immediately. This run used `C2 D8 E9 D4 C2 03`, with a 32-byte window and 80-byte parameter
+   block, then `E0`, the two side reads with sense and the image information read.
+4. After `C2`, the next `E0` reported no paper. End with `D6`, close the channel and release with
+   `0x12`. Separate status checks before and after the run found the same selected user and user list.
+   After release the feeder was empty, the panel idle and discovery showed no holder.
+
+This is a temporary reservation. Even though no tile is used, the panel changes to mobile mode
+during the job. The initial idle check cannot exclude a simultaneous claim. This confirms the
+iX1500 path only. The iX2500 uses a separate [HTTPS API](PROTOCOL-iX2500-WiFi.md).
+
+## App-initiated scan without registration
+
+**Connection closed at StartJob (2026-12-15).** With USB disconnected, an existing user selected
+and the panel's Scan button disabled, discovery showed no holder. The iX1500 answered status with
+the panel idle and paper loaded. On a new scan connection it answered `C2` again, then closed the
+connection at `D5` with no status or sense. No `E0` or `D6` was sent. A fresh status read showed
+the panel idle, the same selection and user list, and paper still loaded.
+
+**Retry with Home’s opening reads (2026-12-15).** A temporary checker required each command to
+succeed before proceeding. INQUIRY and page `F0` succeeded on the new scan connection. `E7`
+answered CHECK CONDITION and REQUEST SENSE returned no usable sense data. The checker stopped
+before `D5`, so this run says nothing about whether the two INQUIRY reads alone would help.
+A fresh status read again showed idle, the same selection and users, and paper still loaded.
+
+All successful Wi-Fi scans observed so far registered first. Mode 1 can temporarily take the panel
+from a connected computer, so callers opt into it explicitly.
+
+In the default `.panelUser` mode, `IX1500Scanner.scan(onPage:)` tries the existing job sequence on the same channel as a complete
+idle `C2` (byte 16 equal to `80`). It sends no registration, announcement, profile request or release.
+It attempts `D6` only after an acknowledged `D5`. If that reply is lost, ownership is unknown.
+The idle check cannot exclude a simultaneous claim.
+
+This result rules out the tested unregistered sequence. It does not establish which registration
+or preamble is required. The next useful evidence would be a trace of a successful app-initiated
+Wi-Fi scan that leaves panel ownership unchanged, starting before the first control command.
+
 ## Renaming and removing users and tiles (2026-12-06)
 
 All four go through the same pairing write as adding a user (`0x11` flag 5, `0x0210`, `0x0100`, `0x0110`, then

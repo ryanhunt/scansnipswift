@@ -29,7 +29,7 @@ public enum USBTransport: String, Sendable, Hashable, CaseIterable {
 public enum USBChannel {
     /// A ScanSnap on USB, found without opening it.
     public struct Connected: Sendable, Hashable {
-        /// Its USB product ID (vendor `FujitsuUSB.vendorID`).
+        public let vendorID: UInt16
         public let productID: UInt16
         /// macOS's location ID: which port it is plugged into, so two scanners of one model can be told apart. It
         /// stays the same while the scanner stays in that port. The scanners give no USB serial number
@@ -38,10 +38,11 @@ public enum USBChannel {
         public let locationID: UInt32
         /// The model, if this package knows it.
         public var model: ScanSnapModel? {
-            ScanSnapModel.matching(usbVendorID: ScanSnapModel.usbVendorID, productID: productID)
+            ScanSnapModel.matching(usbVendorID: vendorID, productID: productID)
         }
 
-        public init(productID: UInt16, locationID: UInt32) {
+        public init(vendorID: UInt16 = ScanSnapModel.usbVendorID, productID: UInt16, locationID: UInt32) {
+            self.vendorID = vendorID
             self.productID = productID
             self.locationID = locationID
         }
@@ -51,7 +52,7 @@ public enum USBChannel {
     public static func connected() -> [Connected] {
         let found = USBRegistry.interfaces()
         defer { for candidate in found { IOObjectRelease(candidate.service) } }
-        return found.map { Connected(productID: $0.productID, locationID: $0.locationID) }
+        return found.map { Connected(vendorID: $0.vendorID, productID: $0.productID, locationID: $0.locationID) }
     }
 
     /// Whether this process runs in the App Sandbox: it carries `com.apple.security.app-sandbox`, or the sandbox
@@ -68,10 +69,10 @@ public enum USBChannel {
         firstChoice(sandboxed: isSandboxed)
     }
 
-    /// Opens the first connected ScanSnap with one of `productIDs` (any Fujitsu device if empty) and, if given, at
+    /// Opens the first connected ScanSnap with one of `productIDs` (any listed device if empty) and, if given, at
     /// `locationID`, through `transport`.
     public static func open(transport: USBTransport = .automatic,
-                            productIDs: [UInt16] = ScanSnapModel.usb.flatMap(\.usbProductIDs),
+                            productIDs: [UInt16] = ScanSnapModel.allUSBProductIDs,
                             locationID: UInt32? = nil) throws -> any SCSIChannel {
         try open(transport: transport, sandboxed: isSandboxed) { chosen in
             switch chosen {
@@ -140,12 +141,24 @@ public enum USBChannel {
 /// The I/O Registry walk both macOS transports share.
 enum USBRegistry {
     struct Candidate {
+        var model: ScanSnapModel? { ScanSnapModel.matching(usbVendorID: vendorID, productID: productID) }
         let service: io_service_t
+        let vendorID: UInt16
         let productID: UInt16
         let locationID: UInt32
     }
 
-    /// Every IOUSBHostInterface from Fujitsu/PFU; the caller releases each service. Walking the registry found the
+    /// Keep custom Fujitsu product IDs usable without letting a Ricoh ID match another vendor's device.
+    /// For Ricoh, take only known ScanSnaps and assume interface 0 as in the iPad driver.
+    static func matches(vendor: UInt16, product: UInt16, interface: Int?) -> Bool {
+        if vendor == ScanSnapModel.usbVendorID {
+            return ScanSnapModel.matching(usbVendorID: ScanSnapModel.ricohUSBVendorID, productID: product) == nil
+        }
+        return vendor == ScanSnapModel.ricohUSBVendorID && interface == 0
+            && ScanSnapModel.matching(usbVendorID: vendor, productID: product)?.supportsUSB == true
+    }
+
+    /// Every matching IOUSBHostInterface; the caller releases each service. Walking the registry found the
     /// iX100 where IOUSBHost's own matching dictionary matched nothing (macOS 27.2.1).
     static func interfaces() -> [Candidate] {
         var iterator: io_iterator_t = 0
@@ -158,8 +171,10 @@ enum USBRegistry {
                 IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?
                     .takeRetainedValue() as? Int
             }
-            if number("idVendor") == Int(FujitsuUSB.vendorID), let product = number("idProduct") {
-                found.append(Candidate(service: service, productID: UInt16(truncatingIfNeeded: product),
+            if let vendor = number("idVendor").flatMap(UInt16.init(exactly:)),
+               let product = number("idProduct").flatMap(UInt16.init(exactly:)),
+               matches(vendor: vendor, product: product, interface: number("bInterfaceNumber")) {
+                found.append(Candidate(service: service, vendorID: vendor, productID: product,
                                        locationID: UInt32(truncatingIfNeeded: number("locationID") ?? 0)))
             } else {
                 IOObjectRelease(service)
@@ -170,13 +185,13 @@ enum USBRegistry {
 
     /// Takes the first of `found` with one of `productIDs` (any if empty) and, if given, at `locationID`, out of
     /// the list (the caller releases it; the rest stay for the caller's release).
-    static func take(from found: inout [Candidate], productIDs: [UInt16], locationID: UInt32?) throws -> io_service_t {
+    static func take(from found: inout [Candidate], productIDs: [UInt16], locationID: UInt32?) throws -> Candidate {
         guard let index = found.firstIndex(where: {
             (productIDs.isEmpty || productIDs.contains($0.productID)) && (locationID == nil || $0.locationID == locationID)
         }) else {
             throw ScannerError.network("no ScanSnap on USB" + (locationID.map { String(format: " at location %08X", $0) } ?? ""))
         }
-        return found.remove(at: index).service
+        return found.remove(at: index)
     }
 }
 #endif
