@@ -106,8 +106,8 @@ public struct BrowseReport: Sendable, CustomStringConvertible {
     }
 
     /// One line, without addresses unless the report holds them, for example
-    /// `timedOut after 6.0 s, 6 rounds; en0/24: broadcast 2 sent, 2 failed (EHOSTUNREACH), probed 253 addresses x2
-    /// (broadcast refused: EHOSTUNREACH), 1012 probes, 1012 failed (EHOSTUNREACH); no scanner`.
+    /// `timedOut after 6.0 s, 6 rounds; en0/24: broadcast 3 sent, 3 failed (EHOSTUNREACH), probed 253 addresses x2
+    /// (broadcast refused: EHOSTUNREACH), 1518 probes, 1518 failed (EHOSTUNREACH); no scanner`.
     public var description: String {
         let seconds = Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
         var text = "\(outcomeText) after \(String(format: "%.1f", seconds)) s, \(rounds) round\(rounds == 1 ? "" : "s")"

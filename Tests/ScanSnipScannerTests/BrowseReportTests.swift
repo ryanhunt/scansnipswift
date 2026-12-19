@@ -15,12 +15,14 @@ private final class SimulatedProbeSocket: ProbeSending, @unchecked Sendable {
     private let answersBroadcast: Bool
     private var inbox: [([UInt8], [UInt8])] = []
     private var answered = false
+    private var broadcastsToIgnore: Int
 
     init(broadcast: [UInt8], scannerIP: [UInt8]? = nil, answersBroadcast: Bool = true,
-         sendError: @escaping @Sendable ([UInt8]) -> Int32 = { _ in 0 }) {
+         broadcastsToIgnore: Int = 0, sendError: @escaping @Sendable ([UInt8]) -> Int32 = { _ in 0 }) {
         self.broadcast = broadcast
         self.scannerIP = scannerIP
         self.answersBroadcast = answersBroadcast
+        self.broadcastsToIgnore = broadcastsToIgnore
         self.sendError = sendError
     }
 
@@ -29,6 +31,10 @@ private final class SimulatedProbeSocket: ProbeSending, @unchecked Sendable {
         guard error == 0, let scannerIP else { return error }
         let reaches = ip == scannerIP || (ip == broadcast && answersBroadcast)
         lock.withLock {
+            if ip == broadcast, broadcastsToIgnore > 0 {
+                broadcastsToIgnore -= 1
+                return
+            }
             if reaches, !answered {
                 answered = true
                 inbox.append((BrowseReportTests.announcement(ip: scannerIP), scannerIP))
@@ -87,18 +93,18 @@ private final class ReportBox: @unchecked Sendable {
         let interface = try #require(report?.interfaces.first)
         #expect(found.isEmpty)
         #expect(report?.outcome == .timedOut)
-        #expect(interface.broadcastsSent == 2)  // both dialects, first round; then it probes instead
-        #expect(interface.broadcastFailures == 2)
+        #expect(interface.broadcastsSent == 3)  // VENS, ssNR and V2ss, first round; then it probes instead
+        #expect(interface.broadcastFailures == 3)
         #expect(interface.broadcastErrno == EHOSTUNREACH)
         #expect(interface.probeReason == .broadcastRefused(errno: EHOSTUNREACH))
         #expect(interface.addressesProbed == 5)
         #expect(interface.probeSweeps == 2)
-        #expect(interface.probesSent == 5 * 2 * 2)  // five addresses, two dialects, two sweeps
+        #expect(interface.probesSent == 5 * 3 * 2)  // five addresses, three dialects, two sweeps
         #expect(interface.probeFailures == interface.probesSent)
         #expect(interface.probeErrno == EHOSTUNREACH)
         #expect(report?.everySendFailed == true)
         let text = try #require(report?.description)
-        #expect(text.contains("2 failed (EHOSTUNREACH)"))
+        #expect(text.contains("3 failed (EHOSTUNREACH)"))
         #expect(text.contains("broadcast refused: EHOSTUNREACH"))
         #expect(text.contains("no scanner"))
     }
@@ -126,6 +132,20 @@ private final class ReportBox: @unchecked Sendable {
         #expect(interface.scannersFromProbe == 0)
         #expect(interface.probeReason == nil)
         #expect(interface.addressesProbed == 0)
+    }
+
+    @Test func secondRoundReplyBeforeAnyProbeCountsAsBroadcast() async throws {
+        // Ignore all three discovery packets in the first round.
+        let socket = SimulatedProbeSocket(broadcast: Self.lan.broadcast, scannerIP: [192, 0, 2, 12],
+                                          broadcastsToIgnore: 3)
+        let (found, report) = try await browse(socket, stopOnFirst: true)
+        let interface = try #require(report?.interfaces.first)
+        #expect(interface.broadcastsSent == 6)
+        #expect(interface.probesSent == 0)
+        #expect(interface.probeReason == nil)
+        #expect(found.first?.method == .broadcast)
+        #expect(interface.scannersFromBroadcast == 1)
+        #expect(interface.scannersFromProbe == 0)
     }
 
     /// Broadcasts dropped on the way (sent, never answered): the probe of each address finds it.

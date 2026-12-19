@@ -164,6 +164,8 @@ public struct BroadcastBrowser: ScannerBrowser {
                     report: inout BrowseReport) throws -> [DiscoveredScanner] {
         var found: [DiscoveredScanner] = []
         var probeSubnet: Set<String> = []  // where broadcast was refused, or went unanswered
+        // A scheduled sweep may never run. Only attribute replies to probes after sending them.
+        var probedOneByOne: Set<String> = []
         if settings.always {
             probeSubnet = Set(interfaces.map(\.name))
             for index in report.interfaces.indices { report.interfaces[index].probeReason = .always }
@@ -188,6 +190,9 @@ public struct BroadcastBrowser: ScannerBrowser {
                         }
                     }
                     if probeSubnet.contains(interface.name), sweepsLeft > 0 {
+                        if report.interfaces[index].probeReason == nil {
+                            report.interfaces[index].probeReason = .broadcastUnanswered
+                        }
                         guard let hosts = interface.otherHosts() else {
                             report.interfaces[index].subnetTooLargeToProbe = true
                             continue
@@ -195,6 +200,7 @@ public struct BroadcastBrowser: ScannerBrowser {
                         for host in hosts {
                             for probe in probes { report.interfaces[index].recordProbe(socket.send(probe, to: host)) }
                         }
+                        if !hosts.isEmpty { probedOneByOne.insert(interface.name) }
                         report.interfaces[index].addressesProbed = hosts.count
                         report.interfaces[index].probeSweeps += 1
                     }
@@ -202,15 +208,12 @@ public struct BroadcastBrowser: ScannerBrowser {
                 if !probeSubnet.isEmpty { sweepsLeft -= 1 }
                 report.rounds += 1
                 if settings.sweep, Self.broadcastLooksSilent(rounds: report.rounds, found: found.count) {
-                    for (index, interface) in interfaces.enumerated() where !probeSubnet.contains(interface.name) {
-                        probeSubnet.insert(interface.name)
-                        report.interfaces[index].probeReason = .broadcastUnanswered
-                    }
+                    probeSubnet.formUnion(interfaces.map(\.name))
                 }
                 nextRound = ContinuousClock.now + settings.interval
             }
             while let (reply, sender) = socket.receive() {
-                guard let scanner = Self.accept(reply, from: sender, interfaces: interfaces, probedOneByOne: probeSubnet)
+                guard let scanner = Self.accept(reply, from: sender, interfaces: interfaces, probedOneByOne: probedOneByOne)
                 else {
                     report.repliesIgnored += 1
                     continue
