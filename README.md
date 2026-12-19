@@ -9,7 +9,10 @@ one image for each scanned side. They can also read scanner information and add 
 
 ## Status
 
-Version **0.5.6** adds direct Wi-Fi scans from an app on the iX1500. It also adds
+Version **0.5.7** fixes overlong iX1500 panel user and tile names over Wi-Fi and USB.
+The package removes apostrophes and limits each name to 29 UTF-8 bytes, including collision suffixes.
+
+Version 0.5.6 adds direct Wi-Fi scans from an app on the iX1500. It also adds
 [experimental support](#other-models) for the iX110, iX2400 and iX2500 and recognises
 more Ricoh USB devices. Before version 1.0, a new minor version can change the API.
 
@@ -93,11 +96,11 @@ GitHub issue. Keep serial numbers, addresses, passwords, logs and scans private.
 
 ## Install
 
-To use version 0.5.6 and later fixes in the 0.5 series, add the package to `Package.swift`.
+To use version 0.5.7 and later fixes in the 0.5 series, add the package to `Package.swift`.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.6")),
+    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.7")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "ScanSnipScanner", package: "scansnipswift")]),
