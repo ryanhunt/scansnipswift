@@ -84,6 +84,24 @@ panel to simplex and black and white, the `0x0200` reply after Scan had `scan_in
 Simplex. A tile changed on the panel and scanned showed its written settings again afterwards, with no write from us:
 a panel change lasts one scan.
 
+**Auto on the panel.** [Ricoh’s iX1500 touch panel guide](https://www.pfu.ricoh.com/imaging/downloads/manual/ss_webhelp/en/help/webhelp/topic/ope_lcd_window.html?model=ix1500)
+describes automatic colour detection for each document (colour, grey or black and white). For Auto quality,
+the guide specifies Best when the shorter edge measures 115 mm or less and Better above 115 mm.
+We have not verified this cutoff on hardware.
+
+The guide lists these output resolutions.
+
+| Quality | Colour / grey | Black and white |
+|---|---|---|
+| Normal | 150 dpi | 300 dpi |
+| Better | 200 dpi | 400 dpi |
+| Best | 300 dpi | 600 dpi |
+| Excellent | 600 dpi | 1200 dpi |
+
+The 1200 dpi value is [produced in software](#1200-dpi-made-by-scansnaps-software-not-the-scanner-2026-12-12).
+ScanSnip caps black and white at 600 dpi. When both colour and quality are Auto, ScanSnip uses the app's
+colour mode and resolution over Wi-Fi and USB. It does not apply the paper-size rule above.
+
 **Profile settings:** Home wrote `paper_handling` `single` and `color_mode` `color` for a profile set to simplex
 and colour, and `both` and `auto` for the defaults. Home's file format, title and save folder are not in the
 profile. The `E9` and `D4` blocks Home sent were the same for both profiles (colour, both sides, automatic), so

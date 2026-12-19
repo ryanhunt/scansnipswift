@@ -110,6 +110,35 @@ struct SSNRTileSettingsTests {
         #expect(entries.allSatisfy { ($0["resolution_select"] as? [String])?.count == 5 })
     }
 
+    @Test func explicitAutoRequiresAMatchWhileNilIgnoresTheField() {
+        let existing = SSNR.ScanSettings(colorMode: .gray, sides: .both, quality: .best)
+        let unspecified = SSNR.ScanSettings(colorMode: nil, sides: .both, quality: nil)
+        let autoColour = SSNR.ScanSettings(colorMode: .automatic, sides: .both, quality: nil)
+        let autoQuality = SSNR.ScanSettings(colorMode: nil, sides: .both, quality: .automatic)
+        let bothAuto = SSNR.ScanSettings(colorMode: .automatic, sides: .both, quality: .automatic)
+
+        #expect(!SSNR.settingsDiffer(existing, unspecified))
+        #expect(SSNR.settingsDiffer(existing, autoColour))
+        #expect(SSNR.settingsDiffer(existing, autoQuality))
+        #expect(!SSNR.settingsDiffer(bothAuto, autoColour))
+        #expect(!SSNR.settingsDiffer(bothAuto, autoQuality))
+    }
+
+    @Test func anExplicitAutoIsWrittenAsAuto() throws {
+        let tile = SSNR.PanelProfile(id: "0123456789ABCDEF0123456789ABCD01", name: "Auto", iconID: 68,
+                                     scanSettings: SSNR.ScanSettings(colorMode: .automatic, sides: .both, quality: .automatic))
+        let entry = try #require(try scanInfo([tile]).first)
+        #expect(entry["color_mode"] as? String == "auto")
+        #expect(entry["resolution"] as? String == "auto")
+        // Every colour mode and quality the panel offers is one the tile can be written with.
+        let modes = ["auto", "color", "gray", "monochrome"]
+        let qualities = ["auto", "normal", "fine", "superfine", "excellent"]
+        #expect(entry["color_mode_select"] as? [String] == modes)
+        #expect(entry["resolution_select"] as? [String] == qualities)
+        #expect(modes.allSatisfy { SSNR.ScanSettings.ColorMode(rawValue: $0) != nil })
+        #expect(qualities.allSatisfy { SSNR.ScanSettings.Quality(rawValue: $0) != nil })
+    }
+
     @Test func anAppsResolutionGivesItsLevel() {
         typealias Quality = SSNR.ScanSettings.Quality
         #expect([150, 200, 300, 600].map { Quality(resolution: $0, blackAndWhite: false) }

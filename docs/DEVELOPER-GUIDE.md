@@ -475,10 +475,22 @@ let settings = SSNR.ScanSettings(colorMode: .color, sides: .both,
 let tile = SSNR.PanelProfile(id: myTileID, name: "My App", iconID: 78, scanSettings: settings)
 ```
 
-A nil field (or no `scanSettings`) keeps ScanSnap Home's template: automatic colour and quality, both sides. A change
-made on the panel lasts for one scan: after it the tile shows the written settings again, with nothing rewritten (the
-iX1500 over USB, 2026-12-13: changed to simplex, scanned front only, back to duplex). Standing by also writes the
-tiles again when the scanner's differ from `scanSettings`, comparing only the fields given.
+The panel offers Auto, Color, Gray and B & W for colour mode (`.automatic`, `.color`, `.gray`, `.blackAndWhite`)
+and Auto, Normal, Better, Best and Excellent for quality (`.automatic`, `.normal`, `.better`, `.best`, `.excellent`).
+Pass `.automatic` to show Auto. `Quality(resolution:blackAndWhite:)` returns a fixed level or nil.
+
+When writing a tile, ScanSnip writes `auto` for an explicit `.automatic`. A nil field uses the template default
+(automatic colour and quality, both sides). The difference matters when checking an existing tile. For example,
+if the tile shows Best, requesting `.automatic` for quality triggers a rewrite to Auto. Passing nil for quality
+leaves Best alone unless another change requires a rewrite.
+
+When both fields show Auto, ScanSnip keeps the app's colour mode and resolution over Wi-Fi and USB. It does
+not detect colour or choose a resolution from the paper size. If you choose a specific colour mode with Auto
+quality, see the table above for how Wi-Fi adjusts the resolution.
+
+A change made on the panel lasts for one scan. The tile then shows the written settings again without a rewrite.
+On the iX1500 over USB (2026-12-13), changing a duplex tile to simplex scanned the front only, then the tile
+returned to duplex.
 
 **One Scan button instead of a user and tiles**, as the ScanSnap iOS app connects: set `configuration.mode =
 .scanButton`. No `addUser()`, no pairing, nothing written to the scanner. While `standby()` runs the panel shows
