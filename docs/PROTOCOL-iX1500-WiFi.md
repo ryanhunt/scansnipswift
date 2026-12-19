@@ -230,6 +230,8 @@ that will be written, including any collision suffixes. Wi-Fi and USB share the 
 tests decode both transports' profile writes and check that reading the names back does not trigger another write.
 
 The panel also shows the chosen tile's `prof_desc` on the Scan button ("Scan to ScanSnip").
+ScanSnipSwift keeps the first 48 Swift characters of each app-supplied description, including any prefix.
+The scanner's exact counting rule for Unicode remains unverified.
 
 ## Next to the iX500 and iX100: discovery and reads without registering (2026-12-06)
 

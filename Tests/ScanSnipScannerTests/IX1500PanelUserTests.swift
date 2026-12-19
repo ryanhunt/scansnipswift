@@ -76,6 +76,7 @@ import ScanSnipProtocol
 
         identity.name = "  Alex’s    Desk  "
         var tile = Self.tile
+        tile.description = "Scan to " + String(repeating: "a", count: 39) + "👩‍💻 extra"
         tile.name = "Alex‘s \(String(repeating: "x", count: 26)) (2)"
         let renamed = IX1500Scanner(transport: scanner, configuration: .init(identity: identity, profiles: [tile]))
         #expect(try await renamed.updateUser() == .updated)
@@ -90,6 +91,7 @@ import ScanSnipProtocol
         let written = try wrote(scanner)
         #expect(written.profiles.map(\.name) == ["Alexs " + String(repeating: "x", count: 19) + " (2)"])
         #expect(written.profiles.map(\.userName) == ["Alexs Desk"])
+        #expect(written.profiles.first?.description == "Scan to " + String(repeating: "a", count: 39) + "👩‍💻")
         #expect(written.profiles.map(\.userID) == [identity.userID])
         #expect(written.profiles.map(\.id) == [tile.id])
         #expect(try await renamed.updateUser() == .unchanged)

@@ -150,12 +150,14 @@ private let ourPanelTile = SimulatedIX500.Tile(id: ourTile.id, name: ourTile.nam
 
         user.identity.name = "   '‘’   "
         user.profiles[0].name = "Alex's\tnew tile"
+        user.profiles[0].description = String(repeating: "x", count: 47) + "\" extra"
         let renamed = scanner(device, user: user)
         #expect(try await renamed.updatePanelUser() == .updated)
         let updateWrite = try #require(await device.panelWrites.last)
         let updated = try JSONDecoder().decode(SSNR.ProfileList.self, from: updateWrite)
         #expect(updated.users?.users.map(\.name) == ["Home", "ScanSnip"])
         #expect(updated.profiles.map(\.name) == ["Alexs new tile"])
+        #expect(updated.profiles.first?.description == String(repeating: "x", count: 47) + "\"")
         #expect(updated.profiles.map(\.userName) == ["ScanSnip"])
         #expect(try await renamed.updatePanelUser() == .unchanged)
         #expect(await device.panelWrites.count == 3)

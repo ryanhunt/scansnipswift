@@ -660,6 +660,20 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         #expect(try !differs(body, name: input, [profile]))
     }
 
+    @Test(arguments: [0, 47, 48, 49, 300])
+    func profileDescriptionLimit(count: Int) throws {
+        let input = String(repeating: "a", count: count)
+        let expected = String(repeating: "a", count: min(count, 48))
+        var profile = SSNR.PanelProfile(id: tile.id, name: tile.name, iconID: tile.iconID, description: input)
+        #expect(profile.description == expected)
+        let body = ours([profile])
+        #expect(try decode(body).profiles.first?.description == expected)
+        #expect(try !differs(body, [profile]))
+        profile.description = String(repeating: "b", count: 49)
+        #expect(profile.description == String(repeating: "b", count: 48))
+        #expect(try differs(body, [profile]))
+    }
+
     @Test func collisionSuffixesAndExistingTagsFitAfterTruncation() throws {
         let base = String(repeating: "a", count: 29)
         let shortBase = String(repeating: "a", count: 25)
