@@ -14,7 +14,7 @@ import ScanSnipScanner
 /// For a panel user (`.panelUser` mode): a `profileList` naming the chosen user, a `status` with that user's host ID
 /// (`status(chosen:)`), and `choose(_:profileList:)` for a user chosen on the panel later. A profile-list write
 /// (`0x0110`) becomes the list the scanner reads and is kept in `profileWrites`; the other JSON calls are acknowledged.
-/// With `waitsForPanel` a registration from a host whose user is not the chosen one is refused (`fffffff9`).
+/// With `waitsForPanel` a non-pairing registration from a host whose user is not chosen is refused (`fffffff9`).
 public final class FakeIX1500: VENSTransport, @unchecked Sendable {
     private var status: [UInt8]
     private var profileList: [UInt8]?
@@ -25,8 +25,8 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
     private var commands: [UInt32] = []
     private var bodies: [[UInt8]] = []
     private var notices: [[UInt8]]
-    private var mobileRegistered = false
-    var isMobileRegistered: Bool { lock.withLock { mobileRegistered } }
+    private var registrationMode: SSNR.RegistrationMode?
+    var isMobileRegistered: Bool { lock.withLock { registrationMode == .scanButton } }
     private var closedChannels = 0
     private var listeners = 0
     var scanChannelsClosed: Int { lock.withLock { closedChannels } }
@@ -198,7 +198,13 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
             case 0xD9: Self.counters
             case 0xC2: lock.withLock {
                 var reply = status
-                if mobileRegistered, reply.count > 16 { reply[16] = 0xC0 }
+                if reply.count > 16 {
+                    switch registrationMode {
+                    case .pair: reply[16] = 0xE1
+                    case .scanButton: reply[16] = 0xC0
+                    default: break
+                    }
+                }
                 return reply
             }
             default: []
@@ -211,15 +217,15 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
             commands.append(command)
             bodies.append(body)
         }
-        if command == SSNR.ControlCommand.register.rawValue, waitsForPanel, body.count >= 84 {
-            // The registration's host ID (76-83) against the chosen user's.
-            let chosen = lock.withLock { Array(status[32..<40]) }
-            if Array(body[76..<84]) != chosen { return Self.frame([0, 0, 0, 0], status: 0xFFFF_FFF9) }
-        }
-        if command == SSNR.ControlCommand.register.rawValue, body.count == 352, u32(body, 4) == 1 {
-            lock.withLock { mobileRegistered = true }
+        if command == SSNR.ControlCommand.register.rawValue, body.count == 352 {
+            let mode = SSNR.RegistrationMode(rawValue: u32(body, 4))
+            if waitsForPanel, mode != .pair {
+                let chosen = lock.withLock { Array(status[32..<40]) }
+                if Array(body[76..<84]) != chosen { return Self.frame([0, 0, 0, 0], status: 0xFFFF_FFF9) }
+            }
+            lock.withLock { registrationMode = mode }
         } else if command == SSNR.ControlCommand.cancel.rawValue {
-            lock.withLock { mobileRegistered = false }
+            lock.withLock { registrationMode = nil }
         }
         // A JSON call: `u32 length | u16 call | 10 B zero | u32 LE JSON length | JSON` (`SSNR.jsonBody`).
         guard command == SSNR.ControlCommand.json.rawValue, body.count >= 20,

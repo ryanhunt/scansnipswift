@@ -377,7 +377,7 @@ func panelIdentity(at path: String, in arguments: [String], create: Bool, rename
         try save(identity)
         print("colour \(color) saved to \(path)" + colorNote)
     }
-    if rename, let name = option("--name", in: arguments), name != identity.name {
+    if rename, let name = option("--name", in: arguments).map(SSNR.panelName), name != identity.name {
         identity.name = name
         try save(identity)
         print("name saved to \(path)")
@@ -389,7 +389,7 @@ func panelIdentity(at path: String, in arguments: [String], create: Bool, rename
 /// first letter as the icon unless --icon picks one, and a profile ID made from the user's so it stays the same.
 func panelTiles(for identity: IX1500Scanner.Identity, in arguments: [String]) -> [SSNR.PanelProfile] {
     guard !arguments.contains("--no-tile") else { return [] }
-    let tileName = option("--tile-name", in: arguments) ?? identity.name
+    let tileName = option("--tile-name", in: arguments).map(SSNR.panelName) ?? identity.name
     return [SSNR.PanelProfile(id: String(identity.userID.uppercased().prefix(30)) + "01", name: tileName,
                               iconID: Int(option("--icon", in: arguments) ?? "")
                                   ?? SSNR.PanelProfile.letterIconID(for: tileName) ?? 68,

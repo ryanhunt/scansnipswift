@@ -348,11 +348,84 @@ public enum SSNR {
         hostID(mac: mac).map { String(format: "%02x", $0) }.joined()
     }
 
+    private static let panelNameByteLimit = 29
+
+    /// A display name for a panel user or tile. Keep it below 30 UTF-8 bytes without splitting a character.
+    /// Strip apostrophes in direct input and in names a caller has already transliterated to ASCII.
+    public static func panelName(_ name: String) -> String {
+        let scalars = name.unicodeScalars.filter { scalar in
+            switch scalar.value {
+            case 0x27, 0x02BC, 0x2018, 0x2019, 0x201B, 0xFF07: false
+            case 0..<0x20, 0x7F...0x9F: CharacterSet.whitespacesAndNewlines.contains(scalar)
+            default: true
+            }
+        }
+        let clean = String(scalars).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return fittingPanelName(clean.precomposedStringWithCanonicalMapping)
+    }
+
+    /// Keep a trailing numbered suffix or bracketed tag visible when shortening the label in front of it.
+    private static func fittingPanelName(_ name: String, adding suffix: String = "") -> String {
+        let limit = panelNameByteLimit - suffix.utf8.count
+        if !name.isEmpty, name.utf8.count <= limit { return name + suffix }
+        var stem = name[...]
+        var tag = ""
+        if let space = name.lastIndex(of: " ") {
+            let candidate = name[name.index(after: space)...]
+            let contents = candidate.dropFirst().dropLast()
+            let numbered = candidate.first == "(" && candidate.last == ")"
+                && contents.utf8.allSatisfy { (48...57).contains($0) }
+            let bracketed = candidate.first == "[" && candidate.last == "]"
+            if !contents.isEmpty, candidate.utf8.count + 1 < limit, numbered || bracketed {
+                tag = String(name[space...])
+                stem = name[..<space]
+            }
+        }
+        var prefix = ""
+        var remaining = limit - tag.utf8.count
+        for character in stem {
+            remaining -= character.utf8.count
+            if remaining < 0 { break }
+            prefix.append(character)
+        }
+        prefix = prefix.trimmingCharacters(in: .whitespaces)
+        if prefix.isEmpty { return (tag.isEmpty ? "ScanSnip" : String(tag.dropFirst())) + suffix }
+        return prefix + tag + suffix
+    }
+
+    private static func availablePanelName(_ name: String, reserved: Set<String>) -> String {
+        guard reserved.contains(name) else { return name }
+        var number = 2
+        while true {
+            let candidate = fittingPanelName(name, adding: " (\(number))")
+            if !reserved.contains(candidate) { return candidate }
+            number += 1
+        }
+    }
+
+    private static func panelTileNames(_ profiles: [PanelProfile]) -> [String] {
+        var names = profiles.map { panelName($0.name) }
+        // Reserve explicit labels before assigning new tags. Order by ID so moving a tile keeps its label.
+        var reserved = Set(names)
+        var seen = Set<String>()
+        for index in profiles.indices.sorted(by: { profiles[$0].id < profiles[$1].id }) {
+            let name = names[index]
+            if !seen.insert(name).inserted {
+                names[index] = availablePanelName(name, reserved: reserved)
+                reserved.insert(names[index])
+            }
+        }
+        return names
+    }
+
     /// A profile this host puts on the touch panel.
     public struct PanelProfile: Sendable, Equatable {
         /// 32 uppercase hexadecimal digits; keep it the same across writes.
         public var id: String
-        public var name: String
+        /// The label that appears on the tile, normalised to fit the panel.
+        public var name: String {
+            didSet { name = SSNR.panelName(name) }
+        }
         /// The tile's picture: 1 ScanSnap Home, 2 business cards, 3 email, 7 folder, 24 receipts, 66 to 91 the
         /// letters A to Z (68 is C).
         public var iconID: Int
@@ -375,7 +448,7 @@ public enum SSNR {
         public init(id: String, name: String, iconID: Int, description: String = "", colorID: Int? = nil,
                     scanSettings: ScanSettings? = nil) {
             self.id = id
-            self.name = name
+            self.name = SSNR.panelName(name)
             self.iconID = iconID
             self.description = description
             self.colorID = colorID
@@ -389,6 +462,8 @@ public enum SSNR {
     public static func profileWriteJSON(userName: String, userID: String, hostID: String, colorID: Int,
                                         hostAddress: String, selection: ProfileList.Selection,
                                         profiles: [PanelProfile]) -> [UInt8] {
+        let userName = panelName(userName)
+        let names = panelTileNames(profiles)
         func quoted(_ text: String) -> String {
             var out = "\""
             for scalar in text.unicodeScalars {
@@ -427,7 +502,7 @@ public enum SSNR {
                   "scan_limit" : 0,
                   "color_id" : \(profile.colorID ?? colorID),
                   "prof_revision" : 1,
-                  "prof_name" : \(quoted(profile.name)),
+                  "prof_name" : \(quoted(names[index])),
                   "classification_type" : 1,
                   "host_address" : \(quoted(hostAddress)),
                   "isScanSnapCloud" : false,
@@ -478,11 +553,15 @@ public enum SSNR {
         guard var list = (try? JSONSerialization.jsonObject(with: Data(current))) as? [String: Any],
               let mine = (try? JSONSerialization.jsonObject(with: Data(ours))) as? [String: Any],
               let mineUsers = mine["conn_user"] as? [String: Any],
-              let user = (mineUsers["users"] as? [[String: Any]])?.first,
+              var user = (mineUsers["users"] as? [[String: Any]])?.first,
               let hostID = user["host_id"] as? String,
+              let name = user["name"] as? String,
               let myProfiles = mine["profiles"] as? [[String: Any]] else { return nil }
         var users = list["conn_user"] as? [String: Any] ?? [:]
         var userList = users["users"] as? [[String: Any]] ?? []
+        let otherNames = userList.filter { $0["host_id"] as? String != hostID }.compactMap { $0["name"] as? String }
+        let userName = availablePanelName(panelName(name), reserved: Set(otherNames))
+        user["name"] = userName
         if let index = userList.firstIndex(where: { $0["host_id"] as? String == hostID }) {
             if updatingUser || replacingProfiles {
                 userList[index]["name"] = user["name"]
@@ -497,7 +576,11 @@ public enum SSNR {
         if replacingProfiles {
             // By the user ID given, not the profiles': writing none must still remove the user's old ones.
             let others = (list["profiles"] as? [[String: Any]] ?? []).filter { $0["user_id"] as? String != userID }
-            list["profiles"] = others + myProfiles
+            list["profiles"] = others + myProfiles.map { profile in
+                var profile = profile
+                profile["user_name"] = userName
+                return profile
+            }
         } else if list["profiles"] == nil {
             list["profiles"] = [[String: Any]]()
         }
@@ -521,15 +604,17 @@ public enum SSNR {
     /// user's) and descriptions. A user the list lacks counts as differing.
     public static func differs(_ list: ProfileList, hostID: String, userID: String, userName: String, colorID: Int,
                                profiles: [PanelProfile]?) -> Bool {
-        guard let user = list.users?.users.first(where: { $0.hostID == hostID }) else { return true }
+        guard let users = list.users?.users, let user = users.first(where: { $0.hostID == hostID }) else { return true }
+        let otherNames = users.filter { $0.hostID != hostID }.map(\.name)
+        let userName = availablePanelName(panelName(userName), reserved: Set(otherNames))
         if user.name != userName || user.colorID.map({ $0 != colorID }) == true { return true }
         guard let profiles else { return false }
         let ours = Dictionary(list.profiles.filter { $0.userID == userID }.map { ($0.id, $0) },
                               uniquingKeysWith: { first, _ in first })
         guard Set(ours.keys) == Set(profiles.map(\.id)) else { return true }
-        return profiles.contains { wanted in
+        return zip(profiles, panelTileNames(profiles)).contains { wanted, name in
             guard let have = ours[wanted.id] else { return true }
-            return have.name != wanted.name || have.iconID != wanted.iconID
+            return have.name != name || have.userName.map { $0 != userName } == true || have.iconID != wanted.iconID
                 || have.colorID != (wanted.colorID ?? colorID) || (have.description ?? "") != wanted.description
                 || wanted.scanSettings.map { settingsDiffer(have.scanSettings, $0) } == true
         }

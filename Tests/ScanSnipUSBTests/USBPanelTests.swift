@@ -30,12 +30,13 @@ private let ourPanelTile = SimulatedIX500.Tile(id: ourTile.id, name: ourTile.nam
         return device
     }
 
-    private func scanner(_ device: SimulatedIX500, panelUser: Bool = true) -> USBScanner {
+    private func scanner(_ device: SimulatedIX500, panelUser: Bool = true,
+                         user: USBScanner.PanelUser = .init(identity: identity, profiles: [ourTile])) -> USBScanner {
         var configuration = USBScanner.Configuration(resolution: 150)
         configuration.pollInterval = .milliseconds(1)
         configuration.buttonPollInterval = .milliseconds(1)
         configuration.buttonSheetTimeout = patience
-        if panelUser { configuration.panelUser = .init(identity: identity, profiles: [ourTile]) }
+        if panelUser { configuration.panelUser = user }
         return USBScanner(channel: device, configuration: configuration)
     }
 
@@ -124,6 +125,40 @@ private let ourPanelTile = SimulatedIX500.Tile(id: ourTile.id, name: ourTile.nam
         #expect(try await scanner(device).addPanelUser() == .alreadyAdded)
         #expect(await !calls(device).contains(0x0110))
         #expect(await calls(device).last == 0x0410)
+    }
+
+    @Test func writesBoundedNamesOnAddStandbyAndUpdate() async throws {
+        let device = await device(listed: false, chosen: homeHostID)
+        var user = USBScanner.PanelUser(identity: identity, profiles: [ourTile])
+        user.identity.name = "ChockaDocs - Alex’s MacBook Air"
+        user.profiles[0].name = String(repeating: "é", count: 30) + " [A1]"
+        let initial = scanner(device, user: user)
+        #expect(try await initial.addPanelUser() == .added)
+        let added = try await firstWrite(device)
+        #expect(writtenUser(added)?["name"] as? String == "ChockaDocs - Alexs MacBook Ai")
+        #expect((added["profiles"] as? [[String: Any]])?.compactMap { $0["prof_id"] as? String } == [homeTile.id])
+
+        await device.choose(hostID: ourHostID)
+        let events = try await standby(initial, until: { $0.compactMap(name).contains("ours chosen") })
+        #expect(events.compactMap(name).contains("profiles written"))
+        let standbyWrite = try #require(await device.panelWrites.last)
+        let written = try JSONDecoder().decode(SSNR.ProfileList.self, from: standbyWrite)
+        #expect(written.profiles.map(\.name) == [String(repeating: "é", count: 12) + " [A1]"])
+        #expect(written.profiles.map(\.userName) == ["ChockaDocs - Alexs MacBook Ai"])
+        #expect(written.profiles.map(\.userID) == [identity.userID])
+        #expect(written.profiles.map(\.id) == [ourTile.id])
+
+        user.identity.name = "   '‘’   "
+        user.profiles[0].name = "Alex's\tnew tile"
+        let renamed = scanner(device, user: user)
+        #expect(try await renamed.updatePanelUser() == .updated)
+        let updateWrite = try #require(await device.panelWrites.last)
+        let updated = try JSONDecoder().decode(SSNR.ProfileList.self, from: updateWrite)
+        #expect(updated.users?.users.map(\.name) == ["Home", "ScanSnip"])
+        #expect(updated.profiles.map(\.name) == ["Alexs new tile"])
+        #expect(updated.profiles.map(\.userName) == ["ScanSnip"])
+        #expect(try await renamed.updatePanelUser() == .unchanged)
+        #expect(await device.panelWrites.count == 3)
     }
 
     /// A panel listing our user under an old name and colour.

@@ -216,6 +216,19 @@ write and the panel drew the user's icon (top left, and in the user list) pink a
 user's colour. `SSNR.PanelProfile.colorID` sets a tile's own (nil takes the user's), and the listener rewrites the
 tiles when a tile's colour on the scanner differs from it.
 
+## Panel user and tile names
+
+In December 2026 an iX1500 rejected a Wi-Fi panel write from an M1 Mac running macOS 27.3 with ScanSnipSwift 0.4.8.
+The panel showed an internal error and identified `#name(String:1,30):…#users[4]`. The submitted user name was
+31 ASCII characters and included a straight apostrophe. The report establishes an overlength user name in the
+rejected payload. An independent apostrophe failure and the scanner's Unicode length rules are unverified.
+
+`SSNR` bounds the app's `conn_user.users[].name`, profile `user_name` and `prof_name` to 29 UTF-8 bytes at a
+character boundary. It removes straight and typographic apostrophes, collapses whitespace and uses `ScanSnip`
+if the label is empty. Numbered suffixes and bracketed tags fit within the same limit. Comparison uses the names
+that will be written, including any collision suffixes. Wi-Fi and USB share the encoder and comparison. Local
+tests decode both transports' profile writes and check that reading the names back does not trigger another write.
+
 The panel also shows the chosen tile's `prof_desc` on the Scan button ("Scan to ScanSnip").
 
 ## Next to the iX500 and iX100: discovery and reads without registering (2026-12-06)

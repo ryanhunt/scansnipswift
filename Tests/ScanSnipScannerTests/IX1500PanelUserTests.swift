@@ -16,11 +16,11 @@ import ScanSnipProtocol
 
     /// The scanner's list with `chosen` selected: Home's user and ours, and no tiles (the scanner keeps none for a
     /// newly chosen user until its host writes them).
-    static func list(chosen: [UInt8]) -> [UInt8] {
+    static func list(chosen: [UInt8], userName: String? = "ScanSnip") -> [UInt8] {
+        let ours = userName.map { ", {\"name\": \"\($0)\", \"host_id\": \"\(hex(Self.ours))\", \"color_id\": 1}" } ?? ""
         let text = """
             {"profiles": [], "version": 3, "conn_user": {"select": {"id": "\(hex(chosen))", "kind": 1},
-             "users": [{"name": "Home Mac", "host_id": "\(hex(home))", "color_id": 1},
-                       {"name": "ScanSnip", "host_id": "\(hex(ours))", "color_id": 1}]}}
+             "users": [{"name": "Home Mac", "host_id": "\(hex(home))", "color_id": 1}\(ours)]}}
             """
         return Array(text.utf8)
     }
@@ -60,6 +60,40 @@ import ScanSnipProtocol
     func wrote(_ scanner: FakeIX1500) throws -> SSNR.ProfileList {
         let json = try #require(scanner.profileWrites.last)
         return try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(json))
+    }
+
+    @Test func addsAndRenamesTheUserThenWritesTheBoundedTileOnStandby() async throws {
+        let scanner = FakeIX1500(status: FakeIX1500.status(chosen: Self.home),
+                                 profileList: Self.list(chosen: Self.home, userName: nil))
+        var identity = Self.identity
+        identity.name = "ChockaDocs - Alex's MacBook Air"
+        let initial = IX1500Scanner(transport: scanner, configuration: .init(identity: identity, profiles: [Self.tile]))
+        #expect(try await initial.addUser() == .added)
+        let added = try wrote(scanner)
+        #expect(added.users?.users.map(\.name) == ["Home Mac", "ChockaDocs - Alexs MacBook Ai"])
+        #expect(added.users?.users.last?.hostID == Self.hex(Self.ours))
+        #expect(added.profiles.isEmpty)
+
+        identity.name = "  Alex’s    Desk  "
+        var tile = Self.tile
+        tile.name = "Alex‘s \(String(repeating: "x", count: 26)) (2)"
+        let renamed = IX1500Scanner(transport: scanner, configuration: .init(identity: identity, profiles: [tile]))
+        #expect(try await renamed.updateUser() == .updated)
+        #expect(try wrote(scanner).users?.users.map(\.name) == ["Home Mac", "Alexs Desk"])
+        scanner.choose(Self.ours, profileList: Self.list(chosen: Self.ours, userName: "Alexs Desk"))
+
+        let log = Log()
+        let task = watch(renamed, into: log)
+        #expect(try await eventually { await log.events.contains("chosen") })
+        task.cancel()
+        await renamed.waitUntilIdle()
+        let written = try wrote(scanner)
+        #expect(written.profiles.map(\.name) == ["Alexs " + String(repeating: "x", count: 19) + " (2)"])
+        #expect(written.profiles.map(\.userName) == ["Alexs Desk"])
+        #expect(written.profiles.map(\.userID) == [identity.userID])
+        #expect(written.profiles.map(\.id) == [tile.id])
+        #expect(try await renamed.updateUser() == .unchanged)
+        #expect(scanner.profileWrites.count == 3)
     }
 
     @Test func anotherUserChosenAtTheStartIsReported() async throws {

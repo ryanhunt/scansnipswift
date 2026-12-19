@@ -28,8 +28,10 @@ public actor IX1500Scanner {
         public var userID: String
         /// The UDP port the scanner sends the Scan notice to.
         public var hostPort: UInt16
-        /// The user's name on the touch panel.
-        public var name: String
+        /// The user's name on the touch panel, normalised to fit the panel.
+        public var name: String {
+            didSet { name = SSNR.panelName(name) }
+        }
         /// The user's colour on the touch panel, for its icon and for every tile without its own: one of
         /// `SSNR.userColorIDs` (1 blue, ScanSnap Home's; 2 red; 3 yellow-orange; 4 green; 5 teal; 6 royal blue;
         /// 7 purple; 8 pink).
@@ -49,7 +51,7 @@ public actor IX1500Scanner {
             self.mac = mac
             self.userID = userID
             self.hostPort = hostPort
-            self.name = name
+            self.name = SSNR.panelName(name)
             self.colorID = colorID
         }
 
@@ -70,7 +72,7 @@ public actor IX1500Scanner {
             self.mac = mac
             userID = try container.decode(String.self, forKey: .userID)
             hostPort = try container.decode(UInt16.self, forKey: .hostPort)
-            name = try container.decode(String.self, forKey: .name)
+            name = SSNR.panelName(try container.decode(String.self, forKey: .name))
             colorID = try container.decodeIfPresent(Int.self, forKey: .colorID) ?? 1
         }
 

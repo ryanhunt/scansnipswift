@@ -635,6 +635,67 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         SSNR.differs(try decode(list), hostID: hostID, userID: userID, userName: name, colorID: colorID, profiles: tiles)
     }
 
+    @Test(arguments: [
+        ("ChockaDocs - Alex's MacBook Air", "ChockaDocs - Alexs MacBook Ai"),
+        ("ChockaDocs - Alex’s MacBook Air", "ChockaDocs - Alexs MacBook Ai"),
+        ("  Alex‘s\t  Desk\n", "Alexs Desk"),
+        (String(repeating: "a", count: 29), String(repeating: "a", count: 29)),
+        (String(repeating: "a", count: 30), String(repeating: "a", count: 29)),
+        (String(repeating: "a", count: 31), String(repeating: "a", count: 29)),
+        (String(repeating: "a", count: 300), String(repeating: "a", count: 29)),
+        ("", "ScanSnip"),
+        ("  '‘’ʼ＇  ", "ScanSnip"),
+        ("  Cafe\u{301} d’aujourd’hui  📄 ", "Café daujourdhui 📄"),
+        (String(repeating: "📄", count: 15), String(repeating: "📄", count: 7)),
+    ]) func namesInTheWriteAndReadback(input: String, expected: String) throws {
+        var profile = tile
+        profile.name = input
+        let body = ours([profile], userName: input)
+        let list = try decode(body)
+        #expect(list.users?.users.first?.name == expected)
+        #expect(list.profiles.map(\.name) == [expected])
+        #expect(list.profiles.map(\.userName) == [expected])
+        #expect(list.profiles.map(\.id) == [tile.id])
+        #expect(list.profiles.map(\.userID) == [userID])
+        #expect(try !differs(body, name: input, [profile]))
+    }
+
+    @Test func collisionSuffixesAndExistingTagsFitAfterTruncation() throws {
+        let base = String(repeating: "a", count: 29)
+        let shortBase = String(repeating: "a", count: 25)
+        var first = tile
+        first.name = base + " first"
+        let second = SSNR.PanelProfile(id: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBB02", name: base + " second", iconID: 84)
+        let tagged = SSNR.PanelProfile(id: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBB03", name: base + " (2)", iconID: 84)
+        let tiles = [first, second, tagged]
+        let body = ours(tiles, userName: base + " [A1]")
+        let list = try decode(body)
+        #expect(list.users?.users.first?.name == String(repeating: "a", count: 24) + " [A1]")
+        #expect(list.profiles.map(\.name) == [base, shortBase + " (3)", shortBase + " (2)"])
+        #expect(list.profiles.map(\.id) == tiles.map(\.id))
+        #expect(try !differs(body, name: base + " [A1]", Array(tiles.reversed())))
+    }
+
+    @Test func aUserNameCollisionTagsOurUserAndOnlyOurTileOwner() throws {
+        let base = String(repeating: "a", count: 29)
+        let tagged = String(repeating: "a", count: 25) + " (2)"
+        let current = Array("""
+            {"conn_user":{"select":{"id":"\(hostID)"},"users":[
+                {"name":"\(base)","host_id":"02aabbccddee0000"},
+                {"name":"Other’s Mac","host_id":"02aabbccddef0000"}]},
+             "profiles":[{"prof_id":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA01","prof_name":"Other’s tile",
+               "user_id":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","user_name":"Other’s Mac"}]}
+            """.utf8)
+        let body = try #require(SSNR.mergedProfileList(current, adding: ours([tile], userName: base + " long"),
+                                                       userID: userID, replacingProfiles: true))
+        let list = try decode(body)
+        #expect(list.users?.users.map(\.name) == [base, "Other’s Mac", tagged])
+        #expect(list.users?.users.last?.hostID == hostID)
+        #expect(list.profiles.map(\.name) == ["Other’s tile", "Tile"])
+        #expect(list.profiles.map(\.userName) == ["Other’s Mac", tagged])
+        #expect(try !differs(body, name: base + " long", [tile]))
+    }
+
     @Test func theSameUserAndTilesNeedNoWrite() throws {
         #expect(try !differs(scanner([tile]), [tile]))
         #expect(try !differs(scanner([tile]), nil))
