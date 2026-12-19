@@ -139,6 +139,7 @@ final class Counter: @unchecked Sendable {
 /// bytes; RECEIVE DIAGNOSTIC replies (the Wi-Fi setup, which holds the scanner's secrets) and image data do not.
 struct TracingSCSIChannel: SCSIChannel {
     let base: any SCSIChannel
+    var connectedModel: ScanSnapModel? { base.connectedModel }
     let start = Date()
 
     func run(_ cdb: [UInt8], output: [UInt8], inputLength: Int, timeout: Duration) async throws -> SCSIResult {

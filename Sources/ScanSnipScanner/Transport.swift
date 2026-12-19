@@ -12,6 +12,8 @@ public protocol VENSStream: Sendable {
 public protocol VENSDatagramSocket: Sendable {
     /// This host's IPv4 address on the route to the scanner (sent in probes and the registration).
     var localIPv4: [UInt8] { get }
+    /// The connected peer, for scanners whose discovery packet omits its own address.
+    var remoteIPv4: [UInt8]? { get }
     /// The local UDP port, which the scanner answers.
     var localPort: UInt16 { get }
     func send(_ bytes: [UInt8]) async throws
@@ -19,6 +21,10 @@ public protocol VENSDatagramSocket: Sendable {
     /// the socket is closed (by `close()` or a network error), so callers can tell that from silence.
     func receive(timeout: Duration) async throws -> [UInt8]?
     func close() async
+}
+
+extension VENSDatagramSocket {
+    public var remoteIPv4: [UInt8]? { nil }
 }
 
 /// A UDP socket bound to a port on this host, where the scanner sends its notices (the Scan button, the lid).

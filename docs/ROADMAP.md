@@ -9,10 +9,10 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 
 | | iX500 | iX100 | iX1500 |
 |---|---|---|---|
-| Wi-Fi, Mac | both sides at 150 and 300 dpi (2026-11-30, 12-01) | automatic, colour, grey, black and white; pages larger than one read (2026-11-27) | both sides at 300 dpi from its own panel tile (2026-12-06); discovery, firmware, page counts and the chosen panel user, unregistered (2026-12-06) |
+| Wi-Fi, Mac | both sides at 150 and 300 dpi (2026-11-30, 12-01) | automatic, colour, grey, black and white; pages larger than one read (2026-11-27) | [app-initiated mobile scan](PROTOCOL-iX1500-WiFi.md#app-initiated-mobile-scan-without-a-profile) with no profile or press, both sides at 300 dpi (2026-12-16), and from its own panel tile (2026-12-06); discovery, firmware, page counts and the chosen panel user, unregistered (2026-12-06); black and white made and cropped on the scanner, both sides at 300, 400 and 600 dpi, one-button mode (2026-12-12) |
 | Wi-Fi, iPhone and iPad | iPhone XR: both sides at 150, 300 and 600 dpi, three sheets in one job, in the background, the Scan button with a long page (2026-12-04) | scans, including in the background (2026-11-27 to 29) | iPhone, one-button mode: stacks of up to twenty sheets, a 752 mm receipt, in the background with a stop after the current sheet (2026-12-06); not run on the iPad (same code) or in the panel-user mode |
-| USB, Mac | both sides, 150 to 600 dpi, grey and black and white made on the device, nine sheets in one job (2026-11-30) | colour, grey and black and white at 150 dpi, and a scan after a halt and cancel with a sheet loaded (2026-11-30, rechecked on main) | the iX500's sequence: both sides at 150 and 300 dpi, three sheets in order (2026-12-06); 600 dpi, and grey and black and white made on the device at 150 dpi, three sheets each; a stop after the first sheet (halt and cancel, the next sheet left at the feed); a 752 mm receipt cut at 376 mm by `scan`, without a jam (2026-12-08) |
-| USB, iPad (driver) | both sides at 150 and 300 dpi (2026-11-30) | colour, grey, black and white at 150 dpi, colour at 300 and 600 dpi, three sheets in one job (2026-11-29) | three sheets at 300 dpi, both sides in order, through the driver's `159F` personality (iPad Pro M1, 2026-12-06); the panel from the demo app: its own user added and removed, taps on its tile scanned (2026-12-08) |
+| USB, Mac | both sides, 150 to 600 dpi, grey and black and white made on the device, nine sheets in one job (2026-11-30); cropped to the paper on the scanner at 150, 300 and 600 dpi, a stack of three and a Scan-button hold (2026-12-13) | colour, grey and black and white at 150 dpi, and a scan after a halt and cancel with a sheet loaded (2026-11-30, rechecked on main) | the iX500's sequence: both sides at 150 and 300 dpi, three sheets in order (2026-12-06); 600 dpi, and grey and black and white made on the device at 150 dpi, three sheets each; a stop after the first sheet (halt and cancel; with more sheets behind, each sheet ejected dragged in the next, so the end now loads and discharges them until the feeder is empty, 2026-12-09); a 752 mm receipt cut at 376 mm by `scan`, without a jam (2026-12-08) |
+| USB, iPad (driver) | both sides at 150 and 300 dpi (2026-11-30); 0.4.9 through a USB hub with the iX1500 also on it: info with the page count, both sides at 300 dpi (2026-12-13) | colour, grey, black and white at 150 dpi, colour at 300 and 600 dpi, three sheets in one job (2026-11-29) | three sheets at 300 dpi, both sides in order, through the driver's `159F` personality (iPad Pro M1, 2026-12-06); the panel from the demo app: its own user added and removed, taps on its tile scanned (2026-12-08); 0.4.9: info with the page count, and a sheet cropped to the paper at 300 dpi, both sides (2026-12-13) |
 | Scan button, Wi-Fi standby | button scans, long pages (500 mm), standing by again (2026-11-30 to 12-01) | button scans, in Cloud mode and on battery (2026-11-30 to 12-01); long receipts jam | Scan on its own tile, its tiles rewritten when its user is chosen (2026-12-06) |
 | Scan button, USB standby | Mac: a press and a hold (long-page window) scanned at 150 dpi, standing by again (2026-12-05) | not yet checked on hardware | taps and a hold on our own tile scanned at 150 dpi, standing by as a panel user (`Configuration.panelUser`, the Wi-Fi JSON calls through `SETUP PROF INFO` as ScanSnap Home sends them; 2026-12-08); a hold took a 752 mm receipt whole (the 863 mm window, cut to the image information's 4440 lines; 2026-12-08). From an iPad through the driver the same (2026-12-08). Without a panel user no press reaches the host |
 | Setup over USB | read; rejoin; join another network; DHCP or fixed address; pairing; power-off (2026-11-30 to 12-03) | read and rejoin (2026-11-30) | reads, as on the iX500 (Wi-Fi setup version 03.03, host table, MAC, power-off; 2026-12-06); panel users read, added, renamed and removed (2026-12-08); the other writes refused, none tried |
@@ -148,7 +148,8 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
   user (renames and removes it too), rewrites its tiles whenever that user is chosen and scans both sides from them,
   long pages included (always `PageSize.longPage`, cut to the sheet); or holds the panel with one Scan button as the
   ScanSnap iOS app does (`Configuration.Mode.scanButton`), which ran from an iPhone in the background, twenty-sheet
-  stacks and a 752 mm receipt included. See `docs/PROTOCOL-iX1500-WiFi.md`.
+  stacks and a 752 mm receipt included. `standby(onHold:)` names the settings for a held tile (simulated only). See
+  `docs/PROTOCOL-iX1500-WiFi.md`.
 - **iX1500 over USB [HW]** (`04C5:159F`, firmware AB00): `USBScanner` scans it with the iX500's sequence, both sides
   and three sheets in order, on a Mac (150 and 300 dpi) and through the driver on an iPad (300 dpi; 2026-12-06; it
   picks the next sheet early, so the last feed is sent once more), and reads its setup. Its Scan button needs a panel user: from
@@ -176,15 +177,18 @@ In rough order of what an app needs most.
    its power-off and Wi-Fi setup over Wi-Fi, which need a capture of ScanSnap Home (the iX500's `E6` read closed the
    connection). Over USB: why Scan turns active for another user while our standby holds the panel (seen on the
    iPad), and what a tap there does; whether the sheet a stop leaves at the feed scans normally
-   next; and a sheet over 863 mm (Home's long-page window is about 3 m).
+   next; and a sheet over 863 mm (Home's long-page window is about 3 m). Over Wi-Fi, black and white made on the
+   scanner (checked on one sheet from a Mac at 300, 400 and 600 dpi, 2026-12-12): a stack, a sheet over 373 mm, and
+   an iPhone.
 2. **Shipping on iOS:**
    - whether a TestFlight or App Store build can broadcast without the multicast entitlement. Apple documents
      that it cannot (Apple DTS: "sending or receiving multicast or broadcast traffic requires the multicast
      entitlement", enforced for BSD sockets since iOS 16), yet a development build on iOS 27.2.1 could. Request
      the entitlement before shipping broadcast discovery; the remembered address and the one-by-one probe work
      without it;
-   - Apple's DriverKit USB Transport grant for vendor ID `0x04C5`, which TestFlight and the App Store need for the
-     iPad driver; expect Apple to ask for PFU's authorisation;
+   - Apple's DriverKit USB Transport grant for vendor IDs `0x04C5` and `0x05CA`, which TestFlight and the App Store need for the
+     iPad driver (Apple staff say a third-party vendor ID normally needs no authorisation from its maker; not yet
+     requested). Ask for macOS in the same request (docs/plans/macos-driver-extension.md);
    - CI building the demo app.
 3. **The scanner's remaining settings [HW]**, each from a capture already taken (docs/PROTOCOL-iX500-WiFi.md, "ScanSnap
    Home's Wi-Fi tool over USB"), never by trying opcodes:
@@ -197,7 +201,8 @@ In rough order of what an app needs most.
      own access point); `0x40` on the iX500; an iPhone setting up an iX100 through its own network, iOS having no USB;
    - consumable counters: over USB, `READ COUNT` is the total then the roller set twice (iX1500, 2026-12-07; layout in
      docs/PROTOCOL-iX1500-WiFi.md, "What the panel shows, read over USB"); whether `D9` over Wi-Fi has the same three
-     (not checked), and the same reads on the iX500 and iX100.
+     (not checked). `USBScanner.readInfo().pageCount` reads it on the iX500 and iX1500 (checked from a Mac, 2026-12-12); the iX100 over USB
+     is not asked, no capture having shown Home sending it there.
 4. **The Scan button, what is left [HW]:** the iX100 with long paper (a 37 cm+ receipt jammed with 3/80/01 for this
    package and the iOS app alike; a long sheet of ordinary paper not yet tried); over USB: the iX100, the iPad, a
    sheet over 14.86 in with a hold, and two status changes seen with no press (byte 2 bit 7, then byte 4 bit 7,
@@ -216,8 +221,8 @@ In rough order of what an app needs most.
      a reservation lasts without heartbeats. Record results in docs/PROTOCOL-iX500-WiFi.md ("Notes from
      scansnipswift").
 6. **Smaller items:**
-   - what ScanSnap Home sends to stop partway through an iX500 stack (we halt and cancel, which ejects the sheet
-     the scanner had started to pick);
+   - what ScanSnap Home sends to stop partway through an iX500 or iX1500 stack (we halt and cancel, which ejects the
+     sheet the scanner had started to pick; the iX1500 then drags the next in, so we eject the rest);
    - the scanners' own modes: the iX500's grey (its limits page claims it; Home never uses it) and the iX100's
      line art;
    - why the iX100 drops off the iPad's USB by itself (a powered hub? a USB log with `log collect --device`), and
@@ -232,26 +237,29 @@ In rough order of what an app needs most.
   single-sided output, blank-page detection, grey and black-and-white conversion, deskew and crop. These are
   host-side on the iX500 over USB: ScanSnap Home sends the same USB commands with blank-page removal on or off
   (2026-11-30). Over Wi-Fi both scanners can drop blank pages themselves (`removesBlankPages`).
+- **A DriverKit driver on macOS**, a third USB path beside IOUSBHost and IOUSBLib, only if Apple restricts IOUSBLib
+  in the sandbox or App Review rejects it: docs/plans/macos-driver-extension.md (reviewed plan, not built; its first
+  step is a hardware spike, a sandboxed app opening the driver).
 - **eSCL/AirScan bridge**, as ScanSnack does (ADR 0001 there), so other apps can scan through this package.
 
 ## Other models
 
-Not yet checked on hardware: each needs an owner to test it before the package claims support. Since 2026-12-06
-the package drives the first four from public information only, with warnings (`ScanSnapModel.hardwareCheck`
-`.untested`, `untestedWarning`; docs/DEVELOPER-GUIDE.md, "Models not yet checked on hardware"), and recognises the iX2400 and iX2500
-without driving them. USB IDs are vendor `04C5` unless noted, from SANE's model list and holgerkrupp/Scan; the
-families from those and from the names in ScanSnap Manager 7.2.70's files.
+**Not yet checked on hardware.** The package warns before using an experimental model
+(`ScanSnapModel.hardwareCheck`, `untestedWarning`). USB IDs are under `04C5` unless noted.
+Sources include SANE's model list, holgerkrupp/Scan, ScanSnap Manager 7.2.70 and ScanSnap Home 4.2.0.
 
 | Model | USB ID | USB commands | Wi-Fi | In the code, and what checking it would take |
 |---|---|---|---|---|
 | iX500 EE | `13F3` | Fujitsu SCSI, as the iX500 | none known | Driven with the iX500's USB path; a scan on one |
-| iX1600 | `1632` | Fujitsu SCSI | likely `ssNR`, as the iX1500: Ricoh's manuals set up its Wi-Fi with the iX1500's, and ScanSnap Manager treats them alike | Driven as the iX1500 over USB and Wi-Fi; checking both on one: the closest model, and the best next one to test |
-| iX1400 | `1630` | Fujitsu SCSI | none (no Wi-Fi, no panel) | Driven with the iX500's USB path; its Scan button over USB (no panel) may poll as the iX500's, not yet allowed |
-| iX1300 | `162C` | Fujitsu SCSI | unknown dialect, likely the iX100's branch: Ricoh's manuals set up its Wi-Fi with the iX100's, and it has no panel | Driven with the iX500's USB path (feeder only); not over Wi-Fi. A capture from an owner: its scan settings and its two paper paths (U-turn feeder, Return slot) are new |
-| S1500, S500/S510, fi-5110EOX | `11A2`, `10FE`/`1155`, `1096` | Fujitsu SCSI | none | The USB path; low priority |
+| iX1600 | `1632`, `05CA:03CB` | Fujitsu SCSI | likely `ssNR`, as the iX1500: Ricoh's manuals set up its Wi-Fi with the iX1500's, and ScanSnap Manager treats them alike | Driven as the iX1500 over USB and Wi-Fi; checking both on one: the closest model, and the best next one to test |
+| iX1400 | `1630`, `05CA:03CA` | Fujitsu SCSI | none (no Wi-Fi, no panel) | Driven with the iX500's USB path; its Scan button over USB (no panel) may poll as the iX500's, not yet allowed |
+| iX1300 | `162C`, `05CA:03C9` | Fujitsu SCSI | unknown dialect, likely the iX100's branch: Ricoh's manuals set up its Wi-Fi with the iX100's, and it has no panel | Driven with the iX500's USB path (feeder only); not over Wi-Fi. A capture from an owner: its scan settings and its two paper paths (U-turn feeder, Return slot) are new |
+| S1500, S510, S500 | `11A2`, `1155`/`116F`, `10FE`/`1135` | Fujitsu SCSI, SANE's sequence | none | Driven since 2026-12-09 with holgerkrupp/Scan's S1500 sequence (`USBSequence.s1500`; its author ran it on an S1500 and an S510M): uncompressed colour or grey, both sides in turns. A scan on one |
+| fi-5110EOX | `1096`, `10E6`, `10F2` | Fujitsu SCSI | none | Not driven: SANE centres its window itself (`CROP_ABSOLUTE`), not checked anywhere known |
 | S300, S1300, S1300i, S1100 | `1156`, `11ED`, `128D` | a different protocol that needs PFU's firmware uploaded by the computer | none | A separate driver and firmware we cannot ship: out of scope |
 | SV600 | `128E` | a camera with its own commands | none | Out of scope |
-| iX2400, iX2500 | `05CA:03E3` (iX2400, Ricoh's vendor ID) | unknown; USB-C | iX2500 only, unknown: Wi-Fi 6 and Bluetooth 5.2 for setup; the iX2400 is USB only | Recognised, refused (`supportsUSB` false, Wi-Fi `.undocumented`); a new generation: out of scope for now |
+| iX110 (provisional) | `05CA:03C8` | iX100 family | Experimental VENS | Simplex USB and iX100 Wi-Fi jobs on a VENS reply. Check the product name, sheet sensor and image format |
+| iX2400, iX2500 | `05CA:03E3`, `05CA:031A` respectively | Home uses its iX1500 controller for both | USB only on the iX2400. The iX2500 firmware has an `ssNR` discovery configuration | Experimental duplex USB and iX2500 HTTPS scanning. See [ScanSnap Home and firmware findings](#scansnap-home-and-firmware-findings) |
 
 ScanSnap Manager's Wi-Fi framework names the iX1300, iX1500 and iX1600 next to the iX500 and iX100, and
 its interface version 0x0100 matches the iX1500 registration ScanSnack captured, so one family of protocols
@@ -269,8 +277,62 @@ a guess at the families, not proof. The iX2500 adds Bluetooth and Wi-Fi 6
 the iX1300, iX1600 or iX2500 was found; SANE's `fujitsu` backend (GPL: facts only) and VueScan cover the iX
 models over USB only.
 
+### ScanSnap Home and firmware findings
+
+Static inspection on 2026-12-16, **not yet checked on hardware**. The Mac installation of ScanSnap Home 4.2.0
+included iX2500 firmware 0V00. There was no iX2400 image in its bundled firmware directory.
+
+**USB on both models.** In Home's `Helpers/SshResident.app` (arm64), `SSScanController.getProductIDWithHardwareType:`
+maps types `33` and `34` (hex) to products `031A` and `03E3`. [VueScan's iX2500 listing](https://www.hamrick.com/vuescan/ricoh_scansnap_ix2500.html)
+independently gives `05CA:031A`. The important evidence for reusing code is the product dispatch:
+
+- Both products and the iX1500 (`159F`) converge at `0x10009a414` and construct `SSDevCtliX1500` at
+  `0x10009a670`. Home passes the product ID to the controller, so it can still vary individual commands.
+- In `SSDevCtlS2500::DoSetWindowInfo` they share the branch to the S500 window routine at `0x100157804`.
+  In `DoGetImageData` they share the branch to `0x10015f278`. These are addresses in this build only.
+  Further checks of the window builder and batch calls found 96-byte descriptors, different mode
+  pages and a 24-byte batch page. The package uses those on both products. Endpoint addresses,
+  early pickup and the complete feed sequence still need a hardware check.
+
+**iX2500 Wi-Fi.** In `/Library/Application Support/PFU/ScanSnap/Home/BundledFrim/iX2500_0V00.bin`,
+the SquashFS at offset `0x1905C00` contains `work_tmp/scanner/transport_layer/{common,search_if,notification_if}_initializer.json`.
+The configured keycode is 1936936530 (`0x73734E52`, ASCII `ssNR` in network order). Search uses 52217,
+notifications 53220, RTOS 53218 and Linux 53219. The configured supported function versions span
+`0x1000…0x1FFF`. The firmware's `usr/local/scanner/new_arch/scanner_search_if` compares the incoming
+keycode against the configuration and passes **164 bytes** to `create_search_res` (call at `0xd714`).
+The iX1500 replies with 144. The files give defaults. A running scanner could override them.
+
+**What the package implements.** Home's `SsSvcPCWIFITelSearchScanner` and the firmware reply builder
+agree on the name at 40, model at 104 and 20-byte extension at 144. The package sends
+[Home's three probes](PROTOCOL-iX1500-WiFi.md), accepts `ssNR` or `V2ss` for the iX2500, and uses
+the UDP sender if the embedded IPv4 is zero. It decodes reserve mode (big-endian at 144), profile flags
+(146) and the single/cloud mode bits (37). It skips the separate serial and selected host ID fields.
+The matching probe on a running scanner is still unknown.
+
+For Wi-Fi, Home constructs `SSDevCtlIris` for product `031A` at `0x10009c54c`. Its `SSNetworkComFrwk`
+and the firmware's `libweb_api` identify a separate HTTPS API. The firmware's TLS configuration uses port
+443. The client implements sessionless info and status requests and an opt-in HTTPS session for a
+300 dpi colour duplex job. See the [wire format and evidence](PROTOCOL-iX2500-WiFi.md) and
+[developer guide](DEVELOPER-GUIDE.md#experimental-ix2500-wi-fi). The scanner's certificate, device-code
+requirements, use without a profile and actual image replies need checking on hardware.
+
+**Other models.** Home's `SSScanController.getDeviceType:` at `0x1000ad628` maps `03C8…03CB`
+to the same hardware types as `13F4`, `162C`, `1630`, `1632`, respectively. The Ricoh vendor
+assignment is inferred from Home's USB matching and needs confirmation. Home distinguishes iX110 and
+iX100 by serial prefix. [Ricoh describes the iX110 as an iX100 successor](https://www.pfu-us.ricoh.com/about-us/press-releases/2026/11/pfu-america-inc-introduces-scansnap-ix110-mobile-scanner).
+Ricoh confirms that USB-C replaces Micro-B. The package groups `05CA:03C8` under the untested
+iX110 entry, even when INQUIRY says iX100. An iX110 announcement must use VENS before the client
+will try the iX100 Wi-Fi job and button sequence. Identical internals have not been established.
+The iX1300 0M00 JP and iX100-1 BF00 firmware both contain `VENS`, `SAV2` and `ssNR` constants
+in `appssad`. Home has a separate `ReserveDevice_iX1300` routine. Those shared constants alone
+cannot establish a compatible registration or scan. The SV600 and fi-5110EOX use separate controllers.
+
+**Hardware checks still needed.** Confirm the vendor/product pair, interface and bulk endpoints first.
+Try a single blank sheet, then check both sides, edge cropping, end of job and cancellation. For Wi-Fi
+report the reply tag, length and HTTP status only. Keep addresses, serials, host IDs, scans and full
+responses private.
+
 ## Out of scope
 
-- Models the maintainer cannot test, unless someone who owns one contributes and tests the support (see
-  "Other models").
+- Claiming hardware support for models nobody has tested with the package.
 - OCR, PDF building, naming and cloud upload: app concerns.

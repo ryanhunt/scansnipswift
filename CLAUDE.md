@@ -52,12 +52,14 @@ Tools/scansnip/.build/debug/scansnip usb rename <name> | --factory   # the name 
 Tools/scansnip/.build/debug/scansnip [usb] power-off [--set 1h|2h|4h|8h|never]   # iX500 automatic power-off, Wi-Fi or USB (--set is a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb listen --model ix500 [--scan]   # stand by for the Scan button over USB, print status changes
 Tools/scansnip/.build/debug/scansnip usb mac                 # the scanner's Wi-Fi MAC over USB (no writes), then find it on Wi-Fi
+Tools/scansnip/.build/debug/scansnip usb cloud-off           # iX100: turn ScanSnap Cloud mode off for good (runs erase_token; a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb panel [--identity <file>]          # iX1500: the panel's users and tiles over USB (no writes)
 Tools/scansnip/.build/debug/scansnip usb panel --add-user --identity <file> # iX1500: add our panel user over USB (a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb panel --update-user --identity <file> [--name <n>] [--color <id>] # iX1500: its name, colour, tile (a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb panel --remove-user --identity <file> # iX1500: remove it, another user chosen (a write; ask first)
 Tools/scansnip/.build/debug/scansnip usb listen --identity <file> --scan    # iX1500: stand by as that user, scan from its tile (writes its tiles; ask first)
 Tools/scansnip/.build/debug/scansnip usb recover             # drop what a killed session left queued, then identify (no writes)
+Tools/scansnip/.build/debug/scansnip usb --transport iousblib        # any usb command: auto (default), iousbhost or iousblib
 Tools/scansnip/.build/debug/scansnip decode-usb captures/<file>.pcapng   # commands in a USB capture
 cd Examples/ScanSnipDemo && xcodegen generate && xcodebuild -project ScanSnipDemo.xcodeproj -target ScanSnipUSBDriver -sdk driverkit build CODE_SIGNING_ALLOWED=NO   # the iPad driver, unsigned
 ```
@@ -75,21 +77,23 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 |---|---|
 | `Sources/ScanSnipProtocol/VENS*.swift` | iX500 Wi-Fi wire format, no I/O: framing, discovery and notices, registration, SCSI-tunnel commands and scan parameters |
 | `Sources/ScanSnipProtocol/SCSISense.swift` | Sense data and paper problems, shared by USB and Wi-Fi |
-| `Sources/ScanSnipProtocol/ScanSnapModel.swift` | The models this package knows: USB IDs, duplex, touch panel, Wi-Fi protocol (`.vens`, `.ssnr` or `.undocumented`), `usbSequence` (`ScanSnapModel.usb` lists the USB ones), `hardwareCheck` (`checked` lists the three run on hardware; the rest are untested, with `untestedWarning`) |
+| `Sources/ScanSnipProtocol/ScanSnapModel.swift` | The models this package knows: USB IDs, duplex, touch panel, Wi-Fi protocol (`.vens`, `.ssnr` or `.undocumented`), `usbSequence` (`.duplexJPEG`, `.iX100` or `.s1500`; `ScanSnapModel.usb` lists the USB ones), `hardwareCheck` (`checked` lists the three run on hardware; the rest are untested, with `untestedWarning`) |
 | `Sources/ScanSnipProtocol/VENSiX100.swift` | iX100 scan settings, the sheet-loaded bit, joining multi-read pages |
-| `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs, window data (colour or grey) and the limits page (`VitalProductData`) |
+| `Sources/ScanSnipProtocol/FujitsuUSB.swift` | USB wire format: the 31-byte command block, status packet, scan CDBs, window data (colour or grey) and the limits page (`VitalProductData`); the page counters (`READ COUNT`, `PageCount`) are in `FujitsuUSBPageCount.swift` |
+| `Sources/ScanSnipProtocol/FujitsuUSBS1500.swift` | The S1500, S510 and S500's USB scan (`FujitsuUSB.S1500`), from holgerkrupp/Scan's S1500 transcripts: a window per side, the 1024-entry gamma, the read-image control, 32 KiB reads, colour layouts; not checked on hardware |
 | `Sources/ScanSnipProtocol/FujitsuUSBiX500.swift` | The iX500's USB scan as ScanSnap Home sends it: both sides, JPEG tables, side reads, page size, fixing the JPEG's height |
 | `Sources/ScanSnipProtocol/VENSPowerOff.swift` | Automatic power-off: `E6` over Wi-Fi, `GET`/`SET POWOFF TIME ` over USB, the values Home writes |
 | `Sources/ScanSnipProtocol/VENSWiFiTool.swift` | Control command `0x40`: the same setup reads over Wi-Fi (iX100), request and reply framing |
-| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The Wi-Fi setup session over USB (`SETUP NET CMD`, iX500 and iX100): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, the join (`0x1006`, its result code), the address (`0x1003`, DHCP or fixed) and the name (`0x1002` with the port write `0x100A`), the scanner's Wi-Fi MAC in the network state; `USBScanner.readNetworkSetup`, `readWiFiMACAddress`, `reapplyNetwork`, `joinNetwork`, `setAddressing` and `rename` send it |
-| `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
+| `Sources/ScanSnipProtocol/NetworkSetup.swift` | The Wi-Fi setup session over USB (`SETUP NET CMD`, iX500 and iX100): read requests, the reply header, the network list, the settings INI, decoding and encoding its secrets, the join (`0x1006`, its result code), the address (`0x1003`, DHCP or fixed) and the name (`0x1002` with the port write `0x100A`), the scanner's Wi-Fi MAC in the network state; the iX100's ScanSnap Cloud sign-out (`0xF001`, `0xF003` with `erase_token`'s path only); `USBScanner.readNetworkSetup`, `readWiFiMACAddress`, `reapplyNetwork`, `joinNetwork`, `setAddressing`, `rename` and `turnOffCloudMode` send it |
+| `Sources/ScanSnipUSB/` | The USB client: `SCSIChannel`, `BulkCommand` (the framing every channel shares), `IOUSBHostChannel` (macOS, unsandboxed), `IOUSBLibChannel` (macOS, sandboxed or not), `USBChannel` (`USBTransport`: `open()` picks one, `connected()`, the shared registry walk), `DriverKitChannel` (iPadOS), the `USBScanner` actor |
+| `Sources/CScanSnipIOUSBLib/` | macOS only: C calls into IOKit's IOUSBLib plug-in (`IOUSBInterfaceInterface300`: open, bulk pipes, `ReadPipeTO`/`WritePipeTO`, stall clears) for `IOUSBLibChannel`; COM-style C that Swift cannot call cleanly |
 | `Sources/CScanSnipDriverKit/` | C client for the iPadOS driver (IOKit has no Swift module on iOS) and the selector contract the driver includes |
 | `Drivers/ScanSnipUSBDriver/` | The DriverKit driver extension for M-series iPads (C++ `.iig`/`.cpp`, personality, entitlements, Settings bundle); built and embedded by the demo's `ScanSnipDemoUSB` target |
 | `Sources/ScanSnipMetadata/` | Optional `ScanProvenance`: scan information into JPEG/PNG/TIFF without re-encoding (ImageIO), and into a `PDFDocument`'s info; the page initialisers are in `ScanSnipScanner` and `ScanSnipUSB`. Same shape as phastphotoswift's |
 | `Sources/ScanSnipHomeImages/` | macOS only: model pictures from the user's installed ScanSnap Home (asset names `icn_<model>_s` and `<model>` in its `Assets.car`, and `SshResident.app`'s `<model>.png`, as of Home 4.2). Never copy them into the repo: they are PFU's |
 | `Sources/ScanSnipCapture/` | Tooling: reads USB captures (pcap/pcapng, USBPcap or usbmon) and rebuilds the commands; `scansnip decode-usb`, docs/CAPTURING-USB.md |
 | `Sources/ScanSnipScanner/` | The Wi-Fi client: transport protocols, Network.framework transport, discovery (`ScannerDiscovery`, BSD-socket `BroadcastBrowser`), the `WiFiScanner` actor |
-| `Tests/ScanSnipScannerTests/SimulatedScanner.swift` | An in-memory iX100 that keeps the rules learned on hardware; extend it when a new one is found |
+| `Sources/ScanSnipTesting/` | The `ScanSnipTesting` product, for apps' tests: `SimulatedScanner` (an in-memory iX100 or iX500 that keeps the rules learned on hardware; extend it when a new one is found) and `FakeIX1500`. Our tests reach their internals with `@testable import`; `Tests/ScanSnipTestingTests` uses only the public API |
 | `Tools/scansnip/` | A separate package: the command-line tool for checking against real scanners |
 | `Examples/ScanSnipDemo/` | A SwiftUI demo app (XcodeGen `project.yml`): `ScanSnipDemo` (Wi-Fi) and `ScanSnipDemoUSB` (iPad, driver embedded); team and bundle IDs only in the git-ignored `Config/Local.xcconfig` |
 | `docs/DEVELOPER-GUIDE.md` | The full API and each model's behaviour, for app developers and AI agents; the README is the short overview |
@@ -178,8 +182,9 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   (SET WINDOW, OBJECT POSITION, READ, etc.) inside a 31-byte wrapper.
 - The iX500 always scans colour and both sides, as JPEGs. ScanSnack's notes say Wi-Fi pages arrive rotated by
   180°, but a slip loaded top edge first came upright over Wi-Fi and USB (2026-11-30); over Wi-Fi the scanner's
-  password is the settings file's `PwdCode`, and the JPEG already has the sheet's height. The image index is one
-  byte counting sides, so start a new job before 128 sheets (`VENS.maximumSheetsPerJob` is 120).
+  password is the settings file's `PwdCode`. The JPEG has the sheet's height at 300 dpi but the whole 373 mm window's at
+  600 dpi (5224 × 8808; 2026-12-12): `WiFiScanner` reads the image information after each sheet and cuts to its lines. Over Wi-Fi the iX500 crops to the paper with the iX1500's iOS-app block (`cropsToPaper`, on by default), in colour at 150, 200, 300 and 600 dpi at the automatic size, and as a long page below 600 dpi, a Scan-button hold included (checked 2026-12-13, firmware 0U00: a slip came back 1731 × 1202 of 2608 at 300 dpi; 609 and 642 of 1296 at 150, 843 and 819 of 1728 at 200; a long page and a hold 780 to 980 wide of 2608; three sheets in a job; 2414 and 2410 of 5216 at 600 dpi, one sheet and three; blank-page removal with the block at 300 dpi). **The iX1500 hung on the block at 600 dpi; the iX500 did not.** **A long page at 600 dpi jams the iX500** (2026-12-13, Home's block: the settings were taken, the strip fed, then sense 3/80/01): `WiFiScanner` refuses it, and a hold at 600 dpi scans a long page at 300 dpi. Over USB the iX500 crops too (below). Straight after USB runs one Wi-Fi registration was refused as busy (discovery state `02`); it cleared within a minute, as the USB cable was unplugged (cause not known).
+  The image index is one byte counting sides, so start a new job before 128 sheets (`VENS.maximumSheetsPerJob` is 120).
 - A feed that reports "feeder empty" (3/80/03) is also how a job ends: check the hopper bit in the hardware
   status before telling the user the feeder is empty.
 - End the job (`D6`) on a new connection once the scan connection is closed; it is not answered before.
@@ -201,6 +206,13 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   Home sends on quitting, starts it again. `USBScanner` ends it before a scan and restarts it after. `END WAITING
   SCAN` alone looked like a fix and was not. The iX100 sends USB lines top edge first
   (no rotation) with samples inverted.
+- **iX100 in Cloud mode: a USB scan just after power-on can fail** (2026-12-12): page `2C` `05` answered 3/80/33, or the
+  wait ended and the first image read overran (`0xe00002e8`) and hung the scanner until restarted with its cable
+  unplugged. The same sequence worked minutes later, with the sheet loaded first too, so neither the sheet nor the
+  order of the writes is the cause (it looked like a library bug; it was not). The fix is to turn Cloud mode off:
+  `USBScanner.turnOffCloudMode()` (`scansnip usb cloud-off`) runs ScanSnap Home's `erase_token` (`SETUP NET CMD`
+  `0xF001` 1, `0xF003` with that path only, `0xF001` 0); after a power cycle the button stayed blue, byte 16 `80`, and
+  hardware status byte 6 went from `20` to `00`. Page `2C` `07` then starts no wait (GOOD, byte 16 stayed `80`); only PFU's apps turn it back on.
 - **iX500 over USB** (checked 2026-11-30, firmware 0U00): `04C5:132B`, one vendor-class interface with no driver
   attached, USB 3 on the Mac. INQUIRY, the limits page and hardware status answer as on the iX100. The feeder
   sensor is hardware status byte 3 bit 7 (set while empty, as over Wi-Fi); the iX100's byte 2 "loaded" bit
@@ -230,12 +242,28 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   sheet while it reads one; a scan that stopped without ending the job was followed by a jam on the next scan (Scan
   button flashing orange; open the ADF, remove it, power-cycle). Halt and cancel instead, which ejects the sheet
   unscanned. A slip put back by hand once answered 3/80/03 (no paper): press it in firmly.
+- **IOUSBHost is refused in the App Sandbox; IOUSBLib is not** (macOS 27.2, iX1500, 2026-12-12): a process with
+  `com.apple.security.app-sandbox` and `com.apple.security.device.usb` gets `kIOReturnNotPermitted` (`0xE00002E2`) from
+  `IOServiceOpen` inside `IOUSBHostInterface(__ioService:)`, with no sandbox denial logged and nothing else holding the
+  interface, so it looked like a held scanner. The error the init throws carries `kIOReturnInternalError`
+  (`0xE00002C9`, `IOUSBHostErrorDomain`, nothing under it), not `0xE00002E2`: a fallback keyed to that code never fired
+  until the real error was read. IOUSBLib (`IOCreatePlugInInterfaceForService` with `kIOUSBInterfaceUserClientTypeID`,
+  `IOUSBInterfaceInterface300`, `USBInterfaceOpen`, `ReadPipeTO`/`WritePipeTO`) opens it and scans, sandboxed and not
+  (iX1500 and iX500: info, page count, MAC and a two-sided scan from a sandboxed `.app`; iX100: info and MAC).
+  `USBChannel.open()` picks `IOUSBLibChannel` when sandboxed (or on that refusal) and `IOUSBHostChannel` otherwise;
+  keep both. A bare CLI signed with app-sandbox dies with SIGTRAP at launch: test sandboxed code from an `.app`, and
+  have that app delete its own output (its container is closed to other processes).
+- **A Wi-Fi holder blocks USB feeds with 3/80/33** (iX500, 2026-12-12): while ChockaDocs's agent held it with a mobile
+  registration (discovery state `03`, holder this Mac), every USB feed answered 3/80/33, which reads like an iX100's
+  cloud wait. Check discovery's holder before blaming USB. The iX100's own 3/80/33 that day was its cloud wait just
+  after power-on (next bullet), the same over both transports.
 - **ScanSnap Home's helper `SshResident` holds the USB interface** from login; quit ScanSnap Home rather than
   killing it (killing it while it held the scanner left the iX100 answering nothing until power-cycled, as
   did a run aborted mid-command). An iX100 asleep drops off USB entirely; the first command after waking can
   fail once.
 - **iPadOS USB goes through our driver extension** (checked 2026-11-29 on the iX100 and 2026-11-30 on the iX500, iPad
-  Pro M1, iPadOS 27.2.1; one personality per model in the driver's `Info.plist`): the
+  Pro M1, iPadOS 27.2.1; one personality per model in the driver's `Info.plist`; 0.4.9 through a USB hub with two scanners
+  on it, 2026-12-13: `DriverKitChannel.open()` takes the first the driver lists, so plug in only the one to use): the
   `ScanSnipDemoUSB` app embeds `Drivers/ScanSnipUSBDriver`, the user turns it on in Settings > General > Drivers,
   and `DriverKitChannel` frames commands exactly as on the Mac. Only M-series iPads; never iPhone. Read
   `Drivers/ScanSnipUSBDriver/README.md` before changing the driver (buffers mapped read-only that crash it,
@@ -289,6 +317,13 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   `3A 2F 2B` (2026-12-08); `scan()` cuts a sheet over 376 mm (no jam), and a hold on the tile scans it whole. Another user
   chosen and back during `standby()` gets our tiles written again (3 s) and Scan works; after we let go our user shows
   greyed, "The device is not responding", as Home's does.
+- **The iX500 crops over USB with page `3C` `80 80 80 80`** (firmware 0U00, 2026-12-13): the iX1500's pages, overscan off
+  (never automatic width with it on). 150, 300 and 600 dpi, a three-sheet stack and a Scan-button hold (a long page) came
+  back cropped: 1206 × 1728 of 2608 at 300 dpi, **2434 of 5224 at 600 dpi** (the iX1500 crops only the length there). On by
+  default (`cropsToPaperOverUSB`); the tool's `usb scan --no-crop` turns it off. **It lost a sheet:** with the crop page,
+  the third of three sheets was fed and pushed out unscanned, twice. The status read `00 00 80 80` (byte 2 bit 7 a picked
+  sheet, byte 3 bit 7 the feeder sensor empty) and `USBScanner` took it as the end. `waitForSheet` now takes byte 2 bit 7 as
+  paper on every duplex JPEG model; test stacks of three each time. docs/PROTOCOL-iX500-WiFi.md.
 - **iX1500 over USB: Home drives the panel with the Wi-Fi JSON calls** (USB captures of Home for Windows,
   2026-12-07): each `0x41` sub (`0x0210` take the panel, `0x0100` read, `0x0110` write, `0x0200` which tile,
   `0x0410` let go) goes through `SETUP PROF INFO ` in five SEND/RECEIVE DIAGNOSTIC steps; the write needed no
@@ -301,9 +336,15 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   panel's user: a `0x0110` with `conn_user.select` changed was refused (0.2 s), so only the panel chooses.
 - **iX1500 over USB: it picks the next sheet while reading one** (iPad, 2026-12-06): after the second of three sheets
   the feeder bit read empty with byte 2 bit 7 set (`00 00 80 80`, a sheet already picked), and the feed that ends the
-  job pushed the third out unscanned; the panel then stayed on its scanning screen until a later scan ended cleanly.
+  job pushed the third out unscanned; the panel then stayed on its scanning screen until a later scan ended cleanly
+  (page `2C` `05` clears it, below).
   `USBScanner` takes byte 2 bit 7 as paper on the iX1500 and feeds once more before ending (3/80/03 means none). On a
   Mac the same stack had come through, by timing: test stacks of three or more on each host.
+  **Stopping early drags in the next sheet** (Mac, 2026-12-09): halt and cancel eject the picked sheet, as on the
+  iX500, but drag the next part-way in (a jam on the panel, byte 2 bit 7 still set). Discharge (`31 00`) alone moved
+  nothing; load (`31 01`) then discharge ejects it and drags in the next. `USBScanner` repeats that until byte 2
+  clears, so a stop empties the feeder unscanned. It looked like a jam until the sheets were labelled: label them.
+  Such an end left the panel on its scanning screen; MODE SELECT page `2C` `05` (Home's "job over") clears it (2026-12-10).
 - **iX1500: the scanner keeps only the chosen panel user's profiles** (2026-12-06). Choosing another user on the
   panel empties the list until that user's host writes its profiles, which needs the pairing registration (`0x11`
   flag 5, `0x0110`, flag 0; a plain write is refused). A tile written once is gone after the next switch; it looked
@@ -319,6 +360,12 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   pairing are only for a computer that wants several destinations.
 - **iX1500: start each job with `SSNR.startJob`** (`D5` byte 3 = 1, as the iOS app; 2026-12-06): with the iX500's `D5` the
   panel's sheet count runs on from scan to scan (since power-on), which looked like a bug in our sheet handling.
+- **iX1500: settings changed on the panel come with the tile** (2026-12-13): a tile changed there to simplex and
+  black and white gave `paper_handling` `single`, `color_mode` `monochrome` in the `0x0200` reply after Scan; the
+  scanner still scans what the host asks. Tile scans follow them (`SSNR.ScanSettings`, `followsPanelSettings`;
+  checked over Wi-Fi and USB the same day: front only, black and white). Written by us (`PanelProfile.scanSettings`)
+  the panel shows them: `normal`/`fine`/`superfine`/`excellent` are Normal/Better/Best/Excellent; a change made on the
+  panel lasts one scan, then the tile shows what we wrote.
 - **iX1500: a hold shows only from a tile** (2026-12-06): holding a tile's Scan 3 s (button turns yellow) gives `C2`
   byte 4 `21` then `20` after the notice, as on the iX500; a press `01`. The `20` stays until the next press (the
   light goes back to blue after the scan), so only the first read after the notice counts. In one-button mode a hold
@@ -328,6 +375,27 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   settings file's `GuiInformation` JSON. The panel's only counter reset is the roller set's, and nothing writes it
   back: never ask for a reset to map a counter. While a panel settings screen is open (`C2` byte 16 `d0`),
   `SETUP NET START` answers `80`.
+- **iX1500: it crops to the paper itself** (2026-12-09): over Wi-Fi with the iOS app's `D4` block
+  (`SSNR.croppingParameterBlock`), over USB with MODE SELECT page `3C` `80 80 80 80` (automatic width and length,
+  deskew, overscan off; `croppingModePages`); Home's blocks bring the whole width and Home crops on the computer.
+  `cropsToPaper` (on by default) on both paths. Automatic width with Home's overscan on (`80 80 00 C0`) hung the scanner
+  until power-cycled. Not checked on the iX500. Over USB at 600 dpi only the length is cut (the page size read gave the
+  window's width, 5224 pixels, twice; 300 dpi on the same sheet cropped; 2026-12-12).
+- **iX1500 over Wi-Fi at 600 dpi: no long page, no cropping** (2026-12-11): `D4` with the long page was refused
+  (05/26/00) with cropping on and off; the cropping block at the automatic size was taken, then the first read never
+  came and the scanner answered nothing until power-cycled. Home's block at the automatic size worked. The library
+  sends 600 dpi through `SSNR.wiFiParameters` (automatic size, uncropped) and holds a long page at 300 dpi. The first
+  refusal looked like the long window alone; only a run with each setting told them apart.
+  Byte 13 `00` and leaving out `E9` (as the iOS app) hung it the same way (2026-12-12): the iX1500 does not crop colour at
+  600 dpi; the app offers colour only up to 300.
+- **iX1500 black and white over Wi-Fi doubles the window's resolution** (2026-12-12): the iOS app's "B&W 600 dpi" sends a
+  300 dpi black-and-white window and gets a clean, cropped G4 TIFF at 600 dpi. A 600 dpi window gave a full-width TIFF
+  marked 1200 dpi with broken G4 data. The limits page (Wi-Fi and USB) says 600 dpi at most; ScanSnap's 1200 dpi
+  black and white is made in software. `ScanParameters.colorMode` `.blackAndWhite` takes the pages' resolution (300, 400,
+  600) and sends half (`SSNR.blackAndWhiteParameterBlock`, no `E9`); with byte 1 = 3 both sides came back cropped and at
+  the sheet's length at all three, long page too (2026-12-12).
+- **iX1500: a plugged-in USB cable hides the one-button screen** (2026-12-09): the Wi-Fi registration is accepted but
+  the panel stays on "The device is not responding" (`C2` byte 16 `80`) and Scan never arrives; unplug the cable.
 - **iX1500: long pages jam at the automatic size** (2026-12-06): a receipt over 373 mm stopped with sense 3/80/01, not
   cut as on the iX500, so `IX1500Scanner` always asks for `.longPage`. Its JPEGs then have the whole window's height
   (grey below) only for a long sheet; the image information after each sheet (the iX500's USB page size layout) gives

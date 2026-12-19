@@ -200,7 +200,7 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         #expect(list.version == 3)
         #expect(list.profiles == [SSNR.Profile(id: "0123456789ABCDEF0123456789ABCDEF", name: "ScanSnip",
                                                userID: "FEDCBA9876543210FEDCBA9876543210", userName: "ScanSnip",
-                                               iconID: 68, colorID: 2, displayOrder: 6)])
+                                               iconID: 68, colorID: 2, displayOrder: 6, scanInfo: [])])
     }
 
     @Test func truncatedReply() {
@@ -247,9 +247,198 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
 @Suite struct SSNRScanSettingsTests {
     /// ScanSnap Home's `D4` data for a scan from the iX1500's panel (colour, 300 dpi, automatic size), 2026-12-06.
     @Test func parameterBlockMatchesHome() {
-        #expect(SSNR.parameterBlock(VENS.ScanParameters()) == bytes("""
+        #expect(SSNR.homeParameterBlock(VENS.ScanParameters()) == bytes("""
             00030101d000c1808080908080000000000000000000000000000000000000300010012c012c05810d00000028d0000044dc040000000000000000000000000000000000000000000000000000000000
             """))
+    }
+
+    /// The default (colour, 300 dpi, automatic size, double-feed detection) has the scanner crop, worked out by hand
+    /// from the iOS app's block.
+    @Test func croppingBlockByHand() {
+        var expected = [UInt8](repeating: 0, count: 80)
+        expected.replaceSubrange(0..<14, with: [0, 3, 1, 1, 0xD0, 1, 0xC1, 0x80, 0x80, 0xC8, 0x80, 0x80, 0x80, 0])
+        expected[31] = 0x30
+        expected.replaceSubrange(32..<57, with: [0x00, 0x10, 0x01, 0x2C, 0x01, 0x2C, 5, 0x82, 0x0B, 0,
+                                                 0, 0, 0x28, 0xD0, 0, 0, 0x44, 0xDC, 4, 0, 0, 0, 1, 1, 1])
+        #expect(SSNR.croppingParameterBlock(VENS.ScanParameters()) == expected)
+        #expect(SSNR.parameterBlock(VENS.ScanParameters()) == expected)
+    }
+
+    /// The iX500 over Wi-Fi took the iX1500's cropping block at 300 dpi and the automatic size (2026-12-12): a slip came
+    /// back 922 pixels wide of the 2608-pixel window. It gets the same block, with only the resolution and the window's
+    /// height changed, at 150, 200 and 600 dpi (byte 13 is `80` at 600 dpi, as the block sets it) and as a long page
+    /// below 600 dpi. A long page at 600 dpi and a fixed size get Home's block. Worked out by hand:
+    /// `00 03 01 01 D0 01 C1 80 80 C8 80 80 80 00`, `30` at 31, then `00 10`, the resolution twice, `05 82 0B 00`,
+    /// width `28D0`, height (`44DC` automatic, `9F44` long page) and `04 00 00 00 01 01 01`.
+    @Test func theIX500Crops() {
+        // The window's width and height are u32s after `05 82 0B 00`: `00 00 28 D0`, then `00 00 44 DC` or `00 00 9F 44`.
+        func full(dpi: [UInt8], height: [UInt8], byte13: UInt8 = 0) -> [UInt8] {
+            var expected = [UInt8](repeating: 0, count: 80)
+            expected.replaceSubrange(0..<14, with: [0, 3, 1, 1, 0xD0, 1, 0xC1, 0x80, 0x80, 0xC8, 0x80, 0x80, 0x80, byte13])
+            expected[31] = 0x30
+            expected.replaceSubrange(32..<57, with: [0x00, 0x10] + dpi + dpi + [5, 0x82, 0x0B, 0, 0, 0, 0x28, 0xD0]
+                                     + height + [4, 0, 0, 0, 1, 1, 1])
+            return expected
+        }
+        let automatic: [UInt8] = [0, 0, 0x44, 0xDC], long: [UInt8] = [0, 0, 0x9F, 0x44]
+        #expect(VENS.iX500ParameterBlock(VENS.ScanParameters()) == full(dpi: [0x01, 0x2C], height: automatic))
+        #expect(VENS.iX500ParameterBlock(VENS.ScanParameters(resolution: 150))
+                == full(dpi: [0x00, 0x96], height: automatic))
+        #expect(VENS.iX500ParameterBlock(VENS.ScanParameters(resolution: 200))
+                == full(dpi: [0x00, 0xC8], height: automatic))
+        #expect(VENS.iX500ParameterBlock(VENS.ScanParameters(resolution: 600))
+                == full(dpi: [0x02, 0x58], height: automatic, byte13: 0x80))
+        #expect(VENS.iX500ParameterBlock(VENS.ScanParameters(pageSize: .longPage))
+                == full(dpi: [0x01, 0x2C], height: long))
+        #expect(VENS.iX500ParameterBlock(VENS.ScanParameters(resolution: 150, pageSize: .longPage))
+                == full(dpi: [0x00, 0x96], height: long))
+        // Home's block: cropping off, a fixed size, and a long page at 600 dpi.
+        let home = VENS.iX500ParameterBlock(VENS.ScanParameters(cropsToPaper: false))
+        #expect(Array(home[0..<14]) == [0, 3, 1, 1, 0xD0, 0, 0xC1, 0x80, 0x80, 0x80, 0x90, 0x80, 0x80, 0])
+        #expect(Array(home[38...40]) == [5, 0x81, 0])
+        #expect(home == VENS.parameterBlock(VENS.ScanParameters(cropsToPaper: false)))
+        for other in [VENS.ScanParameters(resolution: 600, pageSize: .longPage), .init(pageSize: .a4),
+                      .init(resolution: 150, pageSize: .a4), .init(resolution: 600, pageSize: .a4),
+                      .init(cropsToPaper: false), .init(resolution: 150, cropsToPaper: false),
+                      .init(resolution: 600, cropsToPaper: false)] {
+            #expect(!VENS.iX500CropsToPaper(other))
+            #expect(VENS.iX500ParameterBlock(other) == VENS.parameterBlock(other))
+            #expect(VENS.iX500ParameterBlock(other)[5] == 0)
+            #expect(VENS.iX500ParameterBlock(other)[9] == 0x80)
+        }
+    }
+
+    /// The ScanSnap iOS app's `D4` data for the iX1500 (200 dpi, automatic size and colour, 2026-12-06), whose
+    /// JPEGs came back cropped to the slip. Ours differs only in byte 7 and the grey window (automatic colour) and the
+    /// height (the app's `45A4`, ours `44DC` as in `E9`).
+    @Test func croppingBlockFollowsTheApp() {
+        let app = bytes("""
+            00030101d001c1c180c880808000000000000000000000000000000000000030\
+            001000c800c805820b00000028d0000045a4040000000101010000000000000000000000000000000000000000000000\
+            011000c800c802820b00000028d0000045a4040000000101010000000000000000000000000000000000000000000000
+            """)
+        #expect(app.count == 128)
+        let ours = SSNR.croppingParameterBlock(.init(resolution: 200))
+        #expect(ours.count == 80)
+        #expect(ours.indices.filter { ours[$0] != app[$0] } == [7, 48, 49])
+    }
+
+    @Test func croppingForAutomaticAndLongPageOnly() {
+        let long = SSNR.parameterBlock(.init(resolution: 150, pageSize: .longPage, detectsDoubleFeed: false))
+        #expect(Array(long[2...5]) == [1, 1, 0, 1])
+        #expect(Array(long[38...40]) == [5, 0x82, 0x0B])
+        #expect(Array(long[42..<50]) == [0, 0, 0x28, 0xD0, 0, 0, 0x9F, 0x44])
+        #expect(SSNR.parameterBlock(.init(pageSize: .a4)) == SSNR.homeParameterBlock(.init(pageSize: .a4)))
+        #expect(SSNR.parameterBlock(.init(pageSize: .a4))[5] == 0)
+        for size in [VENS.PageSize.automatic, .longPage] {
+            let whole = VENS.ScanParameters(pageSize: size, cropsToPaper: false)
+            #expect(SSNR.parameterBlock(whole) == SSNR.homeParameterBlock(whole))
+        }
+        #expect(VENS.ScanParameters().cropsToPaper)
+        let fine = SSNR.croppingParameterBlock(.init(resolution: 600, removesBlankPages: false))
+        #expect(Array(fine[8...13]) == [0x80, 0xC8, 0x80, 0x80, 0x80, 0x80])
+        #expect(SSNR.croppingParameterBlock(.init(resolution: 150, removesBlankPages: true))[8] == 0xE0)
+    }
+
+    /// At 600 dpi the cropping block hung the scanner (2026-12-11): Home's block goes instead, whatever `cropsToPaper`
+    /// says. Home's 600 dpi quality byte (40) is `0A`, the cropping block's `0B`.
+    @Test func noCroppingBlockAt600dpi() {
+        for size in [VENS.PageSize.automatic, .longPage] {
+            let fine = VENS.ScanParameters(resolution: 600, pageSize: size)
+            #expect(fine.cropsToPaper)
+            #expect(SSNR.parameterBlock(fine) == SSNR.homeParameterBlock(fine))
+            #expect(SSNR.parameterBlock(fine)[5] == 0)
+            #expect(Array(SSNR.parameterBlock(fine)[38...40]) == [5, 0x81, 0x0A])
+        }
+        #expect(SSNR.parameterBlock(.init(resolution: 300))[5] == 1)
+    }
+
+    /// At 600 dpi the iX1500 refused a long page (sense 05/26/00, cropping on and off) and hung with cropping
+    /// (2026-12-11), so it is sent the automatic size, uncropped. Other resolutions go as given.
+    @Test func wiFiParametersAt600dpi() {
+        let long = SSNR.wiFiParameters(.init(resolution: 600, pageSize: .longPage, detectsDoubleFeed: false))
+        #expect(long.resolution == 600)
+        #expect(long.pageSize == .automatic)
+        #expect(!long.cropsToPaper)
+        #expect(!long.detectsDoubleFeed)
+        #expect(SSNR.wiFiParameters(.init(resolution: 600, pageSize: .a4)).pageSize == .a4)
+        for dpi in [150, 200, 300] {
+            let given = VENS.ScanParameters(resolution: dpi, pageSize: .longPage)
+            let sent = SSNR.wiFiParameters(given)
+            #expect(sent.pageSize == .longPage)
+            #expect(sent.cropsToPaper)
+            #expect(SSNR.parameterBlock(sent) == SSNR.parameterBlock(given))
+        }
+    }
+
+    /// Black and white at 600 dpi (automatic size, double-feed detection): the cropping block's 32 bytes, then the
+    /// iX100 app's black-and-white window at 300 dpi, worked out by hand from the iOS app's capture (2026-12-12).
+    @Test func blackAndWhiteBlockByHand() {
+        var expected = [UInt8](repeating: 0, count: 80)
+        expected.replaceSubrange(0..<14, with: [0, 3, 1, 1, 0xD0, 1, 0xC1, 0x80, 0x80, 0xC8, 0x80, 0x80, 0x80, 0])
+        expected[31] = 0x30
+        expected.replaceSubrange(32..<61, with: [0x00, 0x40, 0x01, 0x2C, 0x01, 0x2C, 0, 0x03, 0, 0,
+                                                 0, 0, 0x28, 0xD0, 0, 0, 0x44, 0xDC, 4, 0, 0, 0, 1, 1, 1, 1, 0, 0, 6])
+        let best = VENS.ScanParameters(resolution: 600, colorMode: .blackAndWhite)
+        #expect(SSNR.blackAndWhiteParameterBlock(best) == expected)
+        #expect(SSNR.parameterBlock(best) == expected)
+    }
+
+    /// The ScanSnap iOS app's `D4` data for its Best black and white (300 dpi window, automatic size, 2026-12-12),
+    /// whose G4 TIFF came back at 600 dpi, cropped. Ours differs in byte 1 (both sides; the app's 1 reads the front only)
+    /// and the height (the app's `45A4`, ours `44DC`).
+    @Test func blackAndWhiteBlockFollowsTheApp() {
+        let app = bytes("""
+            00010101d001c18080c880808000000000000000000000000000000000000030\
+            0040012c012c00030000000028d0000045a4040000000101010100000600000000000000000000000000000000000000
+            """)
+        #expect(app.count == 80)
+        let ours = SSNR.parameterBlock(.init(resolution: 600, colorMode: .blackAndWhite))
+        #expect(ours.indices.filter { ours[$0] != app[$0] } == [1, 48, 49])
+    }
+
+    /// The window is half the pages' resolution: 150 dpi for 300, 200 for 400, 300 for 600; never 600 (it gave broken
+    /// data marked 1200 dpi, 2026-12-12). A long page keeps its height; byte 8 and 4 follow the settings.
+    @Test func blackAndWhiteSendsHalfTheResolution() {
+        for (pages, window) in [(300, [UInt8(0x00), 0x96]), (400, [0x00, 0xC8]), (600, [0x01, 0x2C])] {
+            let parameters = VENS.ScanParameters(resolution: pages, colorMode: .blackAndWhite)
+            #expect(parameters.isValid)
+            #expect(parameters.windowResolution == pages / 2)
+            let block = SSNR.parameterBlock(parameters)
+            #expect(Array(block[34..<38]) == window + window)
+            #expect(block[13] == 0)
+        }
+        let long = SSNR.parameterBlock(.init(resolution: 400, pageSize: .longPage, detectsDoubleFeed: false,
+                                             removesBlankPages: true, colorMode: .blackAndWhite))
+        #expect(Array(long[42..<50]) == [0, 0, 0x28, 0xD0, 0, 0, 0x9F, 0x44])
+        #expect(long[4] == 0)
+        #expect(long[8] == 0xE0)
+        // cropsToPaper off still crops: black and white has only the app's block.
+        let uncropped = VENS.ScanParameters(resolution: 600, cropsToPaper: false, colorMode: .blackAndWhite)
+        #expect(SSNR.parameterBlock(uncropped) == SSNR.parameterBlock(.init(resolution: 600, colorMode: .blackAndWhite)))
+        #expect(VENS.ScanParameters(resolution: 300).windowResolution == 300)
+    }
+
+    /// 300, 400 and 600 dpi only, at the automatic size or a long page; colour keeps its own resolutions.
+    @Test func blackAndWhiteResolutionsAndSizes() {
+        for dpi in [150, 200, 1200] {
+            #expect(!VENS.ScanParameters(resolution: dpi, colorMode: .blackAndWhite).isValid)
+        }
+        #expect(!VENS.ScanParameters(resolution: 400).isValid)
+        for size in [VENS.PageSize.a4, .letter, .legal, .b5, .a5, .b6] {
+            #expect(!VENS.ScanParameters(resolution: 600, pageSize: size, colorMode: .blackAndWhite).isValid)
+        }
+        #expect(VENS.ScanParameters(resolution: 600, pageSize: .longPage, colorMode: .blackAndWhite).isValid)
+        #expect(VENS.ScanParameters().colorMode == .color)
+    }
+
+    /// Black and white sends no `E9`, as the iOS app; colour does, as Home. `wiFiParameters` leaves a 600 dpi black and
+    /// white alone (its window is 300 dpi): long page and cropping as given.
+    @Test func blackAndWhiteSendsNoPreReadModeAndKeepsALongPage() {
+        let best = VENS.ScanParameters(resolution: 600, pageSize: .longPage, colorMode: .blackAndWhite)
+        #expect(!SSNR.sendsPreReadMode(best))
+        #expect(SSNR.sendsPreReadMode(VENS.ScanParameters()))
+        #expect(SSNR.wiFiParameters(best) == best)
     }
 
     /// Home's `E9` data was the iX500's for the same settings.
@@ -304,7 +493,10 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         let list = try JSONDecoder().decode(SSNR.ProfileList.self, from: Data(body))
         #expect(list.profiles == [SSNR.Profile(id: "0123456789ABCDEF0123456789ABCD01", name: "Tile",
                                                userID: "FEDCBA9876543210FEDCBA9876543210", userName: "Scan \"Snip\"",
-                                               iconID: 68, colorID: 2, displayOrder: 1, description: "Scan to it")])
+                                               iconID: 68, colorID: 2, displayOrder: 1, description: "Scan to it",
+                                               // The tile written offers every choice and starts at automatic.
+                                               scanInfo: [SSNR.ScanSettings(colorMode: .automatic, sides: .both,
+                                                                            quality: .automatic)])])
         let profile = try #require((object["profiles"] as? [[String: Any]])?.first)
         #expect(profile["prof_desc"] as? String == "Scan to it")
         #expect(profile["host_address"] as? String == "192.0.2.20")
@@ -443,6 +635,81 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         SSNR.differs(try decode(list), hostID: hostID, userID: userID, userName: name, colorID: colorID, profiles: tiles)
     }
 
+    @Test(arguments: [
+        ("ChockaDocs - Alex's MacBook Air", "ChockaDocs - Alexs MacBook Ai"),
+        ("ChockaDocs - Alex’s MacBook Air", "ChockaDocs - Alexs MacBook Ai"),
+        ("  Alex‘s\t  Desk\n", "Alexs Desk"),
+        (String(repeating: "a", count: 29), String(repeating: "a", count: 29)),
+        (String(repeating: "a", count: 30), String(repeating: "a", count: 29)),
+        (String(repeating: "a", count: 31), String(repeating: "a", count: 29)),
+        (String(repeating: "a", count: 300), String(repeating: "a", count: 29)),
+        ("", "ScanSnip"),
+        ("  '‘’ʼ＇  ", "ScanSnip"),
+        ("  Cafe\u{301} d’aujourd’hui  📄 ", "Café daujourdhui 📄"),
+        (String(repeating: "📄", count: 15), String(repeating: "📄", count: 7)),
+    ]) func namesInTheWriteAndReadback(input: String, expected: String) throws {
+        var profile = tile
+        profile.name = input
+        let body = ours([profile], userName: input)
+        let list = try decode(body)
+        #expect(list.users?.users.first?.name == expected)
+        #expect(list.profiles.map(\.name) == [expected])
+        #expect(list.profiles.map(\.userName) == [expected])
+        #expect(list.profiles.map(\.id) == [tile.id])
+        #expect(list.profiles.map(\.userID) == [userID])
+        #expect(try !differs(body, name: input, [profile]))
+    }
+
+    @Test(arguments: [0, 47, 48, 49, 300])
+    func profileDescriptionLimit(count: Int) throws {
+        let input = String(repeating: "a", count: count)
+        let expected = String(repeating: "a", count: min(count, 48))
+        var profile = SSNR.PanelProfile(id: tile.id, name: tile.name, iconID: tile.iconID, description: input)
+        #expect(profile.description == expected)
+        let body = ours([profile])
+        #expect(try decode(body).profiles.first?.description == expected)
+        #expect(try !differs(body, [profile]))
+        profile.description = String(repeating: "b", count: 49)
+        #expect(profile.description == String(repeating: "b", count: 48))
+        #expect(try differs(body, [profile]))
+    }
+
+    @Test func collisionSuffixesAndExistingTagsFitAfterTruncation() throws {
+        let base = String(repeating: "a", count: 29)
+        let shortBase = String(repeating: "a", count: 25)
+        var first = tile
+        first.name = base + " first"
+        let second = SSNR.PanelProfile(id: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBB02", name: base + " second", iconID: 84)
+        let tagged = SSNR.PanelProfile(id: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBB03", name: base + " (2)", iconID: 84)
+        let tiles = [first, second, tagged]
+        let body = ours(tiles, userName: base + " [A1]")
+        let list = try decode(body)
+        #expect(list.users?.users.first?.name == String(repeating: "a", count: 24) + " [A1]")
+        #expect(list.profiles.map(\.name) == [base, shortBase + " (3)", shortBase + " (2)"])
+        #expect(list.profiles.map(\.id) == tiles.map(\.id))
+        #expect(try !differs(body, name: base + " [A1]", Array(tiles.reversed())))
+    }
+
+    @Test func aUserNameCollisionTagsOurUserAndOnlyOurTileOwner() throws {
+        let base = String(repeating: "a", count: 29)
+        let tagged = String(repeating: "a", count: 25) + " (2)"
+        let current = Array("""
+            {"conn_user":{"select":{"id":"\(hostID)"},"users":[
+                {"name":"\(base)","host_id":"02aabbccddee0000"},
+                {"name":"Other’s Mac","host_id":"02aabbccddef0000"}]},
+             "profiles":[{"prof_id":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA01","prof_name":"Other’s tile",
+               "user_id":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","user_name":"Other’s Mac"}]}
+            """.utf8)
+        let body = try #require(SSNR.mergedProfileList(current, adding: ours([tile], userName: base + " long"),
+                                                       userID: userID, replacingProfiles: true))
+        let list = try decode(body)
+        #expect(list.users?.users.map(\.name) == [base, "Other’s Mac", tagged])
+        #expect(list.users?.users.last?.hostID == hostID)
+        #expect(list.profiles.map(\.name) == ["Other’s tile", "Tile"])
+        #expect(list.profiles.map(\.userName) == ["Other’s Mac", tagged])
+        #expect(try !differs(body, name: base + " long", [tile]))
+    }
+
     @Test func theSameUserAndTilesNeedNoWrite() throws {
         #expect(try !differs(scanner([tile]), [tile]))
         #expect(try !differs(scanner([tile]), nil))
@@ -467,6 +734,25 @@ private func serverFrame(status: UInt32 = 0, body: [UInt8] = []) -> [UInt8] {
         }
         #expect(try differs(scanner([tile]), []))
         #expect(try !differs(scanner([]), []))
+    }
+
+    /// A tile's settings are compared only where the app gives one: the scanner then shows the app's again after a
+    /// person changed them on the panel.
+    @Test func changedTileSettingsNeedAWrite() throws {
+        var mono = tile
+        mono.scanSettings = SSNR.ScanSettings(colorMode: .blackAndWhite, sides: .front, quality: .best)
+        #expect(try !differs(scanner([mono]), [mono]))
+        // Written with Home's template (automatic, both sides): every wanted field differs.
+        #expect(try differs(scanner([tile]), [mono]))
+        var changedOnPanel = mono
+        changedOnPanel.scanSettings = SSNR.ScanSettings(colorMode: .blackAndWhite, sides: .both, quality: .best)
+        #expect(try differs(scanner([changedOnPanel]), [mono]))
+        // Only the colour wanted: the sides and quality on the scanner are left alone.
+        var colourOnly = tile
+        colourOnly.scanSettings = SSNR.ScanSettings(colorMode: .blackAndWhite, sides: nil, quality: nil)
+        #expect(try !differs(scanner([changedOnPanel]), [colourOnly]))
+        // No settings wanted: the panel's changes are kept.
+        #expect(try !differs(scanner([changedOnPanel]), [tile]))
     }
 
     @Test func aUserTheListLacksDiffers() throws {

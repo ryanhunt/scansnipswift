@@ -1,7 +1,8 @@
 import Foundation
 
 /// Bytes arriving on a stream, read in exact amounts with a timeout. Thread-safe; one reader at a time.
-final class ByteBuffer: @unchecked Sendable {
+package final class ByteBuffer: @unchecked Sendable {
+    package init() {}
     private let lock = NSLock()
     private var bytes: [UInt8] = []
     private var closedError: ScannerError?
@@ -10,7 +11,7 @@ final class ByteBuffer: @unchecked Sendable {
     /// Timeouts or cancellations that fired before their reader registered.
     private var earlyFailures: [UInt64: Error] = [:]
 
-    func append(_ data: some Sequence<UInt8>) {
+    package func append(_ data: some Sequence<UInt8>) {
         lock.lock()
         bytes.append(contentsOf: data)
         let resume = takeReady()
@@ -19,7 +20,7 @@ final class ByteBuffer: @unchecked Sendable {
     }
 
     /// No more bytes will come; a waiting or later read that cannot be met throws `error`.
-    func close(_ error: ScannerError) {
+    package func close(_ error: ScannerError) {
         lock.lock()
         if closedError == nil { closedError = error }
         let resume = takeReady()
@@ -27,7 +28,7 @@ final class ByteBuffer: @unchecked Sendable {
         resume?()
     }
 
-    func read(_ count: Int, timeout: Duration, operation: String) async throws -> [UInt8] {
+    package func read(_ count: Int, timeout: Duration, operation: String) async throws -> [UInt8] {
         try Task.checkCancellation()
         let id = makeID()
         let timer = Task { [weak self] in
@@ -102,7 +103,8 @@ final class ByteBuffer: @unchecked Sendable {
 }
 
 /// Datagrams arriving on a socket, read one at a time with a timeout. Thread-safe; one reader at a time.
-final class MessageQueue: @unchecked Sendable {
+package final class MessageQueue: @unchecked Sendable {
+    package init() {}
     private let lock = NSLock()
     private var messages: [[UInt8]] = []
     private var closed = false
@@ -111,7 +113,7 @@ final class MessageQueue: @unchecked Sendable {
     /// Timeouts that fired before their reader registered.
     private var expired: Set<UInt64> = []
 
-    func push(_ message: [UInt8]) {
+    package func push(_ message: [UInt8]) {
         lock.lock()
         var resume: (() -> Void)?
         if let current = waiter {
@@ -124,7 +126,7 @@ final class MessageQueue: @unchecked Sendable {
         resume?()
     }
 
-    func close() {
+    package func close() {
         lock.lock()
         closed = true
         let current = waiter
@@ -133,14 +135,14 @@ final class MessageQueue: @unchecked Sendable {
         current?.continuation.resume(throwing: ScannerError.connectionClosed("socket closed"))
     }
 
-    var isClosed: Bool {
+    package var isClosed: Bool {
         lock.lock()
         defer { lock.unlock() }
         return closed
     }
 
     /// The next message, nil on timeout; throws `ScannerError.connectionClosed` once the queue is closed and empty.
-    func next(timeout: Duration) async throws -> [UInt8]? {
+    package func next(timeout: Duration) async throws -> [UInt8]? {
         let id = makeID()
         let timer = Task { [weak self] in
             guard (try? await Task.sleep(for: timeout)) != nil else { return }

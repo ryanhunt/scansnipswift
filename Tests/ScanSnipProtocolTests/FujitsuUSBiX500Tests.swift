@@ -79,6 +79,33 @@ import Testing
         ])
     }
 
+    /// Page `3C` with automatic width, automatic length, deskew and overscan off (SANE's offsets, from the page code);
+    /// the other five pages are Home's.
+    @Test func croppingModePages() {
+        let cropping = FujitsuUSB.DuplexJPEGWindow.croppingModePages
+        #expect(cropping[0] == hex("00 00 00 00 3c 06 80 80 80 80 00 00"))
+        #expect(Array(cropping.dropFirst()) == Array(FujitsuUSB.DuplexJPEGWindow.modePages.dropFirst()))
+        #expect(FujitsuUSB.DuplexJPEGWindow(resolution: 300, cropsToPaper: true).modePagesToSend == cropping)
+        #expect(FujitsuUSB.DuplexJPEGWindow(resolution: 300).modePagesToSend == FujitsuUSB.DuplexJPEGWindow.modePages)
+        // Automatic width with overscan on hung an iX1500: wherever width is on, overscan (byte 5 bits 7-6, at 9 here)
+        // must be off (10).
+        for pages in [cropping, FujitsuUSB.DuplexJPEGWindow.modePages] {
+            let auto = pages[0]
+            #expect(auto[4] == 0x3C)
+            if auto[6] & 0x80 != 0 { #expect(auto[9] >> 6 == 0b10) }
+        }
+    }
+
+    /// Seen on hardware: the iX1500 (2026-12-09) and the iX500 (2026-12-13); the models only driven from public
+    /// information (the iX500 EE, the iX1600) and the iX100 are sent Home's pages.
+    @Test func onlyTheCheckedModelsCropOverUSB() {
+        #expect(ScanSnapModel.iX1500.cropsToPaperOverUSB)
+        #expect(ScanSnapModel.iX500.cropsToPaperOverUSB)
+        #expect(!ScanSnapModel.iX100.cropsToPaperOverUSB)
+        #expect(!ScanSnapModel.iX500EE.cropsToPaperOverUSB)
+        #expect(!ScanSnapModel.iX1600.cropsToPaperOverUSB)
+    }
+
     @Test func commands() {
         #expect(FujitsuUSB.Command.readImage(side: .back, length: 0x10000) == hex("28 00 00 00 00 80 01 00 00 00"))
         #expect(FujitsuUSB.Command.readImage(side: .front, length: 0xFFEE) == hex("28 00 00 00 00 00 00 ff ee 00"))
@@ -121,5 +148,28 @@ import Testing
         // A Huffman table (C4) is not a frame header, though its marker is in the range.
         #expect(FujitsuUSB.jpegSize(hex("ff d8 ff c4 00 05 00 00 00 ff c0 00 11 08 00 10 00 20 03"))! == (width: 32, height: 16))
         #expect(FujitsuUSB.settingJPEGHeight(jpegHead, to: 0x10000) == nil)
+    }
+
+    /// The iX500 over Wi-Fi at 600 dpi (2026-12-12): the information read after a 2768-line slip, and a JPEG with the
+    /// whole window's height. 0x2268 = 8808, 0x0AD0 = 2768.
+    @Test func cuttingASheetToItsLines() throws {
+        let info = try #require(FujitsuUSB.PageSize(data: hex(
+            "00 00 14 68 00 00 22 68 00 00 14 68 00 00 0a d0 00 00 02 58 02 58 00 00 14 68 00 00 0a d4 00 00")))
+        #expect(info.windowLines == 8808 && info.lines == 2768)
+        var window = jpegHead
+        window[82] = 0x22
+        window[83] = 0x68
+        let cut = FujitsuUSB.cutting(window, to: info.lines)
+        #expect(FujitsuUSB.jpegSize(cut)! == (width: 5224, height: 2768))
+        #expect(Array(cut[82..<84]) == [0x0A, 0xD0])
+    }
+
+    /// Never lengthens a JPEG, and leaves one with no lines or no frame header as it came.
+    @Test func cuttingNeverLengthensAJPEG() {
+        let short = FujitsuUSB.settingJPEGHeight(jpegHead, to: 1424)!
+        #expect(FujitsuUSB.cutting(short, to: 1424) == short)
+        #expect(FujitsuUSB.cutting(short, to: 2768) == short)
+        #expect(FujitsuUSB.cutting(jpegHead, to: 0) == jpegHead)
+        #expect(FujitsuUSB.cutting(hex("ff d8 ff d9"), to: 100) == hex("ff d8 ff d9"))
     }
 }

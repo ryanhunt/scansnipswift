@@ -485,6 +485,43 @@ version"; name the status reply's fields (Wi-Fi status, battery status, battery 
 strength); and log the discovery reply's fields in an order suggesting offset 36 holds four bytes: set mode,
 Wi-Fi mode, cloud status and device status.
 
+### A USB scan just after power-on, and turning Cloud mode off (2026-12-12)
+
+A recheck on 2026-12-12 (firmware 0V00, macOS 27.2, over IOUSBHost and IOUSBLib) failed after a power cycle: the
+hardware status showed a sheet loaded and the Cloud wait (byte 16 `84`), `END WAITING SCAN` was GOOD, and the first
+page `2C` write (`05`) answered CHECK CONDITION, 3/80/33. `USBScanner`'s Cloud steps had not changed since they
+worked (2026-11-29 and 30), and the setup read over USB was as before (`WifiMode` 2, on its network, one computer
+paired). Later that evening, the scanner plugged straight into the Mac and ScanSnap Home quit:
+
+| What was sent | Result |
+|---|---|
+| `scansnip usb scan`, slot empty, the wait on | The wait ended (the four `2C` writes GOOD, byte 16 `80`); the sheet put in then scanned, 1274 × 635; the wait restored |
+| A sheet put in while purple, then page `2C` `06` alone | GOOD; byte 16 `80` at once |
+| The wait restarted (`07`), the sheet still loaded, then `05`, `00`, `01`, `06` | All GOOD |
+| The same with `END WAITING SCAN` first (`USBScanner`'s sequence) | All GOOD |
+| The same, then `scansnip usb scan` | Scanned 1274 × 634; the wait restored |
+| A power cycle; a sheet put in at once; `scansnip usb scan` 26 s after the scanner came back on USB (byte 16 had turned `84` about 12 s in) | The wait ended (all GOOD), feed and SCAN GOOD, then the first image read overran (`0xe00002e8`) and every write after it timed out (`0xe00002d6`), as in "Two failed reads on main" above. Restarted with the cable unplugged |
+| That restart; a sheet put in; only status reads for about 4 minutes; then `scansnip usb scan` | Scanned 1274 × 633; the wait restored |
+
+So neither a loaded sheet, `END WAITING SCAN` nor the order of the `2C` writes causes the refusal. Both failures
+came soon after power-on in Cloud mode; the same sequence worked minutes later. How long is soon is not pinned (26 s
+failed, about 4 minutes worked), nor how the refusal and the overrun differ. The failures of 2026-11-29 and 30 above
+(the scanner dropping off USB or overrunning a read) fit the same pattern, but their timing was not recorded.
+Hardware status byte 17 read `80` after a power-on and `c0` after an earlier session's runs, and it stayed `80`
+through the 4-minute run that worked, so it does not tell the two apart; its meaning is unknown.
+
+**Turning Cloud mode off over USB.** ScanSnap Home's Wi-Fi tool clears ScanSnap Cloud's sign-in when it initializes
+an iX500: `SETUP NET CMD` `0xF001` with 1, `0xF003` running `/usr/local/scanner/bin/cldcmu/erase_token`, then
+`0xF001` with 0 (docs/PROTOCOL-iX500-WiFi.md, "Initialize"). Sent alone to the iX100 in a setup session, byte for
+byte as Home sent them (`0xF003`'s header gives 16 + the path's length, `00 39`, not the 4080-byte buffer's), each was
+answered done, `0xF003` with data `00 00 00 00` (its exit status, probably). The settings file (every key compared)
+and the `DEBUG,E2T,RED   ` table did not change. **After a power cycle the Scan button never turned purple**, and
+byte 16 stayed `80` for 2 minutes: Cloud mode was off. **Hardware status byte 6 read `20` in every read while Cloud
+mode was on** (2026-11-30 and 12-12) **and `00` after**, so bit 5 is probably the Cloud setting (one change seen).
+`USBScanner.turnOffCloudMode()` and `scansnip usb cloud-off` send exactly this (`FujitsuUSB.NetworkSetup`'s
+`maintenanceRequest(on:)` and `eraseCloudTokenRequest`), on an iX100 only. `0xF003` runs any program it is given:
+never send it another path. Afterwards page `2C` `07`, which restarts the wait in Cloud mode, was answered GOOD but byte 16 stayed `80` for 8 s (2026-12-13): it starts no wait once Cloud mode is off. Turning Cloud mode back on is ScanSnap Cloud's own setup with PFU's apps; not tried.
+
 ## Wi-Fi setup over Wi-Fi (control 0x40)
 
 Checked on 2026-11-30 from a Mac, firmware `0V00`, with `WiFiScanner.readNetworkSetup(listNetworks:)` (`scansnip
@@ -809,9 +846,10 @@ access point answers; 802.11b/g/n. Tool timeouts: WPS 185 s, network 30 s, searc
 
 ## Open questions
 
-0. What MODE SELECT page `2C`'s values mean, and which of the four writes ends the Cloud wait; what Home's
-   page `3A` `c0 11` on quitting does; and whether the discovery state (`00800002` in Cloud mode) shows the
-   wait over Wi-Fi as hardware status byte 16 does over USB.
+0. What MODE SELECT page `2C`'s values mean (answered in part, 2026-12-12: `06` alone ends the Cloud wait); what
+   Home's page `3A` `c0 11` on quitting does; whether the discovery state (`00800002` in Cloud mode) shows the
+   wait over Wi-Fi as hardware status byte 16 does over USB; how long after power-on in Cloud mode a USB scan is
+   safe; and what hardware status bytes 6 and 17 mean (byte 6 `20` with Cloud mode on, `00` off).
 1. `D4` combinations not captured: fixed colour with a fixed resolution, black and white at a fixed
    resolution, page sizes other than A4, and the meaning of the constant bytes. Answered (2026-11-30): byte 8
    turns blank-page removal on (`E0`) or off (`80`), and needs both of bits `0x40` and `0x20`.

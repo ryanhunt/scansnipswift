@@ -11,7 +11,11 @@ import UniformTypeIdentifiers
 let usage = """
     usage: scansnip discover [<scanner address>]
            scansnip scan [<scanner address>] [options]
-           scansnip info [<scanner address>]       battery, firmware and page counts (iX1500 too)
+           scansnip info [<scanner address>]       firmware and page counts (iX2500 experimental HTTPS)
+                                                    --feeder also reads iX2500 paper status
+           scansnip ix2500 scan <address> --out <dir> [--profile <uuid>] [--certificate <scanner.der>]
+                                                    experimental HTTPS, 300 dpi, colour duplex. Prompts for a
+                                                    device code if required. --certificate also works with info
            scansnip power-off [<scanner address>] [--set 1h|2h|4h|8h|never]
                                                     read the automatic power-off time; --set writes it on an
                                                     iX500 as ScanSnap Home does (a setting the scanner keeps)
@@ -27,13 +31,18 @@ let usage = """
                                                     button is pressed; --port is where notices go (default 55265,
                                                     0 for any free port). Other devices get "busy" meanwhile;
                                                     Ctrl-C releases the scanner
+           scansnip ix1500 scan <scanner address> [--out <dir>] [--dpi n] [--automatic-size] [--front-only] [--trace]
+                Register as a mobile client and scan immediately. Load paper first. No profile or button press.
            scansnip ix1500 add-user <scanner address> --identity <file> [--name <user name>] [--color <id>] [--trace]
            scansnip ix1500 update-user <scanner address> --identity <file> [--name <user name>] [--color <id>] [tile options] [--trace]
            scansnip ix1500 remove-user <scanner address> --identity <file> [--trace]
            scansnip ix1500 listen <scanner address> --identity <file> [--color <id>] [tile options] [--out <dir>] [--front-only] [--trace]
-             tile options: [--tile-name <name>] [--icon <id>] [--tile-color <id>] | --no-tile
+             tile options: [--tile-name <name>] [--icon <id>] [--tile-color <id>] [--tile-mode auto|color|gray|monochrome]
+                           [--tile-sides both|single] [--tile-quality auto|normal|fine|superfine|excellent] | --no-tile
            scansnip ix1500 listen <scanner address> --scan-button --identity <file> [--name <name>] [--dpi 150|200|300|600] [--automatic-size] [--out <dir>] [--front-only] [--trace]
                 (as the ScanSnap iOS app: no panel user or tiles; the panel shows one Scan button while it runs)
+           scansnip ix1500 listen <scanner address> --scan-button --black-and-white --identity <file> [--dpi 300|400|600] [...]
+                (G4 TIFFs made and cropped on the scanner; --dpi is the pages', 600 by default; the window is half)
                                                     iX1500 over Wi-Fi: connect as the touch-panel user
                                                     in <file> (JSON: mac, user_id, host_port; its user and profiles
                                                     must already be on the scanner), and scan when Scan is pressed on
@@ -43,6 +52,7 @@ let usage = """
            scansnip usb scan [options]              scan over USB (--color color|gray|bw, --gray-from-color,
                                                     --resolution 150|200|300|600, --out, --next-sheet, --trace,
                                                     --front-only to drop the iX500's backs, --sheets n,
+                                                    --no-crop for the whole window's width,
                                                     --metadata)
            scansnip usb wifi [--networks] [--reveal]
                                                     read the Wi-Fi setup over USB, changing nothing
@@ -66,6 +76,9 @@ let usage = """
            scansnip usb power-off [--set 1h|2h|4h|8h|never]
                                                     read the iX500's automatic power-off time over USB; --set
                                                     writes it as ScanSnap Home for Windows does (a write)
+           scansnip usb cloud-off                   turn an iX100's ScanSnap Cloud mode off (a write): runs the
+                                                    scanner's own erase_token, as ScanSnap Home's Wi-Fi tool does;
+                                                    from the next power-on the Scan button stays blue
            scansnip usb listen [--scan] [usb scan options]
                                                     stand by for the Scan button over USB, reading the
                                                     hardware status as ScanSnap Home does, and print each change;
@@ -135,11 +148,13 @@ let usage = """
     usb scan takes --metadata too (PNG pages get it as they are encoded, JPEG pages without re-encoding); the
     scanners give no serial number over USB, so --metadata-serial adds nothing there.
 
-    usb commands take --model ix100|ix500 or --location <location> (the port, as usb lists it) to pick a
+    usb commands take --model <model> (ix100, ix500, ix1500, s1500 ...) or --location <location> (the port, as usb lists it) to pick a
     scanner; one of them is required when more than one ScanSnap could match. The scanners give no USB serial number.
+    usb commands take --transport auto|iousbhost|iousblib: the macOS framework that opens the scanner. auto (the default)
+    takes IOUSBLib in the App Sandbox, IOUSBHost otherwise; the tool runs unsandboxed, so name iousblib to check it.
 
-    Put a sheet in when asked. Supports the ScanSnap iX100, and the iX500 (colour JPEGs of both sides; checked at
-    150 dpi). Never prints the serial number or password, except usb wifi --reveal,
+    Put a sheet in when asked. Checked on the ScanSnap iX100, iX500 and iX1500; other models are not yet checked
+    on hardware and print a warning. Never prints the serial number or password, except usb wifi --reveal,
     which prints the passwords; and writes the serial into pages only with --metadata-serial.
     """
 
@@ -174,6 +189,7 @@ func printInfo(_ info: WiFiScanner.Info) {
 /// Stops a command the iX1500 does not take: it speaks `ssNR`, which only `IX1500Scanner` (`scansnip ix1500`, `info`,
 /// `owner`, `discover`) speaks.
 func refuseIX1500(_ scanner: DiscoveredScanner, _ what: String) {
+    if scanner.wiFiProtocol == .iX2500 { fail("For experimental iX2500 Wi-Fi scanning use scansnip ix2500 scan <address> --out <dir>.") }
     guard scanner.wiFiProtocol == .ssnr else { return }
     fail("\(scanner.model.map { "\($0)" } ?? "This scanner") does not take \(what)")
 }
@@ -188,6 +204,11 @@ func describe(_ scanner: DiscoveredScanner) -> String {
     case .address: "at its known address"
     case .broadcast: "by broadcast"
     case .subnetProbe: "by probing the subnet"
+    }
+    if let status = a.ix2500Status {
+        return "\(model) at \(ip), found \(how), reserve mode \(status.reserveMode), "
+            + "single mode \(status.singleMode), cloud mode \(status.cloudMode), device code required \(status.requiresDeviceCode)"
+            + (scanner.untestedWarning.map { "\nwarning: " + $0 } ?? "")
     }
     let lastHost = a.registeredHostIP.allSatisfy { $0 == 0 } ? "none"
         : a.registeredHostIP.map(String.init).joined(separator: ".")
@@ -356,7 +377,7 @@ func panelIdentity(at path: String, in arguments: [String], create: Bool, rename
         try save(identity)
         print("colour \(color) saved to \(path)" + colorNote)
     }
-    if rename, let name = option("--name", in: arguments), name != identity.name {
+    if rename, let name = option("--name", in: arguments).map(SSNR.panelName), name != identity.name {
         identity.name = name
         try save(identity)
         print("name saved to \(path)")
@@ -368,7 +389,7 @@ func panelIdentity(at path: String, in arguments: [String], create: Bool, rename
 /// first letter as the icon unless --icon picks one, and a profile ID made from the user's so it stays the same.
 func panelTiles(for identity: IX1500Scanner.Identity, in arguments: [String]) -> [SSNR.PanelProfile] {
     guard !arguments.contains("--no-tile") else { return [] }
-    let tileName = option("--tile-name", in: arguments) ?? identity.name
+    let tileName = option("--tile-name", in: arguments).map(SSNR.panelName) ?? identity.name
     return [SSNR.PanelProfile(id: String(identity.userID.uppercased().prefix(30)) + "01", name: tileName,
                               iconID: Int(option("--icon", in: arguments) ?? "")
                                   ?? SSNR.PanelProfile.letterIconID(for: tileName) ?? 68,
@@ -378,7 +399,24 @@ func panelTiles(for identity: IX1500Scanner.Identity, in arguments: [String]) ->
                                       fail("--tile-color takes 1 to 8")
                                   }
                                   return value
-                              })]
+                              },
+                              scanSettings: tileScanSettings(in: arguments))]
+}
+
+/// --tile-mode auto|color|gray|monochrome, --tile-sides both|single, --tile-quality auto|normal|fine|superfine|excellent:
+/// the settings the panel shows on the tile (the panel's raw values); nil when none is given.
+func tileScanSettings(in arguments: [String]) -> SSNR.ScanSettings? {
+    func value<T: RawRepresentable>(_ name: String, _: T.Type) -> T? where T.RawValue == String {
+        option(name, in: arguments).map { text in
+            guard let value = T(rawValue: text) else { fail("\(name): unknown value \(text)") }
+            return value
+        }
+    }
+    let mode = value("--tile-mode", SSNR.ScanSettings.ColorMode.self)
+    let sides = value("--tile-sides", SSNR.ScanSettings.Sides.self)
+    let quality = value("--tile-quality", SSNR.ScanSettings.Quality.self)
+    guard mode != nil || sides != nil || quality != nil else { return nil }
+    return SSNR.ScanSettings(colorMode: mode, sides: sides, quality: quality)
 }
 
 var arguments = Array(CommandLine.arguments.dropFirst())
@@ -397,6 +435,19 @@ let writesSerial = arguments.contains("--metadata-serial")
 if writesSerial && !writesMetadata { fail("--metadata-serial goes with --metadata") }
 /// The `Software` tag.
 let softwareName = "scansnip"
+
+@MainActor func webScanner(_ scanner: DiscoveredScanner) throws -> IX2500Scanner {
+    let certificate = try option("--certificate", in: arguments).map { try Data(contentsOf: URL(fileURLWithPath: $0)) }
+    return try IX2500Scanner(scanner: scanner, trustedCertificate: certificate)
+}
+
+func readDeviceCode() -> String {
+    var buffer = [CChar](repeating: 0, count: 256)
+    defer { buffer.withUnsafeMutableBufferPointer { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    guard readpassphrase("Scanner device authentication code: ", &buffer, buffer.count, RPP_REQUIRE_TTY) != nil,
+          buffer[0] != 0 else { fail("Enter the scanner's device authentication code at a terminal") }
+    return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+}
 
 @MainActor func makeTransport(_ host: String) -> any VENSTransport {
     let network = NetworkTransport(host: host)
@@ -539,19 +590,19 @@ func describeHosts(_ table: FujitsuUSB.NetworkSetup.HostTable, originals: [[UInt
 do {
     switch verb {
     case "usb":
-        let connected = IOUSBHostChannel.connected()
+        let connected = USBChannel.connected()
         print("ScanSnaps on USB: " + connected.map {
-            String(format: "04C5:%04X", $0.productID) + ($0.model.map { " \($0.name)" } ?? "")
+            String(format: "%04X:%04X", $0.vendorID, $0.productID) + ($0.model.map { " \($0.name)" } ?? "")
                 + String(format: " at location %08X", $0.locationID)
         }.joined(separator: ", "))
         // With several connected, opening "the first" could reach a scanner another job is using: make the caller pick.
-        var productIDs = ScanSnapModel.usb.flatMap(\.usbProductIDs)
+        var productIDs = ScanSnapModel.allUSBProductIDs
         if let name = option("--model", in: arguments) {
             guard let model = ScanSnapModel.matching(name: name) else {
                 fail("unknown model \(name); use " + ScanSnapModel.usb.map { $0.name.lowercased() }.joined(separator: " or "))
             }
             guard model.supportsUSB else { fail("\(model) is not supported over USB: its USB commands are not known") }
-            productIDs = model.usbProductIDs
+            productIDs = model.usbIDs.map(\.productID)
         }
         let locationID = option("--location", in: arguments).map { text in
             guard let value = UInt32(text.hasPrefix("0x") ? String(text.dropFirst(2)) : text, radix: 16) else {
@@ -567,7 +618,15 @@ do {
                  + ScanSnapModel.usb.map { $0.name.lowercased() }.joined(separator: "|") + " or --location <location>")
         }
         if candidates.count == 1, let warning = candidates[0].model?.untestedWarning { print("warning: " + warning) }
-        let usbChannel = try IOUSBHostChannel.open(productIDs: productIDs, locationID: locationID)
+        let transport: USBTransport = switch option("--transport", in: arguments)?.lowercased() {
+        case nil, "auto", "automatic": .automatic
+        case "iousbhost", "host": .ioUSBHost
+        case "iousblib", "lib": .ioUSBLib
+        case let other?: fail("unknown transport \(other); use auto, iousbhost or iousblib")
+        }
+        let usbChannel = try USBChannel.open(transport: transport, productIDs: productIDs, locationID: locationID)
+        print("USB transport: " + (usbChannel is IOUSBLibChannel ? "IOUSBLib" : "IOUSBHost")
+              + (transport == .automatic ? " (automatic)" : ""))
         let channel: any SCSIChannel = tracing ? TracingSCSIChannel(base: usbChannel) : usbChannel
         if givenHost == "hosts" {
             do {
@@ -596,6 +655,18 @@ do {
             print("settings file unchanged: \(result.settingsUnchanged ? "yes" : "no")")
             print("computers paired for Wi-Fi before: \(result.before.hostCount.map(String.init) ?? "unknown"), after: "
                   + (result.after.hostCount.map(String.init) ?? "unknown"))
+            break
+        }
+        if givenHost == "cloud-off" {
+            do {
+                try await USBScanner(channel: channel).turnOffCloudMode()
+            } catch {
+                await channel.close()
+                throw error
+            }
+            await channel.close()
+            print("ScanSnap Cloud mode is off: turn the scanner off and on; its Scan button should then stay blue")
+            print("(only PFU's apps set ScanSnap Cloud up again)")
             break
         }
         if givenHost == "power-off" {
@@ -849,6 +920,9 @@ do {
             } else {
                 print("limits: not answered")
             }
+            if let count = info.pageCount {
+                print("pages fed: \(count.total); roller set: " + count.rollerSet.map(String.init).joined(separator: " and "))
+            }
             await channel.close()
             break
         }
@@ -863,6 +937,7 @@ do {
         var configuration = USBScanner.Configuration(resolution: resolution, colorMode: colorMode)
         configuration.grayFromScanner = !arguments.contains("--gray-from-color")
         configuration.includeBacks = !arguments.contains("--front-only")
+        configuration.cropsToPaper = !arguments.contains("--no-crop")
         configuration.maximumSheets = option("--sheets", in: arguments).flatMap(Int.init)
         configuration.panelUser = panelUser
         if let seconds = option("--next-sheet", in: arguments).flatMap(Int.init) { configuration.nextSheetTimeout = .seconds(seconds) }
@@ -942,7 +1017,8 @@ do {
                         stamped("this user's tiles written to the scanner")
                     case .tile(let profile):
                         stamped("Scan on tile " + (profile.map { "\"\($0.name)\"" } ?? "(none named)")
-                                + (profile?.userID == panelUser?.identity.userID ? "" : ": not this user's, no scan"))
+                                + (profile?.userID == panelUser?.identity.userID ? "" : ": not this user's, no scan")
+                                + tileSettings(profile))
                     }
                 }
                 return pages
@@ -1014,9 +1090,21 @@ do {
         let scanner = if let host = givenHost {
             try await ScannerDiscovery.find(using: makeTransport(host))
         } else {
-            try await ScannerDiscovery.locate(remembered: rememberedScanner(), wiFiProtocols: [.vens, .ssnr])
+            try await ScannerDiscovery.locate(remembered: rememberedScanner(), wiFiProtocols: [.vens, .ssnr, .iX2500])
         }
         print(describe(scanner))
+        if scanner.wiFiProtocol == .iX2500 {
+            let client = try webScanner(scanner)
+            let info = try await client.readInfo()
+            print("product: \(info.inquiry.vendor) \(info.inquiry.product), firmware \(info.inquiry.revision)")
+            if let pages = info.pages { print("pages scanned: \(pages)") }
+            if let pick = info.pickRoller { print("pick roller: \(pick)") }
+            if let brake = info.brakeRoller { print("brake roller: \(brake)") }
+            if arguments.contains("--feeder") {
+                print(try await client.hopperHasPaper() ? "feeder holds paper" : "feeder empty")
+            }
+            break
+        }
         remember(scanner)
         if scanner.wiFiProtocol == .ssnr {
             let info = try await IX1500Scanner(transport: makeTransport(scanner.host)).readInfo()
@@ -1134,6 +1222,7 @@ do {
             try await ScannerDiscovery.locate(remembered: rememberedScanner(), wiFiProtocols: [.vens, .ssnr])
         }
         print(describe(scanner))
+        if scanner.wiFiProtocol == .iX2500 { fail("iX2500 Wi-Fi ownership is unknown. Use info for device details.") }
         remember(scanner)
         if scanner.wiFiProtocol == .ssnr {
             let identity = option("--identity", in: arguments).map { path -> IX1500Scanner.Identity in
@@ -1209,7 +1298,7 @@ do {
         }
         print(describe(scanner))
         remember(scanner)
-        refuseIX1500(scanner, "scan; use scansnip ix1500 listen <address> --identity <file> and press Scan on its tile")
+        refuseIX1500(scanner, "scan; use scansnip ix1500 scan <address> for a mobile scan")
         let settings = scanSettings(for: scanner)
         let transport = makeTransport(scanner.host)
         let client = WiFiScanner(transport: transport, scanner: scanner, configuration: wifiConfiguration())
@@ -1265,33 +1354,109 @@ do {
         print("\(verb): \(count) page\(count == 1 ? "" : "s")"
               + (skipped > 0 ? ", \(skipped) blank sheet\(skipped == 1 ? "" : "s") skipped (no image came back)" : ""))
 
+    case "ix2500":
+        guard givenHost == "scan", let host = arguments.first, !host.hasPrefix("--"),
+              let output = option("--out", in: arguments) else {
+            fail("use scansnip ix2500 scan <address> --out <dir>")
+        }
+        let profile = option("--profile", in: arguments).map { value in
+            guard let id = UUID(uuidString: value) else { fail("--profile needs a UUID") }
+            return id
+        }
+        let directory = URL(fileURLWithPath: output)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let scanner = try await ScannerDiscovery.find(using: NetworkTransport(host: host))
+        print(describe(scanner))
+        let client = try webScanner(scanner)
+        let code = scanner.announcement.ix2500Status?.requiresDeviceCode == true ? readDeviceCode() : nil
+        let key = "scansnip.ix2500.connector"
+        let connector = UserDefaults.standard.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? UUID()
+        UserDefaults.standard.set(connector.uuidString, forKey: key)
+        let stamp = Int(Date().timeIntervalSince1970)
+        print("Starting an experimental colour duplex scan at 300 dpi. Ctrl-C cancels the job.")
+        let scanTask = Task {
+            try await client.scan(connector: connector, deviceCode: code, profile: profile) { page in
+                let name = pageName(page, stamp: stamp)
+                try page.data.write(to: directory.appendingPathComponent(name), options: .withoutOverwriting)
+                print("page \(page.index + 1): \(page.data.count) bytes, \(name)")
+            }
+        }
+        signal(SIGINT, SIG_IGN)
+        let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        interrupt.setEventHandler { scanTask.cancel() }
+        interrupt.resume()
+        let result = await scanTask.result
+        interrupt.cancel()
+        print("done: \(try result.get()) pages")
+
     case "ix1500":
-        guard let action = givenHost, ["listen", "add-user", "update-user", "remove-user"].contains(action) else {
+        guard let action = givenHost, ["scan", "listen", "add-user", "update-user", "remove-user"].contains(action) else {
             print(usage); exit(2)
         }
         guard let host = arguments.first, !host.hasPrefix("--") else { fail("ix1500 \(action) needs the scanner's address") }
-        guard let identityPath = option("--identity", in: arguments) else { fail("ix1500 \(action) needs --identity <file>") }
-        let scanButton = action == "listen" && arguments.contains("--scan-button")
-        let identity = try panelIdentity(at: identityPath, in: arguments, create: action == "add-user" || scanButton,
+        let direct = action == "scan"
+        let scanButton = direct || (action == "listen" && arguments.contains("--scan-button"))
+        let identity: IX1500Scanner.Identity
+        if direct {
+            let found = try await ScannerDiscovery.find(using: NetworkTransport(host: host))
+            guard found.wiFiProtocol == .ssnr, found.model == .iX1500 || found.model == .iX1600 else {
+                fail("ix1500 scan needs an iX1500 or iX1600 on Wi-Fi")
+            }
+            if let warning = found.untestedWarning { print(warning) }
+            identity = .generate(name: "ScanSnip")
+        } else {
+            guard let identityPath = option("--identity", in: arguments) else { fail("ix1500 \(action) needs --identity <file>") }
+            identity = try panelIdentity(at: identityPath, in: arguments, create: action == "add-user" || scanButton,
                                          rename: action == "update-user",
                                          colorNote: action == "listen" ? "; written when this user is chosen" : "")
+        }
         let directory = URL(fileURLWithPath: option("--out", in: arguments) ?? ".")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        var configuration = IX1500Scanner.Configuration(identity: identity, profiles: panelTiles(for: identity, in: arguments))
+        let profiles = scanButton ? [] : panelTiles(for: identity, in: arguments)
+        var configuration = IX1500Scanner.Configuration(identity: identity, profiles: profiles)
         configuration.includeBacks = !arguments.contains("--front-only")
         if scanButton {
             configuration.mode = .scanButton
+            let blackAndWhite = arguments.contains("--black-and-white")
+            if blackAndWhite {
+                configuration.parameters.colorMode = .blackAndWhite
+                configuration.parameters.resolution = 600
+            }
             if let dpi = option("--dpi", in: arguments) {
-                guard let value = Int(dpi), VENS.ScanParameters.resolutions.contains(value) else {
-                    fail("--dpi takes 150, 200, 300 or 600")
+                let allowed = blackAndWhite ? VENS.ScanParameters.blackAndWhiteResolutions : VENS.ScanParameters.resolutions
+                guard let value = Int(dpi), allowed.contains(value) else {
+                    fail("--dpi takes " + allowed.map(String.init).joined(separator: ", ")
+                         + (blackAndWhite ? " in black and white" : ""))
                 }
                 configuration.parameters.resolution = value
             }
+        } else if arguments.contains("--black-and-white") {
+            fail("--black-and-white needs --scan-button")
         }
         // IX1500Scanner asks for a long page (863 mm); this asks for the automatic size (373 mm), on which a longer
-        // sheet jams (test plan 2.6b).
+        // sheet jams (test plan 2.6b). At 600 dpi the automatic size is sent anyway (SSNR.wiFiParameters).
         if arguments.contains("--automatic-size") { configuration.parameters.pageSize = .automatic }
         let client = IX1500Scanner(transport: makeTransport(host), configuration: configuration)
+        if direct {
+            let stamp = Int(Date().timeIntervalSince1970)
+            print("Starting a mobile scan. No button press needed.")
+            let job = Task {
+                try await client.scan { page in
+                    let name = pageName(page, stamp: stamp)
+                    try page.data.write(to: directory.appendingPathComponent(name), options: .withoutOverwriting)
+                    print("page \(page.index + 1): \(page.data.count) bytes, \(name)")
+                }
+            }
+            signal(SIGINT, SIG_IGN)
+            let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+            interrupt.setEventHandler { job.cancel() }
+            interrupt.resume()
+            let result = await job.result
+            interrupt.cancel()
+            try result.get()
+            print("Mobile scan finished")
+            break
+        }
         if action == "add-user" {
             switch try await client.addUser() {
             case .added:
@@ -1334,9 +1499,9 @@ do {
                 case .profilesWritten:
                     stamped("this user is chosen on the panel: its profile written to the scanner")
                 case .chosenOnPanel:
-                    stamped("this user was chosen on the panel: connecting again")
+                    stamped("this user is chosen on the panel")
                 case .notChosenOnPanel:
-                    stamped("another user was chosen on the panel")
+                    stamped("another user is chosen on the panel: choose this one there for Scan to come here")
                 case .statusChanged(let status):
                     stamped("status " + status.map { String(format: "%02x", $0) }.joined(separator: " "))
                 case .waitingForPanel:
@@ -1344,7 +1509,8 @@ do {
                 case .notice(let notice):
                     stamped("notice \(notice.kind), counter \(notice.counter)")
                 case .scanButton(let profile):
-                    stamped("Scan pressed" + (scanButton ? "" : " with " + (profile.map { "\"\($0.name)\" on the panel" } ?? "no profile named")))
+                    stamped("Scan pressed" + (scanButton ? "" : " with " + (profile.map { "\"\($0.name)\" on the panel" } ?? "no profile named"))
+                            + tileSettings(profile))
                 case .notOurProfile:
                     stamped("that profile is another user's: not scanning")
                 case .scanStarted(_, let longPage, let held):
@@ -1389,4 +1555,13 @@ do {
     fail("\(error)")
 } catch {
     fail("\(error)")
+}
+
+/// A tile's settings chosen on the panel, as `; panel: black and white, front only, quality auto`, or "".
+func tileSettings(_ profile: SSNR.Profile?) -> String {
+    guard let settings = profile?.scanSettings else { return "" }
+    let mode = settings.colorMode.map { "\($0)" } ?? "unknown mode"
+    let sides = settings.sides.map { $0 == .both ? "both sides" : "front only" } ?? "unknown sides"
+    let quality = settings.quality.map { "quality \($0)" } ?? "unknown quality"
+    return "; panel: \(mode), \(sides), \(quality)"
 }

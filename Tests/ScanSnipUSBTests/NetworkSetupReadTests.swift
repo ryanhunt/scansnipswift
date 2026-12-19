@@ -33,6 +33,12 @@ actor SimulatedSetupScanner: SCSIChannel {
     private(set) var nameWrites: [[UInt8]] = []
     /// The payload of each startup-notice port write (`0x100A`).
     private(set) var portWrites: [[UInt8]] = []
+    /// The u32 each `0xF001` carried (1 before the run, 0 after), and the payload of each run (`0xF003`).
+    private(set) var maintenanceValues: [UInt32] = []
+    private(set) var runPayloads: [[UInt8]] = []
+    /// The exit status `0xF003` answers with (`00 00 00 00` in Home's capture and on the iX100).
+    var exitStatus: UInt32 = 0
+    func setExitStatus(_ status: UInt32) { exitStatus = status }
     /// The payload of each join (`0x1006`).
     private(set) var joins: [[UInt8]] = []
     /// The host table's host IDs, in the layout the iX500 answered with one host. `REG HOSTID DATA ` adds to it
@@ -115,6 +121,8 @@ actor SimulatedSetupScanner: SCSIChannel {
                         .joined(separator: "\n")
                 }
                 if opcode == 0x100A { portWrites.append(Array(output[36...])) }
+                if opcode == 0xF001 { maintenanceValues.append(UInt32(output[36]) | UInt32(output[37]) << 8) }
+                if opcode == 0xF003 { runPayloads.append(Array(output[36...])) }
                 if opcode == 0x1006 {
                     joins.append(Array(output[36...]))
                     if !joinResults.isEmpty { result = joinResults.removeFirst() }
@@ -167,6 +175,7 @@ actor SimulatedSetupScanner: SCSIChannel {
             state.replaceSubrange(456..<456 + gateway.utf8.count, with: Array(gateway.utf8))
             return state
         }()
+        case 0xF003: le(exitStatus)
         case 0x06 where missing: [UInt8](repeating: 0, count: 8)
         case 0x06: [1, 0, 0, 0, 1, 0, 0, 0] + Array(seenName.utf8) + [UInt8](repeating: 0, count: 36 - seenName.utf8.count)
             + Array("WPA2".utf8) + [0, 0, 0, 0] + Array("AES".utf8) + [0, 0, 0, 0, 0] + [0xD9, 0xFF, 0xFF, 0xFF, 3, 0, 0, 0]
@@ -616,6 +625,51 @@ extension NetworkSetupReadTests {
                                  + "ReadyNotificationPort=53220\n[wlan]\n")
         await #expect(throws: ScannerError.self) { try await USBScanner(channel: device).restoreFactoryName() }
         #expect(await device.nameWrites.isEmpty)
+    }
+}
+
+// Turning the iX100's ScanSnap Cloud mode off: Home's Initialize runs erase_token between 0xF001 1 and 0 (USB capture,
+// iX500, 2026-11-30); on the iX100 it turned Cloud mode off (2026-12-12).
+extension NetworkSetupReadTests {
+    static func iX100Scanner(_ device: SimulatedSetupScanner) -> USBScanner {
+        var configuration = USBScanner.Configuration()
+        configuration.model = .iX100
+        return USBScanner(channel: device, configuration: configuration)
+    }
+
+    @Test func turnsCloudModeOffWithEraseTokenOnly() async throws {
+        let device = SimulatedSetupScanner()
+        try await Self.iX100Scanner(device).turnOffCloudMode()
+        #expect(await device.sent == ["SETUP NET START ", "SETUP NET CMD   f001", "SETUP NET CMD   f003",
+                                      "SETUP NET CMD   f001", "SETUP NET END   "])
+        #expect(await device.maintenanceValues == [1, 0])
+        let runs = await device.runPayloads
+        #expect(runs.count == 1)
+        let path = Array("/usr/local/scanner/bin/cldcmu/erase_token".utf8)
+        #expect(runs.first.map { Array($0.prefix(path.count)) } == path)
+        #expect(runs.first?.count == 4080)
+        #expect(runs.first?.dropFirst(path.count).allSatisfy { $0 == 0 } == true)
+    }
+
+    @Test func aFailedRunStillLeavesMaintenanceAndEndsTheSession() async throws {
+        let device = SimulatedSetupScanner()
+        await device.setExitStatus(1)
+        await #expect(throws: ScannerError.self) { try await Self.iX100Scanner(device).turnOffCloudMode() }
+        #expect(await device.maintenanceValues == [1, 0])
+        #expect(await device.sent.last == "SETUP NET END   ")
+    }
+
+    @Test func turningCloudModeOffIsRefusedOnOtherModels() async throws {
+        for model in [ScanSnapModel.iX500, .iX1500] {
+            let device = SimulatedSetupScanner()
+            var configuration = USBScanner.Configuration()
+            configuration.model = model
+            await #expect(throws: ScannerError.self) {
+                try await USBScanner(channel: device, configuration: configuration).turnOffCloudMode()
+            }
+            #expect(await device.sent.isEmpty)
+            #expect(await device.runPayloads.isEmpty)
+        }
     }
 }
 

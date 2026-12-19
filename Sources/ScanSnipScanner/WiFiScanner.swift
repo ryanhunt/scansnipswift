@@ -131,12 +131,23 @@ public actor WiFiScanner {
                 return self
             }
             parameters.pageSize = .longPage
+            // A long page at 600 dpi jammed the iX500 (sense 3/80/01, 2026-12-13), so a hold there scans 300 dpi, as the
+            // iX1500's does.
+            if parameters.resolution == 600 { parameters.resolution = 300 }
             return .iX500(parameters, includeBacks: includeBacks)
         }
     }
 
     private let transport: any VENSTransport
     private let scanner: DiscoveredScanner
+
+    // Home 4.2.0 groups iX110 and iX100. Borrow the job only on a VENS announcement.
+    // Keep the actual identity for settings guards, provenance and warnings.
+    private var jobModel: ScanSnapModel? {
+        guard scanner.wiFiProtocol == .vens else { return nil }
+        return scanner.model == .iX110 ? .iX100 : scanner.model
+    }
+
     private let configuration: Configuration
     private var scanning = false
     /// Sheets whose read came back with no image during the last scan (seen with blank sheets; they produce
@@ -168,18 +179,31 @@ public actor WiFiScanner {
     /// are the app's to make, as ScanSnap Home makes them. Ends once the feeder has been empty for
     /// `nextSheetTimeout` after a sheet, then ends the job on a new connection and releases the scanner. Checked
     /// on hardware at 150 dpi (2026-11-30), 300 and 600 dpi (2026-12-04, from a Mac and an iPhone); 200 dpi and sides
-    /// larger than one read (3 MB) are not yet. Blank-page removal at 600 dpi is refused (`ScanParameters.invalidReason`).
+    /// larger than one read (3 MB) are not yet. Blank-page removal at 600 dpi is refused (`ScanParameters.invalidReason`), and so is a long page
+    /// at 600 dpi (it jams the iX500).
     ///
     /// Stopping (`stopAfterCurrentSheet()` or cancelling) with paper left in the feeder ends the job with `D6` on a
     /// new connection. Over USB the iX500 had already started picking the next sheet by then, and a job left open
     /// jammed it on the next scan; whether `D6` over Wi-Fi leaves that sheet ready is not yet checked.
     public func scan(_ parameters: VENS.ScanParameters, includeBacks: Bool = true) -> AsyncThrowingStream<Page, Error> {
-        if let reason = parameters.invalidReason {
+        if let reason = Self.iX500Refusal(parameters) {
             let (stream, continuation) = AsyncThrowingStream.makeStream(of: Page.self)
             continuation.finish(throwing: ScannerError.commandFailed(reason, nil))
             return stream
         }
         return start(.iX500(parameters, includeBacks: includeBacks))
+    }
+
+    /// Why the iX500 cannot scan `parameters`: `ScanParameters.invalidReason`, black and white, which it does not
+    /// make (only the iX1500 does, `IX1500Scanner`), or a long page at 600 dpi: the scanner took the settings, fed the
+    /// sheet and stopped with a paper jam (sense 3/80/01; firmware 0U00, 2026-12-13, Home's block). Use 300 dpi or less,
+    /// or the automatic size.
+    static func iX500Refusal(_ parameters: VENS.ScanParameters) -> String? {
+        if parameters.colorMode == .blackAndWhite { return "black and white (the iX500 scans colour only)" }
+        if parameters.pageSize == .longPage, parameters.resolution == 600 {
+            return "a long page at 600 dpi (it jams the iX500; use 300 dpi or less, or the automatic size)"
+        }
+        return parameters.invalidReason
     }
 
     private func start(_ job: Job) -> AsyncThrowingStream<Page, Error> {
@@ -294,7 +318,7 @@ public actor WiFiScanner {
             idleWaiters = []
             for waiter in waiters { waiter.resume() }
         }
-        guard scanner.model?.wiFi == .vens else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
+        guard jobModel?.wiFi == .vens else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
         guard let password = configuration.password ?? scanner.announcement.factoryPassword else {
             throw ScannerError.passwordRequired
         }
@@ -342,7 +366,7 @@ public actor WiFiScanner {
     /// a free-looking reply does not prove the scanner is free.
     public func owner() async throws -> Owner {
         if scanning { return .thisClient }
-        guard scanner.model?.wiFi == .vens else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
+        guard jobModel?.wiFi == .vens else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
         guard let password = configuration.password ?? scanner.announcement.factoryPassword else {
             throw ScannerError.passwordRequired
         }
@@ -505,7 +529,7 @@ public actor WiFiScanner {
                         noticePort: UInt16 = VENS.notificationPort) -> AsyncThrowingStream<StandbyEvent, Error> {
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: StandbyEvent.self)
         for case .iX500(let parameters, _) in [scanOnButton, onHold].compactMap({ $0 }) {
-            if let reason = parameters.invalidReason {
+            if let reason = Self.iX500Refusal(parameters) {
                 continuation.finish(throwing: ScannerError.commandFailed(reason, nil))
                 return stream
             }
@@ -550,7 +574,7 @@ public actor WiFiScanner {
 
     private func standbySession(_ jobs: ButtonJobs?, _ port: UInt16,
                                 _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws {
-        guard let model = scanner.model, model.wiFi == .vens, jobs == nil || jobs?.press.model == model else {
+        guard let model = jobModel, model.wiFi == .vens, jobs == nil || jobs?.press.model == model else {
             throw ScannerError.unsupportedModel(scanner.announcement.model)
         }
         endsJobOnNewConnection = model == .iX500
@@ -696,7 +720,7 @@ public actor WiFiScanner {
     // MARK: Session
 
     private func session(_ job: Job, _ continuation: AsyncThrowingStream<Page, Error>.Continuation) async throws {
-        guard scanner.model == job.model else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
+        guard jobModel == job.model else { throw ScannerError.unsupportedModel(scanner.announcement.model) }
         // The iX500 answers the end of a job only on a new connection, once the scan connection is closed.
         endsJobOnNewConnection = job.model == .iX500
         guard let password = configuration.password ?? scanner.announcement.factoryPassword else {
@@ -955,17 +979,20 @@ public actor WiFiScanner {
             configuration.onProgress?(.reading(page: index))
             let front = try await readDuplexSide(stream, back: false, imageIndex: imageIndex)
             let back = try await readDuplexSide(stream, back: true, imageIndex: imageIndex + 1)
-            // ScanSnap Home reads the sheet's image information after both sides; its layout is not confirmed and
-            // nothing uses it yet, so its answer is not checked.
-            _ = try await command(stream, VENS.imageInfoCommand(imageIndex: imageIndex + 1), inputLength: 0x20)
+            // The image information after both sides gives the window's size, then the sheet's. At 600 dpi the JPEGs
+            // have the whole window's height (5224 × 8808 for a 2768-line slip); at 300 dpi they already have the
+            // sheet's (iX500, firmware 0U00, 2026-12-12). Each side is cut to the sheet's lines.
+            let info = try await command(stream, VENS.imageInfoCommand(imageIndex: imageIndex + 1), inputLength: 0x20)
+            let lines = info.isGood ? FujitsuUSB.PageSize(data: info.data)?.lines ?? 0 : 0
             for (side, image) in [(FujitsuUSB.Side.front, front), (.back, back)] where side == .front || includeBacks {
                 guard !image.isEmpty else {
                     blankPagesSkipped += 1
                     configuration.onProgress?(.blankSheetSkipped)
                     continue
                 }
-                configuration.onProgress?(.pageRead(page: index, bytes: image.count))
-                emit(Page(index: index, format: .jpeg, data: Data(image), side: side, sheet: sheet))
+                let cut = FujitsuUSB.cutting(image, to: lines)
+                configuration.onProgress?(.pageRead(page: index, bytes: cut.count))
+                emit(Page(index: index, format: .jpeg, data: Data(cut), side: side, sheet: sheet))
                 index += 1
             }
             sheet += 1
@@ -999,7 +1026,7 @@ public actor WiFiScanner {
                              inputLength: 8)
         try await expectGood("CancelRead", stream, VENS.Command.cancelRead)
         try await expectGood("SetPreReadMode", stream, VENS.Command.setPreReadMode, output: VENS.windowBlock(parameters))
-        try await expectGood("SetParameters", stream, VENS.Command.setParameters, output: VENS.parameterBlock(parameters))
+        try await expectGood("SetParameters", stream, VENS.Command.setParameters, output: VENS.iX500ParameterBlock(parameters))
     }
 
     /// Closes the scan connection and ends the job on a new one, as the iX500 needs (it does not answer `D6` on

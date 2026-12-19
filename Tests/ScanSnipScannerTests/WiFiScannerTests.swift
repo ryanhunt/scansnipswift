@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import ScanSnipProtocol
 @testable import ScanSnipScanner
+@testable import ScanSnipTesting
 
 private let mac: [UInt8] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55]
 private let jpeg: [UInt8] = [0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9]
@@ -231,6 +232,18 @@ private func waitForRead(_ scanner: SimulatedScanner) async throws {
         let wifi = try await client(scanner, password: "2345")
         await #expect(throws: ScannerError.unsupportedModel("ScanSnap iX500")) { try await wifi.readNetworkSetup() }
         #expect(await scanner.events.isEmpty)
+    }
+
+    @Test func ix110UsesTheIX100JobOnlyWithVENS() async throws {
+        let scanner = SimulatedScanner(sheets: [jpeg])
+        await scanner.setModel("ScanSnap iX110")
+        let wifi = try await client(scanner)
+        let pages = try await collect(wifi.scan())
+        #expect(pages.map(\.data) == [Data(jpeg)])
+        try await waitForRelease(scanner)
+        #expect(await scanner.events.contains("D6"))
+        await #expect(throws: ScannerError.unsupportedModel("ScanSnap iX110")) { try await wifi.readNetworkSetup() }
+        await #expect(throws: ScannerError.unsupportedModel("ScanSnap iX110")) { try await wifi.setPowerOff(.oneHour) }
     }
 
     @Test func aScanReportsTheBatteryWhenItRegisters() async throws {

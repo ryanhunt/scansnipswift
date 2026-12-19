@@ -284,10 +284,18 @@ public enum SSNR {
         public let displayOrder: Int?
         /// `prof_desc`: the panel shows the chosen tile's on the Scan button.
         public var description: String? = nil
+        /// `scan_info`: the tile's scan settings, one entry per document type. The panel's own changes to a tile
+        /// (colour mode, sides, quality) come back here in `JSONCall.panelProfile`'s reply (iX1500, 2026-12-13).
+        public var scanInfo: [ScanSettings]? = nil
+
+        /// The settings the tile scans documents with: the `document` entry of `scan_info`, else its first.
+        public var scanSettings: ScanSettings? {
+            scanInfo?.first { $0.documentType == "document" } ?? scanInfo?.first
+        }
 
         enum CodingKeys: String, CodingKey {
             case id = "prof_id", name = "prof_name", userID = "user_id", userName = "user_name", iconID = "icon_id"
-            case colorID = "color_id", displayOrder = "disp_order", description = "prof_desc"
+            case colorID = "color_id", displayOrder = "disp_order", description = "prof_desc", scanInfo = "scan_info"
         }
     }
 
@@ -340,19 +348,99 @@ public enum SSNR {
         hostID(mac: mac).map { String(format: "%02x", $0) }.joined()
     }
 
+    private static let panelNameByteLimit = 29
+
+    /// A display name for a panel user or tile. Keep it below 30 UTF-8 bytes without splitting a character.
+    /// Strip apostrophes in direct input and in names a caller has already transliterated to ASCII.
+    public static func panelName(_ name: String) -> String {
+        let scalars = name.unicodeScalars.filter { scalar in
+            switch scalar.value {
+            case 0x27, 0x02BC, 0x2018, 0x2019, 0x201B, 0xFF07: false
+            case 0..<0x20, 0x7F...0x9F: CharacterSet.whitespacesAndNewlines.contains(scalar)
+            default: true
+            }
+        }
+        let clean = String(scalars).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return fittingPanelName(clean.precomposedStringWithCanonicalMapping)
+    }
+
+    /// Keep a trailing numbered suffix or bracketed tag visible when shortening the label in front of it.
+    private static func fittingPanelName(_ name: String, adding suffix: String = "") -> String {
+        let limit = panelNameByteLimit - suffix.utf8.count
+        if !name.isEmpty, name.utf8.count <= limit { return name + suffix }
+        var stem = name[...]
+        var tag = ""
+        if let space = name.lastIndex(of: " ") {
+            let candidate = name[name.index(after: space)...]
+            let contents = candidate.dropFirst().dropLast()
+            let numbered = candidate.first == "(" && candidate.last == ")"
+                && contents.utf8.allSatisfy { (48...57).contains($0) }
+            let bracketed = candidate.first == "[" && candidate.last == "]"
+            if !contents.isEmpty, candidate.utf8.count + 1 < limit, numbered || bracketed {
+                tag = String(name[space...])
+                stem = name[..<space]
+            }
+        }
+        var prefix = ""
+        var remaining = limit - tag.utf8.count
+        for character in stem {
+            remaining -= character.utf8.count
+            if remaining < 0 { break }
+            prefix.append(character)
+        }
+        prefix = prefix.trimmingCharacters(in: .whitespaces)
+        if prefix.isEmpty { return (tag.isEmpty ? "ScanSnip" : String(tag.dropFirst())) + suffix }
+        return prefix + tag + suffix
+    }
+
+    private static func availablePanelName(_ name: String, reserved: Set<String>) -> String {
+        guard reserved.contains(name) else { return name }
+        var number = 2
+        while true {
+            let candidate = fittingPanelName(name, adding: " (\(number))")
+            if !reserved.contains(candidate) { return candidate }
+            number += 1
+        }
+    }
+
+    private static func panelTileNames(_ profiles: [PanelProfile]) -> [String] {
+        var names = profiles.map { panelName($0.name) }
+        // Reserve explicit labels before assigning new tags. Order by ID so moving a tile keeps its label.
+        var reserved = Set(names)
+        var seen = Set<String>()
+        for index in profiles.indices.sorted(by: { profiles[$0].id < profiles[$1].id }) {
+            let name = names[index]
+            if !seen.insert(name).inserted {
+                names[index] = availablePanelName(name, reserved: reserved)
+                reserved.insert(names[index])
+            }
+        }
+        return names
+    }
+
     /// A profile this host puts on the touch panel.
     public struct PanelProfile: Sendable, Equatable {
         /// 32 uppercase hexadecimal digits; keep it the same across writes.
         public var id: String
-        public var name: String
+        /// The label that appears on the tile, normalised to fit the panel.
+        public var name: String {
+            didSet { name = SSNR.panelName(name) }
+        }
         /// The tile's picture: 1 ScanSnap Home, 2 business cards, 3 email, 7 folder, 24 receipts, 66 to 91 the
         /// letters A to Z (68 is C).
         public var iconID: Int
-        /// The description, up to 48 characters; the panel shows the chosen tile's on the Scan button.
-        public var description: String
+        private static let descriptionLimit = 48
+
+        /// The Scan button shows the first 48 characters. Store exactly what both transports compare and write.
+        public var description: String {
+            didSet { description = String(description.prefix(Self.descriptionLimit)) }
+        }
         /// The tile's own colour (one of `userColorIDs`), or nil for its user's. The panel draws each tile in its
         /// own colour and the user's icon in the user's (checked 2026-12-06: a pink user with a green tile).
         public var colorID: Int?
+        /// The settings the panel shows on the tile (and a person can change there before a scan), or nil for
+        /// ScanSnap Home's template: automatic colour and quality, both sides. A nil field keeps the template's value.
+        public var scanSettings: ScanSettings?
 
         /// The icon for a name's first letter (A = 66 to Z = 91, either case), or nil if it starts with no letter A to Z.
         public static func letterIconID(for name: String) -> Int? {
@@ -361,21 +449,25 @@ public enum SSNR {
             return 66 + Int(first.value - UnicodeScalar("A").value)
         }
 
-        public init(id: String, name: String, iconID: Int, description: String = "", colorID: Int? = nil) {
+        public init(id: String, name: String, iconID: Int, description: String = "", colorID: Int? = nil,
+                    scanSettings: ScanSettings? = nil) {
             self.id = id
-            self.name = name
+            self.name = SSNR.panelName(name)
             self.iconID = iconID
-            self.description = description
+            self.description = String(description.prefix(Self.descriptionLimit))
             self.colorID = colorID
+            self.scanSettings = scanSettings
         }
     }
 
     /// `JSONCall.writeProfiles`' JSON for one user: the user (as `conn_user`, with the current selection) and its
-    /// profiles, laid out as ScanSnap Home writes it. The settings are the Healthcare template's that ScanSnap Home
-    /// wrote for a new profile (automatic colour and resolution, both sides); the computer applies its own settings.
+    /// profiles, laid out as ScanSnap Home writes it. Each tile's settings are its `scanSettings`, else the Healthcare
+    /// template's that ScanSnap Home wrote for a new profile (automatic colour and resolution, both sides).
     public static func profileWriteJSON(userName: String, userID: String, hostID: String, colorID: Int,
                                         hostAddress: String, selection: ProfileList.Selection,
                                         profiles: [PanelProfile]) -> [UInt8] {
+        let userName = panelName(userName)
+        let names = panelTileNames(profiles)
         func quoted(_ text: String) -> String {
             var out = "\""
             for scalar in text.unicodeScalars {
@@ -389,19 +481,20 @@ public enum SSNR {
             return out + "\""
         }
         let entries = profiles.enumerated().map { index, profile in
-            """
+            let settings = profile.scanSettings
+            return """
                 {
                   "scan_info" : [
                     {
                       "service_name" : "",
-                      "paper_handling" : "both",
+                      "paper_handling" : "\(settings?.sides?.rawValue ?? "both")",
                       "doc_type" : "document",
-                      "resolution" : "auto",
+                      "resolution" : "\(settings?.quality?.rawValue ?? "auto")",
                       "color_mode_select" : [ "auto", "color", "gray", "monochrome" ],
                       "long_page" : true,
                       "paper_handling_select" : [ "both", "single" ],
                       "resolution_select" : [ "auto", "normal", "fine", "superfine", "excellent" ],
-                      "color_mode" : "auto"
+                      "color_mode" : "\(settings?.colorMode?.rawValue ?? "auto")"
                     }
                   ],
                   "operate_limit" : 0,
@@ -413,7 +506,7 @@ public enum SSNR {
                   "scan_limit" : 0,
                   "color_id" : \(profile.colorID ?? colorID),
                   "prof_revision" : 1,
-                  "prof_name" : \(quoted(profile.name)),
+                  "prof_name" : \(quoted(names[index])),
                   "classification_type" : 1,
                   "host_address" : \(quoted(hostAddress)),
                   "isScanSnapCloud" : false,
@@ -464,11 +557,15 @@ public enum SSNR {
         guard var list = (try? JSONSerialization.jsonObject(with: Data(current))) as? [String: Any],
               let mine = (try? JSONSerialization.jsonObject(with: Data(ours))) as? [String: Any],
               let mineUsers = mine["conn_user"] as? [String: Any],
-              let user = (mineUsers["users"] as? [[String: Any]])?.first,
+              var user = (mineUsers["users"] as? [[String: Any]])?.first,
               let hostID = user["host_id"] as? String,
+              let name = user["name"] as? String,
               let myProfiles = mine["profiles"] as? [[String: Any]] else { return nil }
         var users = list["conn_user"] as? [String: Any] ?? [:]
         var userList = users["users"] as? [[String: Any]] ?? []
+        let otherNames = userList.filter { $0["host_id"] as? String != hostID }.compactMap { $0["name"] as? String }
+        let userName = availablePanelName(panelName(name), reserved: Set(otherNames))
+        user["name"] = userName
         if let index = userList.firstIndex(where: { $0["host_id"] as? String == hostID }) {
             if updatingUser || replacingProfiles {
                 userList[index]["name"] = user["name"]
@@ -483,7 +580,11 @@ public enum SSNR {
         if replacingProfiles {
             // By the user ID given, not the profiles': writing none must still remove the user's old ones.
             let others = (list["profiles"] as? [[String: Any]] ?? []).filter { $0["user_id"] as? String != userID }
-            list["profiles"] = others + myProfiles
+            list["profiles"] = others + myProfiles.map { profile in
+                var profile = profile
+                profile["user_name"] = userName
+                return profile
+            }
         } else if list["profiles"] == nil {
             list["profiles"] = [[String: Any]]()
         }
@@ -507,17 +608,27 @@ public enum SSNR {
     /// user's) and descriptions. A user the list lacks counts as differing.
     public static func differs(_ list: ProfileList, hostID: String, userID: String, userName: String, colorID: Int,
                                profiles: [PanelProfile]?) -> Bool {
-        guard let user = list.users?.users.first(where: { $0.hostID == hostID }) else { return true }
+        guard let users = list.users?.users, let user = users.first(where: { $0.hostID == hostID }) else { return true }
+        let otherNames = users.filter { $0.hostID != hostID }.map(\.name)
+        let userName = availablePanelName(panelName(userName), reserved: Set(otherNames))
         if user.name != userName || user.colorID.map({ $0 != colorID }) == true { return true }
         guard let profiles else { return false }
         let ours = Dictionary(list.profiles.filter { $0.userID == userID }.map { ($0.id, $0) },
                               uniquingKeysWith: { first, _ in first })
         guard Set(ours.keys) == Set(profiles.map(\.id)) else { return true }
-        return profiles.contains { wanted in
+        return zip(profiles, panelTileNames(profiles)).contains { wanted, name in
             guard let have = ours[wanted.id] else { return true }
-            return have.name != wanted.name || have.iconID != wanted.iconID
+            return have.name != name || have.userName.map { $0 != userName } == true || have.iconID != wanted.iconID
                 || have.colorID != (wanted.colorID ?? colorID) || (have.description ?? "") != wanted.description
+                || wanted.scanSettings.map { settingsDiffer(have.scanSettings, $0) } == true
         }
+    }
+
+    /// Whether a tile's settings on the scanner differ from the ones wanted; a nil wanted field is not compared.
+    static func settingsDiffer(_ have: ScanSettings?, _ wanted: ScanSettings) -> Bool {
+        guard let have else { return true }
+        return wanted.colorMode.map { $0 != have.colorMode } == true || wanted.sides.map { $0 != have.sides } == true
+            || wanted.quality.map { $0 != have.quality } == true
     }
 
     // MARK: Notices
@@ -563,12 +674,146 @@ public enum SSNR {
 
     // MARK: Scan settings
 
-    /// `VENS.Command.setParameters` data for the iX1500: the iX500's block (`VENS.parameterBlock`) with ScanSnap
-    /// Home's iX1500 quality byte (40) for 300 dpi, `0d` where the iX500's is `00`. Other resolutions are sent as
-    /// for the iX500 and are not yet checked on an iX1500.
+    /// `VENS.Command.setParameters` data for the iX1500. For `.automatic` and `.longPage` with `cropsToPaper` (the
+    /// default) the scanner crops each side to the paper (`croppingParameterBlock`); otherwise it is ScanSnap Home's
+    /// block (`homeParameterBlock`), which brings the whole window. At 600 dpi it is always Home's block: the cropping
+    /// block hung the scanner there (`wiFiParameters`). Black and white is always `blackAndWhiteParameterBlock`.
     public static func parameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
+        if parameters.colorMode == .blackAndWhite { return blackAndWhiteParameterBlock(parameters) }
+        return parameters.cropsToPaper && parameters.resolution != 600 && [.automatic, .longPage].contains(parameters.pageSize)
+            ? croppingParameterBlock(parameters) : homeParameterBlock(parameters)
+    }
+
+    /// Whether a scan with `parameters` sends `E9` (`VENS.windowBlock`) before `D4`: in colour, as ScanSnap Home does.
+    /// Black and white does not, as the ScanSnap iOS app (2026-12-12): its `E9` would carry a colour window.
+    public static func sendsPreReadMode(_ parameters: VENS.ScanParameters) -> Bool {
+        parameters.colorMode == .color
+    }
+
+    /// The settings the iX1500 is sent over Wi-Fi for `parameters`. At 600 dpi a `.longPage` becomes `.automatic`
+    /// (373 mm), and the scanner does not crop: each side comes back with the whole window's width, grey backing
+    /// beside the paper, cut to the sheet's length. Other resolutions, and black and white (whose window is at most
+    /// 300 dpi), are sent as given.
+    ///
+    /// Checked from a Mac in one-button mode (firmware AB00, 2026-12-11): at 600 dpi `D4` with the long page was
+    /// refused (sense 05/26/00) with cropping on and off; the cropping block at the automatic size was taken, but the
+    /// first read never came and the scanner answered nothing until it was turned off and on. Home's block at the
+    /// automatic size scanned both sides (5224 pixels wide) in 7.5 s. A sheet longer than 373 mm needs 300 dpi or less.
+    /// What a Scan press or hold on a tile scans over Wi-Fi (`IX1500Scanner.standby`): an app can record the settings a
+    /// button scan used without copying these rules.
+    ///
+    /// - A press scans `parameters`; a hold `onHold`, else `parameters` as a long page.
+    /// - With `tile` (the tapped tile's settings, when `followsPanelSettings` is on) they replace the app's
+    ///   (`ScanSettings.applied(to:)`), and `includeBacks` follows the tile's sides.
+    /// - A hold without `onHold` is for a sheet longer than the automatic size, so it stays a long page: colour at
+    ///   600 dpi goes at 300, as the iX1500 refuses a long page at 600 (2026-12-11), also when the tile asks for 600.
+    ///   `onHold` is scanned as given (with the tile's settings).
+    /// - Then `wiFiParameters`: colour at 600 dpi goes at the automatic size, uncropped.
+    public static func buttonScanParameters(_ parameters: VENS.ScanParameters, includeBacks: Bool, held: Bool,
+                                            onHold: VENS.ScanParameters? = nil, tile: ScanSettings? = nil)
+        -> (parameters: VENS.ScanParameters, includeBacks: Bool) {
+        var scan = parameters
+        if held {
+            if let onHold { scan = onHold } else { scan.pageSize = .longPage }
+        }
+        var backs = includeBacks
+        if let tile {
+            let followed = tile.applied(to: scan)
+            scan = followed.parameters
+            backs = followed.includeBacks ?? backs
+        }
+        if held, onHold == nil, scan.colorMode == .color, scan.resolution == 600 { scan.resolution = 300 }
+        return (wiFiParameters(scan), backs)
+    }
+
+    public static func wiFiParameters(_ parameters: VENS.ScanParameters) -> VENS.ScanParameters {
+        guard parameters.colorMode == .color, parameters.resolution == 600 else { return parameters }
+        var sent = parameters
+        if sent.pageSize == .longPage { sent.pageSize = .automatic }
+        sent.cropsToPaper = false
+        return sent
+    }
+
+    /// ScanSnap Home's `D4` data for the iX1500: the iX500's block (`VENS.parameterBlock`) with Home's iX1500
+    /// quality byte (40) for 300 dpi, `0d` where the iX500's is `00`. Other resolutions are sent as for the iX500.
+    /// The scanner sends the whole window's width, grey backing beside the paper: Home crops on the computer
+    /// (2608 pixels wide at 300 dpi for every sheet, captured 2026-12-06).
+    /// Colour only.
+    public static func homeParameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
         var block = VENS.parameterBlock(parameters)
         if parameters.resolution == 300 { block[40] = 0x0D }
+        return block
+    }
+
+    /// `D4` data that has the iX1500 crop each side to the paper, as the ScanSnap iOS app asks for it (captured
+    /// 2026-12-06, 200 dpi, automatic size and colour). With the app's block the window was the whole 8.7 in, and
+    /// the JPEGs came back 1166 × 806 and 1174 × 803 pixels for a slip; with Home's block every side is 1741 pixels
+    /// wide at 200 dpi.
+    ///
+    /// The layout is the iX100's (`VENS.iX100ParameterBlock`) with byte 1 = 3 and byte 4 the iX500's double-feed
+    /// detection. It differs from Home's block in byte 5 (1), byte 9 (`C8`), byte 10 (`80` at every resolution),
+    /// and the window descriptor's `82 0B` (Home: `81` and a quality) and `01 01 01` at 22. Which of them makes the
+    /// scanner crop is not known, so they are sent together. Two things differ from the app's block: one colour
+    /// window (the app adds a grey one, id 1, and byte 7 `C1`, for automatic colour; the iX100's app sends one
+    /// window and `80` for colour), and the height is `pageSize`'s, as in the `E9` window (the app's automatic
+    /// height is `45A4`, 14.86 in; the app sends no `E9`). Byte 13 is `80` at 600 dpi, as Home sends it.
+    /// Checked from a Mac at 300 dpi, long page (2026-12-09): a slip came back 1720 and 1722 pixels wide of 2608.
+    /// The iX500 over Wi-Fi took it at 150, 200 and 300 dpi, automatic size and long page, and at 600 dpi at the
+    /// automatic size (2026-12-12 and 12-13). Never send it to an iX1500 at 600 dpi: the scanner took it at the
+    /// automatic size, then sent no image and stopped answering until turned off and on (2026-12-11), also with byte 13 `00` and without `E9`
+    /// as the iOS app sends it (2026-12-12); `parameterBlock` sends Home's there.
+    public static func croppingParameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
+        precondition(parameters.isValid, "Unsupported: \(parameters.invalidReason ?? "")")
+        precondition(parameters.colorMode == .color, "Black and white: blackAndWhiteParameterBlock")
+        let dpi = UInt16(parameters.resolution)
+        let size = parameters.pageSize.size
+        var descriptor: [UInt8] = [0x00, 0x10] + VENS.bigEndian(dpi) + VENS.bigEndian(dpi) + [5, 0x82, 0x0B, 0]
+        descriptor += VENS.bigEndian(size.width) + VENS.bigEndian(size.height) + [4, 0, 0, 0, 1, 1, 1]
+        descriptor += [UInt8](repeating: 0, count: 48 - descriptor.count)
+        return croppingBlockHeader(parameters, dpi: dpi) + descriptor
+    }
+
+    /// `D4` data for black and white made and cropped on the iX1500, as the ScanSnap iOS app asks for its Best black
+    /// and white (captured 2026-12-12): the cropping block's 32 bytes (`croppingParameterBlock`, byte 13 `00`), then
+    /// the iX100 app's black-and-white window (`VENS.iX100ParameterBlock`): `00 40`, the window's resolution
+    /// (`ScanParameters.windowResolution`, half the pages'), `00 03 00 00`, width and height, `04`, `01 01 01 01` at 22
+    /// and `06` at 28. Sent with no `E9` (`sendsPreReadMode`). At a 300 dpi window the scanner sent a clean G4 TIFF at
+    /// 600 dpi, cropped to the sheet; a 600 dpi window gave broken G4 data marked 1200 dpi (never sent:
+    /// `ScanParameters.blackAndWhiteResolutions`).
+    ///
+    /// Two things differ from the app's block. Byte 1 is 3 (both sides), where the app sent 1 and read the front only,
+    /// so a sheet's sides are read as in colour (front `2n`, back `2n + 1`). The height is `pageSize`'s, as in the
+    /// colour cropping block (the app's automatic height is `45A4`, ours `44DC`).
+    ///
+    /// Checked from a Mac in one-button mode (firmware AB00, 2026-12-12), one marked sheet each: 600 dpi pages at the
+    /// automatic size and as a long page, 400 and 300 dpi as a long page. Both sides came back each time as clean G4
+    /// TIFFs at the pages' resolution, cropped to the sheet and at its own length (3488 × 2490 at 600 dpi).
+    public static func blackAndWhiteParameterBlock(_ parameters: VENS.ScanParameters) -> [UInt8] {
+        precondition(parameters.isValid, "Unsupported: \(parameters.invalidReason ?? "")")
+        precondition(parameters.colorMode == .blackAndWhite, "Colour: parameterBlock")
+        let dpi = UInt16(parameters.windowResolution)
+        let size = parameters.pageSize.size
+        var descriptor: [UInt8] = [0x00, 0x40] + VENS.bigEndian(dpi) + VENS.bigEndian(dpi) + [0, 0x03, 0, 0]
+        descriptor += VENS.bigEndian(size.width) + VENS.bigEndian(size.height) + [4, 0, 0, 0, 1, 1, 1, 1, 0, 0, 6]
+        descriptor += [UInt8](repeating: 0, count: 48 - descriptor.count)
+        return croppingBlockHeader(parameters, dpi: dpi) + descriptor
+    }
+
+    /// The 32 bytes before the window in the iOS app's blocks, for a window of `dpi`.
+    private static func croppingBlockHeader(_ parameters: VENS.ScanParameters, dpi: UInt16) -> [UInt8] {
+        var block = [UInt8](repeating: 0, count: 32)
+        block[1] = 3
+        block[2] = 1
+        block[3] = 1
+        block[4] = parameters.detectsDoubleFeed ? 0xD0 : 0x00
+        block[5] = 1
+        block[6] = 0xC1
+        block[7] = 0x80
+        block[8] = parameters.removesBlankPages ? 0xE0 : 0x80
+        block[9] = 0xC8
+        block.replaceSubrange(10...12, with: [0x80, 0x80, 0x80])
+        block[13] = dpi == 600 ? 0x80 : 0x00
+        block[31] = 0x30
         return block
     }
 }

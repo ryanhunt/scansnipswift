@@ -192,6 +192,13 @@ import Testing
         // Home's quit: the same page with 7.
         #expect(FujitsuUSB.resumeCloudWaitModePage == [0, 0, 0, 0, 0x2C, 0x06, 0x07, 0, 0, 0, 0, 0])
     }
+
+    @Test func objectPositionActions() {
+        // OBJECT POSITION (31) with the action in byte 1, 10-byte CDB: 1 load, 4 halt, 0 discharge.
+        #expect(FujitsuUSB.Command.feed == [0x31, 0x01, 0, 0, 0, 0, 0, 0, 0, 0])
+        #expect(FujitsuUSB.Command.halt == [0x31, 0x04, 0, 0, 0, 0, 0, 0, 0, 0])
+        #expect(FujitsuUSB.Command.discharge == [0x31, 0x00, 0, 0, 0, 0, 0, 0, 0, 0])
+    }
 }
 
 @Suite struct CommandBlockParsingTests {

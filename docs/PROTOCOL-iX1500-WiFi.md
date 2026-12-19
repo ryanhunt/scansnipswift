@@ -75,6 +75,15 @@ found.
 **Icons:** the letter icons A and B are `icon_id` 66 and 67. Home's picker offers 100 icons (pictures, then 0-9,
 then A-Z); the picker's order does not match the numbers (Photo Album is 12, Scan to Cloud 21, Receipts 24).
 
+**Settings changed on the panel** (2026-12-13, firmware AB00, from a Mac over Wi-Fi): with our tile changed on the
+panel to simplex and black and white, the `0x0200` reply after Scan had `scan_info` `[{"doc_type": "document",
+"color_mode": "monochrome", "paper_handling": "single", "resolution": "auto", "long_page": true, ...}]` with the
+`_select` lists we wrote. So the panel's choice reaches the host in the tile's profile, and the host applies it
+(`SSNR.ScanSettings`). Written by us over USB (2026-12-13), `resolution` `normal`, `fine`, `superfine` and
+`excellent` showed as Normal, Better, Best and Excellent, `color_mode` `gray` as Gray, and `paper_handling` `single` as
+Simplex. A tile changed on the panel and scanned showed its written settings again afterwards, with no write from us:
+a panel change lasts one scan.
+
 **Profile settings:** Home wrote `paper_handling` `single` and `color_mode` `color` for a profile set to simplex
 and colour, and `both` and `auto` for the defaults. Home's file format, title and save folder are not in the
 profile. The `E9` and `D4` blocks Home sent were the same for both profiles (colour, both sides, automatic), so
@@ -207,7 +216,22 @@ write and the panel drew the user's icon (top left, and in the user list) pink a
 user's colour. `SSNR.PanelProfile.colorID` sets a tile's own (nil takes the user's), and the listener rewrites the
 tiles when a tile's colour on the scanner differs from it.
 
+## Panel user and tile names
+
+In December 2026 an iX1500 rejected a Wi-Fi panel write from an M1 Mac running macOS 27.3 with ScanSnipSwift 0.4.8.
+The panel showed an internal error and identified `#name(String:1,30):…#users[4]`. The submitted user name was
+31 ASCII characters and included a straight apostrophe. The report establishes an overlength user name in the
+rejected payload. An independent apostrophe failure and the scanner's Unicode length rules are unverified.
+
+`SSNR` bounds the app's `conn_user.users[].name`, profile `user_name` and `prof_name` to 29 UTF-8 bytes at a
+character boundary. It removes straight and typographic apostrophes, collapses whitespace and uses `ScanSnip`
+if the label is empty. Numbered suffixes and bracketed tags fit within the same limit. Comparison uses the names
+that will be written, including any collision suffixes. Wi-Fi and USB share the encoder and comparison. Local
+tests decode both transports' profile writes and check that reading the names back does not trigger another write.
+
 The panel also shows the chosen tile's `prof_desc` on the Scan button ("Scan to ScanSnip").
+ScanSnipSwift keeps the first 48 Swift characters of each app-supplied description, including any prefix.
+The scanner's exact counting rule for Unicode remains unverified.
 
 ## Next to the iX500 and iX100: discovery and reads without registering (2026-12-06)
 
@@ -232,6 +256,56 @@ to the iX1500:
 - **Who is chosen, without registering:** `C2` (bytes 16 and 32-39) and sub `0x0100`'s `conn_user`, which needs no
   registration, give the panel's state, the chosen user's host ID and every user's name: `IX1500Scanner.readStatus()`,
   `scansnip owner`. This is the iX1500's answer to `WiFiScanner.owner()`, which registers and releases.
+
+## App-initiated mobile scan without a profile
+
+**Worked over Wi-Fi from a Mac, 2026-12-16, iX1500 firmware AB00.** ScanSnap Home was closed,
+the panel was idle with an existing user selected, and the feeder held paper. With a fresh
+mobile identity and no profiles, `scansnip ix1500 scan <address> --out scans/ --trace` fed one
+sheet and returned both sides as 300 dpi colour JPEGs. Both decoded in ImageIO. No one needed
+to press Scan. The client opened no notice listener and sent no JSON command (`0x41`).
+
+1. Check `C2` on its own scan channel. Require a complete 48-byte reply, idle panel (`80`
+   at byte 16) and paper (byte 3 bit 7 clear). Close the channel.
+2. Start UDP heartbeats. Register with `0x11`, mode 1, a name and a zero host ID. The reply
+   had status `01000000`. Read INQUIRY and page `F0` on a new channel, close it and ask
+   for control status (`0x30`).
+3. Open the job channel. Check `C2` for the mobile panel (`C0`) and paper. Send `D5 00 00 01 08 08`
+   immediately. This run used `C2 D8 E9 D4 C2 03`, with a 32-byte window and 80-byte parameter
+   block, then `E0`, the two side reads with sense and the image information read.
+4. After `C2`, the next `E0` reported no paper. End with `D6`, close the channel and release with
+   `0x12`. Separate status checks before and after the run found the same selected user and user list.
+   After release the feeder was empty, the panel idle and discovery showed no holder.
+
+This is a temporary reservation. Even though no tile is used, the panel changes to mobile mode
+during the job. The initial idle check cannot exclude a simultaneous claim. This confirms the
+iX1500 path only. The iX2500 uses a separate [HTTPS API](PROTOCOL-iX2500-WiFi.md).
+
+## App-initiated scan without registration
+
+**Connection closed at StartJob (2026-12-15).** With USB disconnected, an existing user selected
+and the panel's Scan button disabled, discovery showed no holder. The iX1500 answered status with
+the panel idle and paper loaded. On a new scan connection it answered `C2` again, then closed the
+connection at `D5` with no status or sense. No `E0` or `D6` was sent. A fresh status read showed
+the panel idle, the same selection and user list, and paper still loaded.
+
+**Retry with Home’s opening reads (2026-12-15).** A temporary checker required each command to
+succeed before proceeding. INQUIRY and page `F0` succeeded on the new scan connection. `E7`
+answered CHECK CONDITION and REQUEST SENSE returned no usable sense data. The checker stopped
+before `D5`, so this run says nothing about whether the two INQUIRY reads alone would help.
+A fresh status read again showed idle, the same selection and users, and paper still loaded.
+
+All successful Wi-Fi scans observed so far registered first. Mode 1 can temporarily take the panel
+from a connected computer, so callers opt into it explicitly.
+
+In the default `.panelUser` mode, `IX1500Scanner.scan(onPage:)` tries the existing job sequence on the same channel as a complete
+idle `C2` (byte 16 equal to `80`). It sends no registration, announcement, profile request or release.
+It attempts `D6` only after an acknowledged `D5`. If that reply is lost, ownership is unknown.
+The idle check cannot exclude a simultaneous claim.
+
+This result rules out the tested unregistered sequence. It does not establish which registration
+or preamble is required. The next useful evidence would be a trace of a successful app-initiated
+Wi-Fi scan that leaves panel ownership unchanged, starting before the first control command.
 
 ## Renaming and removing users and tiles (2026-12-06)
 
@@ -534,6 +608,178 @@ panel user `IX1500Scanner` had added over Wi-Fi (`scansnip usb panel`, then `usb
   user. The chosen user and its tile stayed. The announce and `0x0410` named the user being removed, and both were
   answered.
 
+## Cropping to the paper on the scanner (2026-12-09)
+
+ScanSnap Home's iX1500 blocks bring the whole window's width over Wi-Fi and USB (2608 pixels at 300 dpi, grey backing
+beside the paper); Home crops on the computer. The scanner can crop itself:
+
+- **Over Wi-Fi**, the ScanSnap iOS app's `D4` block (from the app capture above, 200 dpi, automatic size and colour) is
+  the iX100's layout with byte 1 = 3: byte 5 = 1, `C8` at 9, `80` at 10, and each window `.. 05 82 0B 00 ..` with
+  `01 01 01` at 22. Its JPEGs came back 1166 × 806 and 1174 × 803 with a full-width window. Which byte does it is not
+  known; `SSNR.croppingParameterBlock` sends them together with one colour window. Checked from a Mac (one-button
+  mode, 300 dpi, long page, 2026-12-09): a slip came back 1720 × 1215 and 1722 × 1213 from an 863 mm window 2608
+  pixels wide, and the job ended cleanly. The image information then had more than the iX500's layout: `0A30 27D0`
+  (window), `06C0 04C0` (the sheet, 1728 × 1216), then `01 00`, the resolution twice (`012C`), and `06BA 04BD`, the
+  back's JPEG size (1722 × 1213). The front came back rotated 180° from the same sheet's USB scan; whether the block
+  turns on automatic rotation or the sheet was loaded the other way round is not known.
+- **Over USB**, MODE SELECT page `3C` (offsets from the page code, as SANE's `fujitsu-scsi.h` names them; facts only):
+  2 bit 7 automatic width, 3 bit 7 automatic length (Home sets this one), 4 bit 7 deskew, 5 bits 7-6 overscan (`11`
+  on, `10` off). Home sends `00 80 00 C0` (overscan on). With `80 80 80 80` the page-size read gave the sheet's width
+  (`06 C8`, `06 A0`, `06 C0` of `0A 30` at 300 dpi) and each JPEG came back that wide, within a few pixels, front and
+  back, three sheets (firmware AB00). The limits page's hybrid crop and deskew bit (`F0` byte `0x59` bit 3) is clear
+  on this scanner, so it says nothing either way.
+- **Never automatic width with overscan on** (`80 80 00 C0`): the first READ waited 33.6 s and failed
+  (`0xE00002D6`), and so did every command after it, a new IOUSBHost session included, until the scanner was turned
+  off and on.
+
+## Stopping early over USB: each sheet ejected drags in the next (2026-12-09)
+
+`USBScanner` with `maximumSheets` 1 (`scansnip usb scan --sheets 1`) and five marked sheets in the feeder, from a Mac,
+firmware `AB00`. After the first sheet the hardware status read `00 00 80 00`: the second sheet already picked
+(byte 2 bit 7), more paper behind it. The early end used to send OBJECT POSITION halt (`31 04`, answered at once)
+and `F1 04` cancel (0.75 s), as for the iX500. That ejected the second sheet cleanly, as on the iX500, but dragged
+the third part-way in: the panel showed a jam and the status stayed `00 00 80 00`.
+
+- OBJECT POSITION discharge (`31 00`, action 0, named so in SANE's `fujitsu-scsi.h`) sent before the halt answered
+  at once and moved nothing: no sheet had been loaded.
+- Load (`31 01`, answered in 0.02 s, nothing seen to move) then discharge (0.98 s) ejected the dragged third sheet
+  and dragged the fourth in, the status again `00 00 80 00`. Load then discharge again ejected the fourth (0.9 s);
+  the fifth had been taken out by hand, and the status read `00 00 00 80`, nothing in the path and the feeder empty.
+- So byte 2 bit 7 tracks a sheet in the paper path, and a dragged sheet still covers the feeder sensor (byte 3 bit
+  7 clear with only that sheet left).
+
+`USBScanner` now follows halt and cancel with load then discharge while byte 2 bit 7 is set (at most 60 times): every
+sheet left in the feeder comes out unscanned, about a second each, and none is left half fed. Checked with four
+labelled sheets and `--sheets 1` (2026-12-10): sheet 1 scanned, then halt, cancel and two rounds of load and discharge
+(0.97 s and 0.90 s), sheets 2 to 4 out cleanly with no jam, and the status read `00 00 00 80`. No way is known to keep the rest in the feeder, as the
+iX500 does. What ScanSnap Home sends to stop partway is not known.
+
+After that end the panel stayed on its scanning screen (a spinner and the sheet count), as it had after the iPad's
+lost-sheet scan (2026-12-06) until a later scan ended cleanly. MODE SELECT page `2C` `05`, which Home sends once a job
+is over, cleared it at once (2026-12-10; `C2` byte 16 read `80` before and after). `USBScanner` now sends it at the end
+of a job that ended with halt and cancel on a scanner with a touch panel (checked 2026-12-10, three labelled sheets and
+`--sheets 1`: sheets 2 and 3 out cleanly, the `05` answered in 0.36 s and the panel left its scanning screen). A clean
+end (the last feed answered 3/80/03) needs none.
+
+While another client held the scanner over Wi-Fi, `C2` byte 16 read `e0` and every paper command over USB answered
+3/80/33 (the iX100's "waiting for ScanSnap Cloud" sense); once it let go, byte 16 read `80` and the scan worked.
+
+## A USB cable keeps the one-button screen away (2026-12-09)
+
+With the iX1500's USB cable plugged into a Mac (no program holding it), a Wi-Fi mode-1 registration was accepted
+(`01000000`) but the panel stayed on the chosen user's "The device is not responding", `C2` byte 16 `80` instead of
+`c0`, and Scan never reached the registered host (twice). With the cable unplugged the same registration brought the
+one-button screen (`c0`) and the press arrived at once. Repeated `0x12` notices (kind 18) came while the cable was in;
+what they mean is not known.
+
+## 600 dpi over Wi-Fi: no long page, no cropping (2026-12-11)
+
+From a Mac in one-button mode (firmware AB00), one marked sheet each time, `D5`, `D8`, `E9`, `D4` as above:
+
+| Page size | `D4` block | Result |
+|---|---|---|
+| Long page (863 mm) | cropping | `E9` taken, `D4` refused, sense 05/26/00 (invalid field in the parameter list) |
+| Long page | Home's | the same refusal, twice, before any feed; the scanner stood by again |
+| Automatic (373 mm) | cropping | `D4` taken and the sheet fed, but the first `28` read got no answer in 60 s; `D6` and `C2` went unanswered after it, until the scanner was turned off and on |
+| Automatic | Home's | both sides, 5224 pixels wide (the whole window) and cut to the sheet, in 7.5 s; the job ended cleanly |
+
+`E9` takes the long window at 600 dpi; only `D4` refuses it, so the limit is the scanner's and not the window field's
+size. PFU's ScanSnap Home help also caps long pages at Excellent quality (600 dpi) at about 360 mm. The cropping
+block's 600 dpi bytes (13 = `80`, as Home's; `82 0B` in the descriptor where Home's 600 dpi block has `81 0A`) were never
+captured: which of them hangs the scanner is not known. `SSNR.wiFiParameters` therefore sends 600 dpi at the automatic
+size with Home's block, and `IX1500Scanner` holds a long page at 300 dpi. Byte 13 and `E9` were then ruled out (next
+sections): the scanner does not crop colour at 600 dpi.
+
+## 1200 dpi: made by ScanSnap's software, not the scanner (2026-12-12)
+
+PFU's manual for the touch panel ([Displayed Screens on the Touch
+Panel](https://www.pfu.ricoh.com/imaging/downloads/manual/scansnap_help/en/pc/topic/ope_lcd_window.html), the iX1500,
+iX1600 and iX2500 help) lists four fixed image-quality levels: Normal 150 dpi (300 in black and white), Better 200 (400),
+Best 300 (600) and Excellent 600 (1200). 1200 dpi is only Excellent's black-and-white value; the page has no footnote on
+how it is made. The ScanSnap iOS app does not offer it. The scanner does not take it as a resolution (firmware AB00):
+
+- **Limits page** (INQUIRY page `F0`): identical over Wi-Fi and USB. Basic and maximum resolution 600 dpi (`02 58` at 5
+  and `0A`), minimum 50 (`00 32` at `0E`), standard resolutions `FF FC` at `12` (60 to 600 dpi; the 800 and 1200 dpi bits
+  clear), colour, grey and line art, feeder and duplex, 8.71 × 118.63 in at most.
+- **Over Wi-Fi, colour** (one-button mode, Home's blocks at the automatic size): `E9` at 1200 dpi was refused with sense
+  05/26/00 before anything was fed. At 600 dpi the same `E9` is taken, so the scanner checks the resolution there.
+- **Over Wi-Fi, black and white** (the same, with the iX100 app's black-and-white window: composition 0 in `E9` and the
+  `D4` window, which also has `40` at 1, `03` at 7, 1 at 25 and 6 at 28): the same refusal at `E9`.
+
+ScanSnap Home asks for colour over Wi-Fi and USB and makes grey and black and white on the computer, so its 1200 dpi
+black and white is a 600 dpi scan enlarged there. An app can do the same; the library's resolutions stay 150 to 600.
+A 1200 dpi window over USB was not sent: the limits page rules it out. A black-and-white window at 600 dpi does bring a
+TIFF labelled 1200 dpi, but a broken one (next section).
+
+## Black and white over Wi-Fi: the scanner doubles the window's resolution (2026-12-12)
+
+The ScanSnap iOS app's black and white at Best ("B&W: 600dpi" in its settings) was captured from an iPhone (one marked
+sheet, about A6 sideways). The app sent `D8`, `D4`, `D5`, `C2`, `E0`, one `28` (front only) and `D6`, no `E9`. Its `D4`:
+
+- Block: `00 01 01 01 D0 01 C1 80 80 C8 80 80 80 00 ...` with `30` at 31: the cropping block (`SSNR.croppingParameterBlock`)
+  but byte 1 = 1 (one side, as the iX100's; ours is 3) and **byte 13 `00`**.
+- Window: `00 40 01 2C 01 2C 00 03 00 00`, the automatic size (`28D0 45A4`), `04`, `01 01 01 01` at 22, `06` at 28: the
+  iX100 app's black-and-white window, at **300 dpi**.
+
+The scanner sent a CCITT G4 TIFF marked **600 dpi**, 3440 × 2412 pixels (5.73 × 4.02 in): twice the window's resolution,
+cropped to the sheet on the scanner, and clean. So in black and white the iX1500 scans at twice the window's resolution,
+which is how the app's Best reaches 600 dpi.
+
+The same window at **600 dpi** from a Mac (no `E9`, as the app) was taken, and both sides came back as TIFFs marked
+**1200 dpi**, 10448 × 5524 and 5528 pixels (8.71 × 4.6 in: the whole width, not cropped; cut to the sheet's length).
+The image information after the sheet said the same (`04B0` twice). Both G4 streams are broken: libtiff found bad code
+words from line 432 of the front and line length mismatches from line 2342 of the back, and the pen mark did not show.
+The scanner went on answering. Not usable: the library does not offer it.
+
+## Colour at 600 dpi does not crop on the scanner (2026-12-12)
+
+After the black-and-white capture, the cropping block at 600 dpi (automatic size, one-button mode, one marked sheet
+each) was tried with the app's **byte 13 `00`**, first with `E9` and then without it, as the app sends it. Both times
+`D4` was taken and the sheet fed, then the first `28` got no answer in 60 s and the scanner answered nothing until it
+was turned off and on, as with byte 13 `80` (2026-12-11). Of the block's 600 dpi guesses only `82 0B` (Home: `81 0A`) is
+untried; with Home's `81` the block is Home's own, which does not crop. The iOS app offers colour up to 300 dpi (Best),
+so no capture can show a colour block that crops at 600. At 600 dpi colour pages come back with the whole width
+(`SSNR.wiFiParameters`); an app crops them.
+
+## Black and white from our own block (2026-12-12)
+
+`IX1500Scanner` with `colorMode` `.blackAndWhite` (`SSNR.blackAndWhiteParameterBlock`), from a Mac in one-button mode
+(firmware AB00, USB cable unplugged), one marked sheet of about 5.8 × 4.1 in each time. The block is the app's with
+byte 1 = 3 (both sides) and our height (`44DC` at the automatic size, `9F44` for a long page); no `E9`. Every run sent
+`D5`, `C2`, `D8`, `D4`, `C2`, `03`, `E0`, `28` front (index 0), `28` back (index 1), the image information, `E0` (3/80/03)
+and `D6`, and each side came back in one read:
+
+| Pages asked | Window | Size | Front, back (pixels) | Image information |
+|---|---|---|---|---|
+| 600 dpi | 300 dpi | automatic | 3472 × 2460, both | not kept |
+| 600 dpi | 300 dpi | long page | 3488 × 2490, both | window `0A30` × `27D1` (2608 × 10193), sheet `0DA0` × `09BA`, `0258` at 18 and 20 |
+| 400 dpi | 200 dpi | long page | 2320 × 1660, both | window `06C8` × `1A8B` (1736 × 6795), sheet `0910` × `067C`, `0190` |
+| 300 dpi | 150 dpi | long page | 1744 × 1224, both | window `0518` × `13E8` (1304 × 5096), sheet `06D0` × `04C8`, `012C` |
+
+Every side was a CCITT G4 TIFF marked with twice the window's resolution, cropped to the sheet on the scanner, and
+libtiff decoded each one without an error; the pen marks were sharp, and the blank backs held only a thin line at the
+bottom edge. So both sides work in black and white (byte 1 = 3), the window doubles at every resolution, and a long
+page's TIFF already has the sheet's length: the image information gives the window in window pixels and the sheet in
+page pixels, with the page resolution at 18 and 20. About 3.5 s from Scan to both pages each time.
+
+## Over USB at 600 dpi: the length is cut, not the width (2026-12-12)
+
+`USBScanner` from a Mac (firmware AB00), one marked sheet of about 5.8 × 4.1 in, the iX500's sequence with page `3C`
+`80 80 80 80` (`croppingModePages`), colour JPEG both sides, grey made from it on the Mac. The page size read after the
+sheet (16 bytes: window width and lines, then the sheet's):
+
+| Resolution | Page size read | Each side |
+|---|---|---|
+| 600 dpi | `1468 22D0 1468 0B10` | 5224 × 2832 pixels: the window's whole width, the sheet's length |
+| 600 dpi, again | `1468 22D0 1468 0B08` | 5224 × 2824 |
+| 300 dpi | `0A30 1168 06C8 04E0` | 1736 × 1248: cropped to the sheet |
+
+The same pages were sent each time. At 300 dpi the scanner crops width and length, as on 2026-12-09; at 600 dpi it
+gives the sheet's length and the whole width, so grey backing stays beside the paper. Nothing hung. As over Wi-Fi
+(colour at 600 dpi does not crop), the iX1500 does not crop the width at 600 dpi; black and white over USB is made
+from the same scan, so it is the same. Another app held the scanner over Wi-Fi (waiting for the panel) for 22 s during
+the first 600 dpi run; the repeat ran with nothing else connected.
+
 ## Open questions
 
 1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.
@@ -552,3 +798,7 @@ panel user `IX1500Scanner` had added over Wi-Fi (`scansnip usb panel`, then `usb
    and the discovery reply's bytes 124-143.
 8. Over USB: what the `0x0700` reply (`01 00 00 00`) and `0x0a00` mean, pages `3A`, `2B` and `2F`, and the `f1` CDB. (Whether our own
    `SETUP PROF INFO` calls take the panel and get the tile's Scan: answered, yes; see "Our own code over USB".)
+9. Which byte of the cropping block hangs the iX1500 at 600 dpi over Wi-Fi (answered in part: not byte 13 and not `E9`;
+   the app never sends colour above 300 dpi, so there is no capture to copy).
+10. Black and white: answered (previous section): 150, 200 and 300 dpi windows give 300, 400 and 600 dpi pages,
+    cropped, with both sides. Not yet run: a sheet longer than the automatic size, and a stack.

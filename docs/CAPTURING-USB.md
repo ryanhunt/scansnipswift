@@ -2,7 +2,7 @@
 
 To learn what an app such as ScanSnap Home sends a scanner over USB, record the traffic, then turn it into a
 list of SCSI commands with `scansnip decode-usb`. This is how to find commands nobody has documented, such as
-the one ScanSnap Home sends to switch an iX100 out of ScanSnap Cloud mode, or a new model's scan sequence.
+what ScanSnap Home sends to change a setting, or a new model's scan sequence.
 
 **Captures hold private data.** They contain the scanner's serial number (in device ID and VPD replies), any
 passwords and Wi-Fi keys sent during setup, and the images of whatever was scanned. A capture of the Wi-Fi setup
@@ -26,8 +26,8 @@ capture. Commit the facts you learn from it.
    then quit Home.
 2. Start Wireshark as administrator and capture on the USBPcap interface for the scanner's hub (with USBPcap's
    "capture from all devices" on, or only the scanner's device).
-3. Do the one thing you want to learn, and nothing else: for example open Home, open the Scan window and switch
-   Cloud mode off. Note the time.
+3. Do the one thing you want to learn, and nothing else: for example open Home's Wi-Fi tool and rename the
+   scanner. Note the time.
 4. Stop and save as `captures/<what>.pcapng`.
 5. Decode on the Mac (on Windows, only the `ScanSnipCapture` library builds, not the `scansnip` tool; see
    "Decoding on the PC" in [CAPTURING-iX1500-USB.md](CAPTURING-iX1500-USB.md)):
@@ -62,7 +62,8 @@ number and the computer's host ID. When working out a layout, print each field's
   [CAPTURING-iX1500-USB.md](CAPTURING-iX1500-USB.md): its panel-user commands, scans, quitting and the Wi-Fi tool's
   reads (docs/PROTOCOL-iX1500-WiFi.md, "Over USB").
 - Done: opening and quitting ScanSnap Home with an iX100 in Cloud mode (MODE SELECT page `2C` ends and restarts
-  the Cloud wait; docs/PROTOCOL-iX100-WiFi.md). Home has no switch for Cloud mode itself.
+  the Cloud wait; docs/PROTOCOL-iX100-WiFi.md). Home has no switch for Cloud mode itself; its Wi-Fi tool's
+  Initialize runs `erase_token`, which alone turned an iX100's Cloud mode off (2026-12-12).
 - **iX100, Wi-Fi setup** from ScanSnap Home's Wi-Fi tool: viewing the settings, then re-applying the same
   network (see the staged plan in docs/ROADMAP.md).
 - Done (2026-11-29): an iX500 found by ScanSnap Home, a duplex colour scan, a grey front-only scan, and Home's

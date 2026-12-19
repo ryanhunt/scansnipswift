@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import ScanSnipScanner
+@testable import ScanSnipTesting
 import ScanSnipProtocol
 
 /// `IX1500Scanner` in `.scanButton` mode, as the ScanSnap iOS app connects (captured 2026-12-06): a mode-1
@@ -9,15 +10,7 @@ import ScanSnipProtocol
     static let identity = IX1500Scanner.Identity(mac: [0x02, 0x53, 0x53, 0, 0, 2], userID: String(repeating: "B", count: 32),
                                                  hostPort: 55275, name: "ScanSnip phone")
 
-    /// The 48-byte Scan notice: kind 1 at 8, the counter at 16.
-    static func scanNotice(counter: UInt8) -> [UInt8] {
-        var bytes = [UInt8](repeating: 0, count: 48)
-        bytes.replaceSubrange(0..<4, with: [0, 0, 0, 48])
-        bytes.replaceSubrange(4..<8, with: SSNR.magic)
-        bytes[11] = 1
-        bytes[16] = counter
-        return bytes
-    }
+    static func scanNotice(counter: UInt8) -> [UInt8] { FakeIX1500.scanNotice(counter: counter) }
 
     func client(_ scanner: FakeIX1500) -> IX1500Scanner {
         var configuration = IX1500Scanner.Configuration(identity: Self.identity, profiles: [])
@@ -185,6 +178,119 @@ import ScanSnipProtocol
         }
         #expect(try await watch.value == [true, false])
         await client.waitUntilIdle()
+    }
+
+    /// A standby with its hold settings and a status byte 4 for the button; the flags and the `D4` the scan sent.
+    func holdScan(buttonByte: UInt8, onHold: VENS.ScanParameters?,
+                  press: VENS.ScanParameters) async throws -> (flags: [Bool]?, d4: [UInt8]?) {
+        var status = IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8))
+        status[4] = buttonByte
+        let scanner = FakeIX1500(status: status, profileList: nil, notices: [Self.scanNotice(counter: 1)], sheets: 1)
+        var configuration = IX1500Scanner.Configuration(identity: Self.identity, profiles: [])
+        configuration.mode = .scanButton
+        configuration.statusInterval = .milliseconds(10)
+        configuration.parameters = press
+        let client = IX1500Scanner(transport: scanner, configuration: configuration)
+        let watch = Task { () -> [Bool]? in
+            var flags: [Bool]?
+            for try await event in await client.standby(onHold: onHold) {
+                if case .scanStarted(_, let longPage, let wasHeld) = event { flags = [longPage, wasHeld] }
+                if case .scanEnded = event { return flags }
+            }
+            return nil
+        }
+        let flags = try await watch.value
+        await client.waitUntilIdle()
+        return (flags, scanner.dataOut[0xD4])
+    }
+
+    /// `onHold` is the job for a hold, sent as given (here the automatic size, not made a long page).
+    @Test func onHoldChoosesTheJobForAHold() async throws {
+        let hold = VENS.ScanParameters(resolution: 600, pageSize: .automatic)
+        let press = VENS.ScanParameters(resolution: 150, pageSize: .longPage)
+        let result = try await holdScan(buttonByte: 0x21, onHold: hold, press: press)
+        #expect(result.flags == [false, true])
+        #expect(result.d4 == SSNR.parameterBlock(hold))
+    }
+
+    /// At 600 dpi (2026-12-11): a press with the default long page is sent the automatic size, uncropped, and said
+    /// not to be a long page; a hold scans a long page at 300 dpi; a long-page `onHold` at 600 dpi is made automatic.
+    @Test func at600dpiNoLongPageAndNoCropping() async throws {
+        let press = VENS.ScanParameters(resolution: 600, pageSize: .longPage)
+        var sent = press
+        sent.pageSize = .automatic
+        sent.cropsToPaper = false
+        let pressed = try await holdScan(buttonByte: 0x01, onHold: nil, press: press)
+        #expect(pressed.flags == [false, false])
+        #expect(pressed.d4 == SSNR.homeParameterBlock(sent))
+
+        let held = try await holdScan(buttonByte: 0x21, onHold: nil, press: press)
+        #expect(held.flags == [true, true])
+        #expect(held.d4 == SSNR.croppingParameterBlock(.init(resolution: 300, pageSize: .longPage)))
+
+        let given = try await holdScan(buttonByte: 0x21, onHold: press, press: press)
+        #expect(given.flags == [false, true])
+        #expect(given.d4 == SSNR.homeParameterBlock(sent))
+    }
+
+    /// A little-endian TIFF header with nothing after it: the fake's stand-in for the scanner's G4 TIFF.
+    static let tiff: [UInt8] = [0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00]
+
+    /// Black and white (600 dpi): no `E9`, the black-and-white `D4`, both sides read, and each side a TIFF as it came,
+    /// not cut by the image information's lines.
+    @Test func blackAndWhiteSendsNoE9AndGivesTIFFs() async throws {
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
+                                 notices: [Self.scanNotice(counter: 1)], sheets: 2, image: Self.tiff,
+                                 imageInfo: Self.imageInfo(windowLines: 5000, lines: 10))
+        var configuration = IX1500Scanner.Configuration(identity: Self.identity, profiles: [])
+        configuration.mode = .scanButton
+        configuration.statusInterval = .milliseconds(10)
+        configuration.parameters = VENS.ScanParameters(resolution: 600, pageSize: .automatic, colorMode: .blackAndWhite)
+        let (pages, ended) = try await scanOnce(scanner, IX1500Scanner(transport: scanner, configuration: configuration))
+        #expect(ended == nil)
+        #expect(!scanner.cdbOpcodes.contains(0xE9))
+        #expect(scanner.dataOut[0xD4] == SSNR.blackAndWhiteParameterBlock(configuration.parameters))
+        #expect(pages.map(\.side) == [.front, .back, .front, .back])
+        #expect(pages.allSatisfy { $0.format == .tiff && $0.data == Data(Self.tiff) })
+    }
+
+    /// A hold in black and white at 600 dpi keeps 600 dpi (a 300 dpi window) and asks for a long page; colour at 600
+    /// drops to 300 dpi for a hold.
+    @Test func aBlackAndWhiteHoldKeepsItsResolution() async throws {
+        let press = VENS.ScanParameters(resolution: 600, pageSize: .automatic, colorMode: .blackAndWhite)
+        let held = try await holdScan(buttonByte: 0x21, onHold: nil, press: press)
+        #expect(held.flags == [true, true])
+        #expect(held.d4 == SSNR.blackAndWhiteParameterBlock(.init(resolution: 600, pageSize: .longPage,
+                                                                  colorMode: .blackAndWhite)))
+    }
+
+    /// The iX500 does not make black and white: `WiFiScanner` refuses it, colour goes on as before.
+    @Test func theIX500RefusesBlackAndWhite() {
+        let refusal = WiFiScanner.iX500Refusal(.init(resolution: 600, colorMode: .blackAndWhite))
+        #expect(refusal?.contains("black and white") == true)
+        #expect(WiFiScanner.iX500Refusal(.init(resolution: 600)) == nil)
+        #expect(WiFiScanner.iX500Refusal(.init(resolution: 400)) != nil)
+    }
+
+    /// A press still scans `Configuration.parameters` when `onHold` is given.
+    @Test func onHoldLeavesAPressAlone() async throws {
+        let hold = VENS.ScanParameters(resolution: 600, pageSize: .automatic)
+        let press = VENS.ScanParameters(resolution: 150, pageSize: .longPage)
+        let result = try await holdScan(buttonByte: 0x01, onHold: hold, press: press)
+        #expect(result.flags == [true, false])
+        #expect(result.d4 == SSNR.parameterBlock(press))
+    }
+
+    /// Hold settings the scanner cannot take end the stream before anything is sent.
+    @Test func invalidOnHoldSettingsAreRefused() async throws {
+        var hold = VENS.ScanParameters(resolution: 600)
+        hold.removesBlankPages = true
+        let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)),
+                                 profileList: nil, notices: [], sheets: 0)
+        let client = client(scanner)
+        await #expect(throws: ScannerError.self) {
+            for try await _ in await client.standby(onHold: hold) {}
+        }
     }
 
     /// Every scan asks for a long page: the automatic size jams on a longer sheet, and a hold is not seen.

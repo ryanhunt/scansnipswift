@@ -32,12 +32,15 @@ extension VENS {
         mac.map { ($0 < 0x10 ? "0" : "") + String($0, radix: 16) }.joined(separator: ":")
     }
 
-    /// The probes a discovery round sends, one per dialect: `VENS` (iX500, iX100) and `ssNR` (iX1500), as ScanSnap
-    /// Home for macOS sends them. Each scanner answers the probe of its own dialect.
+    private static let v2Magic = Array("V2ss".utf8)
+
+    /// The three probes from ScanSnap Home (docs/PROTOCOL-iX1500-WiFi.md, Search).
     public static func discoveryProbes(hostIP: [UInt8], replyPort: UInt16) -> [[UInt8]] {
         let noMAC = [UInt8](repeating: 0, count: 6)
+        let v2 = probe(hostIP: hostIP, hostMAC: noMAC, replyPort: replyPort, flag: 0x1000)
         return [probe(hostIP: hostIP, hostMAC: noMAC, replyPort: replyPort),
-                SSNR.probe(hostIP: hostIP, hostMAC: noMAC, replyPort: replyPort)]
+                SSNR.probe(hostIP: hostIP, hostMAC: noMAC, replyPort: replyPort),
+                v2Magic + v2.dropFirst(4)]
     }
 
     /// A scanner's answer to a discovery probe: 132 bytes from the iX500 and iX100 (`VENS`), 144 from the iX1500
@@ -46,8 +49,8 @@ extension VENS {
     public struct Announcement: Sendable, Equatable {
         public static let length = 132
 
-        /// The dialect the scanner answered in, which says which client to use: `WiFiScanner` for `.vens`,
-        /// `IX1500Scanner` for `.ssnr`.
+        /// The client protocol. The iX2500 can share the ssNR discovery tag with the iX1500.
+        /// Its web API is separate from the iX1500 scan channel.
         public let wiFiProtocol: ScanSnapModel.WiFiProtocol
 
         /// The scanner's IPv4 address. Ignore a reply whose address differs from its sender.
@@ -78,20 +81,54 @@ extension VENS {
         /// host, and what it shows when none is connected is not yet known.
         public let registeredHostID: [UInt8]
 
+        /// Non-identifying fields of the iX2500 extension, from Home 4.2.0 and firmware 0V00.
+        /// Skip the serial and selected host ID. Neither is needed for discovery.
+        public struct IX2500Status: Sendable, Equatable {
+            /// Home calls this RED mode and supplies the provisioned device code at session creation.
+            public let requiresDeviceCode: Bool
+            public let reserveMode: UInt16
+            public let profileFlags: UInt8
+            public let singleMode: Bool
+            public let cloudMode: Bool
+        }
+        public let ix2500Status: IX2500Status?
+
         public init?(_ data: [UInt8]) {
+            self.init(data, sender: nil)
+        }
+
+        /// Firmware 0V00 leaves the IPv4 field empty. Use the UDP peer in that case only.
+        public init?(_ data: [UInt8], sender: [UInt8]?) {
             guard data.count >= Self.length else { return nil }
-            switch Array(data[0..<4]) {
-            case magic: wiFiProtocol = .vens
-            case SSNR.magic: wiFiProtocol = .ssnr
-            default: return nil
+            model = asciiField(data[104..<120])
+            let tag = Array(data[0..<4])
+            let address = Array(data[16..<20])
+            if ScanSnapModel.matching(announcedModel: model) == .iX2500 {
+                guard data.count >= 164, tag == SSNR.magic || tag == v2Magic else { return nil }
+                wiFiProtocol = .iX2500
+                ix2500Status = IX2500Status(requiresDeviceCode: data[36] & 0x08 != 0,
+                                            reserveMode: readUInt16(data, at: 144), profileFlags: data[146],
+                                            singleMode: data[37] & 0x40 != 0, cloudMode: data[37] & 0x80 != 0)
+                if let sender {
+                    guard sender.count == 4, address == sender || address.allSatisfy({ $0 == 0 }) else { return nil }
+                    ipAddress = sender
+                } else {
+                    ipAddress = address
+                }
+            } else {
+                switch tag {
+                case magic: wiFiProtocol = .vens
+                case SSNR.magic: wiFiProtocol = .ssnr
+                default: return nil
+                }
+                ix2500Status = nil
+                ipAddress = address
             }
-            ipAddress = Array(data[16..<20])
             interfaceVersion = readUInt16(data, at: 8)
             deviceType = readUInt16(data, at: 10)
             macAddress = Array(data[28..<34])
             state = readUInt32(data, at: 36)
             name = asciiField(data[40..<104])
-            model = asciiField(data[104..<120])
             registeredHostIP = Array(data[120..<124])
             registeredHostID = Array(data[124..<132])
         }

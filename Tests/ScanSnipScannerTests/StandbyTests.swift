@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import ScanSnipProtocol
 @testable import ScanSnipScanner
+@testable import ScanSnipTesting
 
 private let mac: [UInt8] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55]
 private let jpeg: [UInt8] = [0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9]
@@ -95,8 +96,10 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
         #expect(await scanner.registeredMAC == [0x02, 0x99, 0x99, 0x99, 0x99, 0x99])
     }
 
-    @Test func theScanButtonScansOnTheSameRegistration() async throws {
+    @Test(arguments: ["ScanSnap iX100", "ScanSnap iX110"])
+    func theScanButtonScansOnTheSameRegistration(model: String) async throws {
         let scanner = SimulatedScanner()
+        await scanner.setModel(model)
         // The first press's sheet is loaded before the press, so the first poll finds it; the second has none.
         let client = try await standbyClient(scanner, firstSheetTimeout: emptyFeederWait)
         let recorder = Recorder()
@@ -141,6 +144,32 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
             #expect(await recorder.lines.contains(expected))
             #expect(await recorder.pages.count == 2)
             #expect(Array(await scanner.lastParameters[46..<50]) == height)
+        }
+    }
+
+    /// A long page at 600 dpi jammed the iX500 (2026-12-13): a hold there scans 300 dpi (`01 2C` at 34), a press stays
+    /// at 600 dpi (`02 58`) and the automatic size.
+    @Test func aHoldAt600DpiScansALongPageAt300() async throws {
+        for (byte, expected, dpi, height) in [(UInt8(0x21), "long scan started (held)", [UInt8(0x01), 0x2C], [UInt8(0), 0, 0x9F, 0x44]),
+                                              (0x01, "scan started", [0x02, 0x58], [0, 0, 0x44, 0xDC])] {
+            let scanner = SimulatedScanner()
+            await scanner.setModel("ScanSnap iX500")
+            let client = try await standbyClient(scanner)
+            let recorder = Recorder()
+            let task = record(await client.standby(scanOnButton: .iX500(.init(resolution: 600)), noticePort: 0),
+                              into: recorder)
+            try await waitFor(recorder, line: "listening 61000")
+            await scanner.setDuplexSheets([(front: jpeg, back: jpeg)])
+            await scanner.setButtonByte(byte)
+            await scanner.sendNotice(0x01)
+            try await waitFor(recorder, line: "scan ended")
+            task.cancel()
+            _ = await task.result
+            await client.waitUntilIdle()
+            #expect(await recorder.lines.contains(expected))
+            let sent = await scanner.lastParameters
+            #expect(Array(sent[34..<36]) == dpi)
+            #expect(Array(sent[46..<50]) == height)
         }
     }
 

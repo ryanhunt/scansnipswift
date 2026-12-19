@@ -102,7 +102,7 @@ private func announcement(name: String = "iX500-A0XX012345", hostID: [UInt8] = [
         #expect(try serial("iX500-") == nil)
         #expect(try serial("iX500-A0X") == nil)
         #expect(try serial("Office-iX500-A0XX012345") == nil)
-        #expect(try VENS.Announcement(announcement(name: "ix500-scansnip")).map(\.factoryPassword) == .some(nil))
+        #expect(VENS.Announcement(announcement(name: "ix500-scansnip")).map(\.factoryPassword) == .some(nil))
     }
 
     @Test func holderFromTheStateAndAddress() throws {
@@ -167,13 +167,15 @@ private func announcement(name: String = "iX500-A0XX012345", hostID: [UInt8] = [
         #expect(info.hasMACAddress([0x02, 0x15, 0x00, 0x00, 0x00, 0x01]))
     }
 
-    @Test func discoveryProbesCoverBothDialects() {
+    @Test func discoveryProbesMatchHome() throws {
         let probes = VENS.discoveryProbes(hostIP: hostIP, replyPort: 0xD7E0)
-        #expect(probes.count == 2)
+        try #require(probes.count == 3)
         #expect(Array(probes[0][0..<4]) == Array("VENS".utf8))
         #expect(Array(probes[0][22..<26]) == [0xD7, 0xE0, 0x00, 0x10])
         #expect(Array(probes[1][0..<4]) == Array("ssNR".utf8))
         #expect(Array(probes[1][22..<26]) == [0xD7, 0xE0, 0x01, 0x00])
+        #expect(Array(probes[2][0..<4]) == Array("V2ss".utf8))
+        #expect(Array(probes[2][22..<26]) == [0xD7, 0xE0, 0x10, 0x00])
         #expect(probes.allSatisfy { $0.count == 32 && Array($0[12..<18]) == [0, 0, 0, 0, 0, 0] })
     }
 

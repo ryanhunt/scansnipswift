@@ -1,4 +1,5 @@
 import Foundation
+@testable import ScanSnipTesting
 
 /// How long a test lets the client wait for something `SimulatedScanner` will do: a sheet that is in the feeder, a
 /// reply, an event. Generous, because only a wait that runs out costs its whole length. On GitHub's macOS runners

@@ -42,6 +42,22 @@ import ScanSnipProtocol
         #expect(try JSONDecoder().decode(IX1500Scanner.Identity.self, from: json).colorID == 1)
     }
 
+    @Test func aSavedNameIsNormalisedWithoutChangingTheIdentity() throws {
+        let json = Data("""
+            {"mac":"021122334455","user_id":"0123456789ABCDEF0123456789ABCDEF","host_port":55266,
+             "name":"ChockaDocs - Alex’s MacBook Air","color_id":4}
+            """.utf8)
+        var identity = try JSONDecoder().decode(IX1500Scanner.Identity.self, from: json)
+        #expect(identity.name == "ChockaDocs - Alexs MacBook Ai")
+        #expect(identity.mac == [0x02, 0x11, 0x22, 0x33, 0x44, 0x55])
+        #expect(identity.userID == "0123456789ABCDEF0123456789ABCDEF")
+        #expect(identity.hostPort == 55266)
+        #expect(identity.colorID == 4)
+        identity.name = "‘’'"
+        #expect(identity.name == "ScanSnip")
+        #expect(IX1500Scanner.Identity.generate(name: "  Alex’s   desk").name == "Alexs desk")
+    }
+
     /// A transport that records being used: a colour the scanner refuses must stop `addUser()` before any of it.
     private final class UnusedTransport: VENSTransport, @unchecked Sendable {
         private let lock = NSLock()
