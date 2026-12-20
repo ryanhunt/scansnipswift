@@ -10,8 +10,10 @@ one image for each scanned side. They can also read scanner information and add 
 ## Status
 
 [Version **0.5.13**](https://github.com/ryanhunt/scansnipswift/releases/tag/0.5.13)
-lets an app leave the startup-notice port (UDP 53220) to ScanSnap Home. Pass
-`listensForStartupNotice: false` to `WiFiScanner.standby` on the iX500 and iX100.
+makes the iX1500 wait for a busy panel again over Wi-Fi. `standby()` reports `.waitingForPanel`,
+and `scan(onPage:)` throws `ScannerError.panelBusy`. Since 0.5.12 an app can leave the startup-notice
+port (UDP 53220) to ScanSnap Home. Pass `listensForStartupNotice: false` to `WiFiScanner.standby` on
+the iX500 and iX100.
 Standby then binds only the button notification port, and ScanSnap Home does not warn
 that its port is occupied. The app does not hear the lid-opened notice, so it must
 [find the scanner and stand by again](docs/DEVELOPER-GUIDE.md#ports) after the scanner
