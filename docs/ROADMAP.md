@@ -272,10 +272,12 @@ and user without profile writes.
   (2026-11-30; the iX100 in Cloud mode, on battery, and twice in one session), rechecked after #45 (2026-12-01): a
   button scan, standing by again, and the release on Ctrl-C. The demo app's "Scan with the scanner's button" does it
   (iPhone 15 Pro with the iX100, 2026-11-30); `scansnip listen --scan`.
-- **Standby without the startup-notice port** (0.5.12, simulated only): `standby(listensForStartupNotice: false)`
-  binds only the button notification port, so ScanSnap Home keeps UDP 53220. Not yet checked on hardware, and it
-  needs a real iX500 and iX100: lid close and open, sleep, wake, registering again and button delivery, with Home
-  running. The steps are in the [developer guide](DEVELOPER-GUIDE.md#ports).
+- **Standby without the startup-notice port [HW]** (0.5.12; iX500 over Wi-Fi from a Mac, 2026-12-21):
+  `standby(listensForStartupNotice: false)` binds only the button notification port, so ScanSnap Home keeps UDP
+  53220. Home started with no port warning while the standby held the scanner, and the Scan button scanned. After the
+  lid was closed and opened the standby heard nothing and a new `standby` registered and scanned; the same after 70 s
+  with no heartbeats. Not yet checked: the iX100, a real sleep and wake, and Home holding the same scanner. The
+  results are in the [developer guide](DEVELOPER-GUIDE.md#ports).
 - **The same scanner on USB and Wi-Fi [HW]** (iX500 on a Mac, 2026-12-05): `USBScanner.readWiFiMACAddress()` reads
   the network state (`0x07`) in a setup session of its own and returns the MAC address at 304, which equals the one in
   the scanner's discovery reply (offset 28); `VENS.Announcement.hasMACAddress(_:)` matches them, renamed or not.

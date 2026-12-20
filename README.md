@@ -15,7 +15,7 @@ lets an app leave the startup-notice port (UDP 53220) to ScanSnap Home. Pass
 Standby then binds only the button notification port, and ScanSnap Home does not warn
 that its port is occupied. The app does not hear the lid-opened notice, so it must
 [find the scanner and stand by again](docs/DEVELOPER-GUIDE.md#ports) after the scanner
-restarts. The default is unchanged. This option is not yet checked on hardware.
+restarts. The default is unchanged. Checked on the iX500 (2026-12-21), not yet on the iX100.
 
 [Version **0.5.11**](https://github.com/ryanhunt/scansnipswift/releases/tag/0.5.11)
 adds [scan actions by model and transport](docs/BUTTONS.md). Use

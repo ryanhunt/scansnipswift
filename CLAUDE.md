@@ -143,6 +143,11 @@ local: scans and dumps can hold documents, so keep them out of the repo.
   moment another client takes it; byte 17 says who (`00` USB, `01` a mobile registration; `VENS.Notice.Event.taken`).
   `standby` then ends with `ScannerError.taken` and sends no release. ScanSnap Home's Wi-Fi framework names every notice (`ReleaseForForceRelease` for this one; table in the protocol
   notes). It cost several rounds of guessing (host table, paper, power-off) before the names were read from Home.
+- **A standby that loses its registration says nothing** (iX500, 2026-12-21, `listensForStartupNotice: false`):
+  after the lid was closed and opened, and after 70 s without heartbeats, the stream stayed open with no error and
+  no button notice; heartbeats alone do not register again. The lid-closed notice does arrive on the button port.
+  Discovery shows it (no holder, state `01`); a new `standby` registers at once. ScanSnap Home for macOS then
+  binds 53220 itself and shows no port warning.
 - **Register before any other control command, and always end a job.** The iX100 closes a status request
   sent before registering. A job released without `D6` leaves it answering −4 (busy) to everyone until it is
   power-cycled.

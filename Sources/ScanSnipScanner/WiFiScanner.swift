@@ -521,8 +521,8 @@ public actor WiFiScanner {
     /// ScanSnap Home can use that port too, and warns that its start-up notification port is taken when another
     /// program holds it first (an app's helper standing by from login, say). Pass `listensForStartupNotice: false`
     /// to leave it alone: only `noticePort` is bound, the lid-opened notice is not heard, and `.registeredAgain`
-    /// never comes, so the app finds a scanner that was turned off and on by discovery and stands by again (not
-    /// yet checked on hardware).
+    /// never comes, so the app finds a scanner that was turned off and on by discovery and stands by again
+    /// (checked on the iX500, 2026-12-21: the stream stays open and silent; not yet on the iX100).
     /// Pass 0 for `noticePort` to use any free port. Not while a scan runs (`ScannerError.alreadyScanning`).
     /// When another client takes the scanner (a phone, or ScanSnap Home over USB), the stream reports that notice
     /// and ends with `ScannerError.taken(by:)`, without sending a release.

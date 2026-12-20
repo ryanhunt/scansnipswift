@@ -757,16 +757,26 @@ by itself and stand by again:
 - When this happens, and when the computer wakes from sleep, drop the stream and call `standby` again. This
   registers again.
 
-**Not yet checked on hardware.** The option is covered by simulated tests only (`SimulatedScanner.openLid()`,
-`boundNoticePorts`). It needs a run on a real iX500 and a real iX100, with ScanSnap Home configured for 53220 on
-the same computer:
+- The lid-closed notice still arrives on `noticePort` (`.notice` with `.lidClosed`). Take it as the sign that the
+  registration is about to be lost.
 
-1. Home starts with no port warning while the app stands by, and the app stands by while Home runs.
-2. Close and open the lid: no `.registeredAgain`; discovery shows the lost registration; a new `standby` registers.
-3. Put the computer to sleep and wake it: a new `standby` registers.
-4. After each step, a press of the Scan button reaches the app and scans.
+**Checked on the iX500** (2026-12-21, Wi-Fi only, no USB cable, from a Mac on macOS 27.2.1 with
+`scansnip listen --port 0 --no-startup-port --scan`; ScanSnap Home for macOS on the same Mac):
 
-`scansnip listen --port 0 --no-startup-port` runs the same standby from the command line.
+1. Standby bound one UDP port and left 53220 free. A press of the Scan button scanned both sides.
+2. ScanSnap Home, started while the standby ran, showed no port warning. Its helper bound 53220. The standby kept
+   the scanner (discovery state `03`).
+3. Lid closed: the lid-closed notice arrived. Lid opened: nothing arrived, and a press of the Scan button did not
+   reach the standby. The stream stayed open, with no error. Discovery gave no answer while the scanner was off, then
+   no holder (state `01`).
+4. A new `standby`, with Home still running, registered at once. A press scanned both sides.
+5. In place of sleep, the standby's process was frozen for 70 s, so it sent no heartbeats. The scanner dropped the
+   registration (no holder, state `01`). The resumed standby did not get it back and reported no error. A new
+   `standby` registered at once.
+
+**Not yet checked on hardware:** the iX100; a real sleep and wake of the computer; a press of the Scan button after
+that freeze; and ScanSnap Home holding the same scanner (over USB or as a paired Wi-Fi host) at the same time. The
+simulated tests cover the option with `SimulatedScanner.openLid()` and `boundNoticePorts`.
 
 ### The scanner's stored settings
 
