@@ -7,12 +7,19 @@ import ScanSnipUSB
 import UIKit
 import UniformTypeIdentifiers
 
+/// Never open a broadcast socket or probe neighbours, even if the saved address fails.
+private struct NoSearch: ScannerBrowser {
+    func browse(timeout: Duration, stopWhen: @escaping @Sendable (DiscoveredScanner) -> Bool) async throws
+        -> [DiscoveredScanner] { [] }
+}
+
 /// Finds a ScanSnap and scans from it with `WiFiScanner` (iX500, iX100) or `IX1500Scanner` (iX1500)
 /// in one-button mode, as the ScanSnap iOS app does. It remembers the scanner it used last and looks there
 /// first; with no address, or if the scanner is not there any more, it searches the local network.
 ///
 /// Launch arguments (handy from `xcrun devicectl device process launch ... -- <args>`):
 /// `-scannerHost 192.0.2.20` sets the address, `-forgetScanner YES` forgets the remembered scanner,
+/// `-addressOnly YES` disables broadcast and subnet searches,
 /// `-autoScan YES` starts a scan at launch, `-wiFiResolution 300` sets the iX500's Wi-Fi resolution, `-autoStandby YES` waits for the scanner's Scan button at launch, `-autoOwner YES` says who holds the scanner, `-autoUSB info`, `scan`, `standby`, `addPanelUser` or `removePanelUser` runs a USB check at launch (the
 /// ScanSnipDemoUSB variant on an M-series iPad), with `-usbColor color|gray|bw` and `-usbResolution 300`. The log is also written to Documents/scansnip-log.txt.
 @MainActor
@@ -32,7 +39,11 @@ final class ScanModel: ObservableObject {
     /// Have the scanner drop blank pages over Wi-Fi (`removesBlankPages`): on the iX100 every blank sheet, on the
     /// iX500 every blank side, such as a receipt's back. On by default, as in ScanSnap's apps; saved, and settable at
     /// launch with `-removeBlankPages NO`.
-    @Published var removeBlankPages = UserDefaults.standard.object(forKey: "removeBlankPages") as? Bool ?? true {
+    @Published var removeBlankPages = {
+        let defaults = UserDefaults.standard
+        // Launch arguments such as "-removeBlankPages NO" arrive as strings.
+        return defaults.object(forKey: "removeBlankPages") == nil || defaults.bool(forKey: "removeBlankPages")
+    }() {
         didSet { UserDefaults.standard.set(removeBlankPages, forKey: "removeBlankPages") }
     }
     /// The iX500's resolution over Wi-Fi (`-wiFiResolution 300`); the iX100 picks its own on automatic.
@@ -229,7 +240,7 @@ final class ScanModel: ObservableObject {
             let saved = remembered
             let start = host.isEmpty ? saved : RememberedScanner(host: host, name: saved?.host == host ? saved?.name : nil)
             do {
-                let scanner = try await ScannerDiscovery.locate(remembered: start, wiFiProtocols: [.vens, .ssnr])
+                let scanner = try await ScannerDiscovery.locate(remembered: start, wiFiProtocols: [.vens, .ssnr], browser: browser)
                 remembered = scanner.remembered
                 self.host = scanner.host
                 if let warning = scanner.untestedWarning { write("⚠︎ " + warning) }
@@ -320,6 +331,7 @@ final class ScanModel: ObservableObject {
 
     /// Lists every scanner on the local network, and picks the first supported one.
     func search() {
+        guard !addressOnly else { return write("Network search disabled. Enter a scanner address.") }
         guard !busy else { return }
         busy = true
         scanTask = Task {
@@ -341,26 +353,44 @@ final class ScanModel: ObservableObject {
 
     private func how(_ scanner: DiscoveredScanner) -> String {
         switch scanner.method {
-        case .address: "at the remembered address"
+        case .address: "by direct address"
         case .broadcast: "by broadcast"
         case .subnetProbe: "by probing each address (broadcast was refused)"
         }
+    }
+
+    private let addressOnly = UserDefaults.standard.bool(forKey: "addressOnly")
+    private var browser: any ScannerBrowser {
+        if addressOnly { return NoSearch() }
+        return BroadcastBrowser()
     }
 
     /// The typed address first (with the remembered name if it is the same scanner), then a search.
     private func find(host: String) async -> DiscoveredScanner? {
         let saved = remembered
         let start = host.isEmpty ? saved : RememberedScanner(host: host, name: saved?.host == host ? saved?.name : nil)
-        write(start == nil ? "Searching the local network for a scanner" : "Looking at \(host), then on the local network")
+        if addressOnly {
+            guard start?.host.isEmpty == false else {
+                write("Enter a scanner address. Network search is disabled.")
+                return nil
+            }
+            write(start?.name == nil ? "Checking address only (network search disabled)"
+                  : "Checking address and saved name only (network search disabled)")
+        } else {
+            write(start == nil ? "Searching the local network for a scanner" : "Looking at \(host), then on the local network")
+        }
         let scanner: DiscoveredScanner
         do {
             // A long connect timeout for the address itself: the first connection waits while iOS shows the
             // local-network alert. locate() still gives up on that address after 6 s and searches instead.
             scanner = try await ScannerDiscovery.locate(
                 remembered: start, addressTimeout: .seconds(6), browseTimeout: .seconds(10), wiFiProtocols: [.vens, .ssnr],
-                transport: { NetworkTransport(host: $0, connectTimeout: .seconds(60)) })
+                transport: { NetworkTransport(host: $0, connectTimeout: .seconds(60)) }, browser: browser)
         } catch is CancellationError {
             write("Stopped")
+            return nil
+        } catch ScannerError.noAnswer {
+            write("No discovery reply. Check the address and Wi-Fi. A busy iX1500 can be silent while another app holds it.")
             return nil
         } catch {
             write("Not found: \(error)")
@@ -430,7 +460,7 @@ final class ScanModel: ObservableObject {
             write("Standing by ended: \(error)")
         }
         await client.waitUntilIdle()
-        write("Scanner released")
+        write("Scan session ended")
     }
 
     /// Both actions use a temporary mobile registration, with no panel user or profiles.
@@ -547,7 +577,7 @@ final class ScanModel: ObservableObject {
             write("Scan ended: \(error)")
         }
         await client.waitUntilIdle()
-        write("Scanner released")
+        write("Scan session ended")
     }
 
     /// The iX500 over Wi-Fi: colour JPEGs, both sides of every sheet in the feeder, one job.
@@ -565,7 +595,7 @@ final class ScanModel: ObservableObject {
             write("Scan ended: \(error)")
         }
         await client.waitUntilIdle()
-        write("Scanner released")
+        write("Scan session ended")
     }
 
     // MARK: USB (ScanSnipDemoUSB on an M-series iPad)

@@ -388,6 +388,10 @@ public actor SimulatedScanner {
             let back = cdb[5] == 0x80
             duplexReads.append("\(back ? "B" : "F")\(index)")
             events.append("28#\(index)")
+            if Int(index) == failReadOfPage {
+                stream.closeFromScanner()
+                return
+            }
             var sense = [UInt8](repeating: 0, count: 18)
             sense[0] = 0xF0
             sense[2] = 0x40  // end of medium

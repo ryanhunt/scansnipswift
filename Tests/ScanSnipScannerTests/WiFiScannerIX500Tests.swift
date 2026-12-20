@@ -143,6 +143,27 @@ import ScanSnipProtocol
         #expect(!events.contains("release") && open)
     }
 
+    @Test func interruptedBackReadDoesNotDeliverHalfASheet() async throws {
+        let scanner = await iX500([(front1, back1), (front2, back2)])
+        let client = try await client(scanner)
+        await scanner.setFailReadOfPage(1)
+        do {
+            for try await _ in await client.scan(VENS.ScanParameters()) {
+                Issue.record("Delivered a page from an incomplete pair")
+            }
+            Issue.record("Expected a read failure")
+        } catch {
+            #expect(error as? ScannerError == .connectionClosed("closed by the scanner"))
+        }
+        await client.waitUntilIdle()
+        #expect(await scanner.events.suffix(3) == ["28#1", "D6", "release"])
+        #expect(await scanner.registeredMAC == nil)
+        await scanner.setFailReadOfPage(nil)
+        let retry = try await collect(client.scan(VENS.ScanParameters()))
+        #expect(retry.map(\.data) == [Data(front2), Data(back2)])
+        await client.waitUntilIdle()
+    }
+
     @Test func stoppingAfterASheetEndsTheJobAndReleases() async throws {
         let scanner = await iX500([(front1, back1)])
         let client = try await client(scanner)

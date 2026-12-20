@@ -48,7 +48,12 @@ import ScanSnipScanner
             var status = state == 0x80 ? idle : loaded
             status[16] = state
             let fake = FakeIX1500(status: status, profileList: nil)
-            await #expect(throws: ScannerError.self) { try await mobile(fake).scan { _ in } }
+            let expected: ScannerError = switch state {
+            case 0x80: .noSheet
+            case 0xD0: .unexpectedReply("iX1500: cannot confirm the panel is idle")
+            default: .unexpectedReply("iX1500: panel busy")
+            }
+            await #expect(throws: expected) { try await mobile(fake).scan { _ in } }
             #expect(fake.controlCommands.isEmpty)
             #expect(fake.cdbOpcodes == [0xC2])
         }
@@ -61,16 +66,58 @@ import ScanSnipScanner
         #expect(fake.cdbOpcodes == [0xC2])
     }
 
+    @Test func mobileStopFinishesBothSidesAndRestoresSelection() async throws {
+        let list = """
+            {"profiles": [], "version": 3, "conn_user": {"select": {"id": "0102030405060708", "kind": 1},
+             "users": [{"name": "Previous", "host_id": "0102030405060708"}]}}
+            """
+        let fake = FakeIX1500(status: loaded, profileList: Array(list.utf8), sheets: 2)
+        let client = mobile(fake)
+        let before = try await client.readStatus()
+        let pages = Pages()
+        try await client.scan { page in
+            await pages.append(page)
+            if page.side == .front { await client.stopAfterCurrentSheet() }
+        }
+        #expect(await pages.values.map(\.side) == [.front, .back])
+        #expect(fake.sheetsFed == 1)
+        #expect(fake.cdbOpcodes.last == 0xD6)
+        #expect(fake.controlCommands.last == 0x12)
+        #expect(!fake.isMobileRegistered)
+        let after = try await client.readStatus()
+        #expect(after.panel == .idle)
+        #expect(after.chosenUser?.name == "Previous")
+        #expect(after.chosenHostID == before.chosenHostID && before.chosenHostID != nil)
+        #expect(fake.profileWrites.isEmpty)
+    }
+
+    @Test func mobileDeliveryFailureReleasesBeforeRetry() async throws {
+        struct DeliveryFailure: Error {}
+        let fake = FakeIX1500(status: loaded, profileList: nil, sheets: 2)
+        let client = mobile(fake)
+        await #expect(throws: DeliveryFailure.self) {
+            try await client.scan { _ in throw DeliveryFailure() }
+        }
+        #expect(fake.sheetsFed == 1)
+        #expect(fake.cdbOpcodes.last == 0xD6)
+        #expect(fake.controlCommands.last == 0x12)
+        #expect(!fake.isMobileRegistered)
+        try await client.scan { _ in }
+        #expect(fake.sheetsFed == 2)
+    }
+
     @Test func cancelledMobileScanEndsAndReleasesBeforeReturning() async throws {
         let fake = FakeIX1500(status: loaded, profileList: nil, sheets: 2)
         let client = mobile(fake)
+        let pages = Pages()
         let task = Task {
-            try await client.scan { _ in
+            try await client.scan { page in
+                await pages.append(page)
                 withUnsafeCurrentTask { $0?.cancel() }
-                try Task.checkCancellation()
             }
         }
         await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(await pages.values.map(\.side) == [.front])
         #expect(fake.sheetsFed == 1)
         #expect(fake.cdbOpcodes.last == 0xD6)
         #expect(fake.controlCommands == [0x11, 0x30, 0x12])

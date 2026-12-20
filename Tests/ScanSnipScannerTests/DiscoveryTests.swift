@@ -121,6 +121,30 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
 }
 
 @Suite struct LocateTests {
+    @Test(arguments: ["iX100", "iX500", "iX1500"])
+    func addressOnlyLookup(model: String) async throws {
+        let browser = FakeBrowser([])
+        let host = "192.0.2.25"
+        func locate(_ saved: RememberedScanner) async throws -> DiscoveredScanner {
+            try await ScannerDiscovery.locate(remembered: saved, wiFiProtocols: [.vens, .ssnr],
+                transport: { address in
+                    #expect(address == host)
+                    return AddressProbe(model: model)
+                }, browser: browser)
+        }
+        let manual = try await locate(.init(host: host, name: nil))
+        #expect(manual.method == .address)
+        #expect(manual.announcement.model == "ScanSnap " + model)
+        #expect(manual.wiFiProtocol == (model == "iX1500" ? .ssnr : .vens))
+        let saved = try JSONDecoder().decode(RememberedScanner.self, from: JSONEncoder().encode(manual.remembered))
+        #expect(try await locate(saved) == manual)
+        #expect(browser.calls == 0)
+        await #expect(throws: ScannerError.noAnswer) {
+            try await locate(.init(host: host, name: "Different"))
+        }
+        #expect(browser.calls == 1)
+    }
+
     @Test func rememberedIX110NeedsAVENSReply() async throws {
         var reply = [UInt8](repeating: 0, count: 144)
         reply.replaceSubrange(0..<4, with: "ssNR".utf8)
@@ -135,7 +159,7 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
     }
 
     @Test func ix2500NeedsExplicitOptInEvenWhenRemembered() async throws {
-        let transport = IX2500Probe()
+        let transport = AddressProbe(model: "iX2500")
         let found = try await ScannerDiscovery.find(using: transport)
         #expect(found.model == .iX2500 && found.host == "192.0.2.25")
         #expect(await transport.closed)
@@ -144,7 +168,7 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
         let preferred = try await ScannerDiscovery.locate(remembered: nil, wiFiProtocols: [.iX2500], browser: browser)
         #expect(preferred == found)
         let scan = try await ScannerDiscovery.locate(remembered: found.remembered,
-                                                       transport: { _ in IX2500Probe() }, browser: browser)
+                                                       transport: { _ in AddressProbe(model: "iX2500") }, browser: browser)
         #expect(scan == other)
         #expect(throws: ScannerError.self) { try IX2500Scanner(scanner: other) }
     }
@@ -256,8 +280,16 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
 }
 
 
-/// A connected UDP peer whose extended discovery response has no embedded address.
-private actor IX2500Probe: VENSTransport, VENSDatagramSocket {
+/// A connected UDP peer. Only the extended iX2500 reply omits the embedded address.
+private actor AddressProbe: VENSTransport, VENSDatagramSocket {
+    let model: String
+    let tag: [UInt8]
+
+    init(model: String) {
+        self.model = model
+        tag = Array((model == "iX2500" ? "V2ss" : model == "iX1500" ? "ssNR" : "VENS").utf8)
+    }
+
     let localIPv4: [UInt8] = [192, 0, 2, 10]
     let localPort: UInt16 = 55264
     let remoteIPv4: [UInt8]? = [192, 0, 2, 25]
@@ -270,14 +302,17 @@ private actor IX2500Probe: VENSTransport, VENSDatagramSocket {
     }
     func connect(port: UInt16) async throws -> any VENSStream { throw ScannerError.noAnswer }
     func send(_ bytes: [UInt8]) {
-        if bytes.starts(with: "V2ss".utf8) { probed = true }
+        if bytes.starts(with: tag) { probed = true }
     }
     func receive(timeout: Duration) async throws -> [UInt8]? {
         guard probed else { throw ScannerError.noAnswer }
-        var reply = [UInt8](repeating: 0, count: 164)
-        reply.replaceSubrange(0..<4, with: "V2ss".utf8)
+        let length = model == "iX2500" ? 164 : model == "iX1500" ? 144 : 132
+        var reply = [UInt8](repeating: 0, count: length)
+        reply.replaceSubrange(0..<4, with: tag)
+        if model != "iX2500" { reply.replaceSubrange(16..<20, with: [192, 0, 2, 25]) }
         reply.replaceSubrange(40..<44, with: "Desk".utf8)
-        reply.replaceSubrange(104..<120, with: "ScanSnap iX2500 ".utf8)
+        let product = "ScanSnap " + model
+        reply.replaceSubrange(104..<(104 + product.utf8.count), with: product.utf8)
         return reply
     }
     func close() { closed = true }

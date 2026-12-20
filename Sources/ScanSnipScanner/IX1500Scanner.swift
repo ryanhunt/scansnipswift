@@ -308,6 +308,13 @@ public actor IX1500Scanner {
                             requirePaper: Bool) async throws {
         let status = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
         guard status.isGood else { throw ScannerError.unexpectedStatus("hardware status", status.status) }
+        if panel == .idle, status.data.count == 0x30 {
+            switch SSNR.PanelState(status: status.data) {
+            case .connected, .pairing, .scanButtonClient:
+                throw ScannerError.unexpectedReply("iX1500: panel busy")
+            default: break
+            }
+        }
         guard status.data.count == 0x30, SSNR.PanelState(status: status.data) == panel else {
             throw ScannerError.unexpectedReply("iX1500: cannot confirm the panel is \(panel)")
         }
@@ -955,6 +962,7 @@ public actor IX1500Scanner {
             for (side, read) in [(FujitsuUSB.Side.front, front), (.back, back)]
             where !read.isEmpty && (side == .front || includeBacks) {
                 try await emit(Self.page(read, lines: lines, parameters, index: index, side: side, sheet: sheet))
+                try Task.checkCancellation()
                 index += 1
             }
             _ = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)

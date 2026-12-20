@@ -10,13 +10,64 @@ OCR and PDF assembly; this package supplies what talks to the scanner and what t
 | | iX500 | iX100 | iX1500 |
 |---|---|---|---|
 | Wi-Fi, Mac | both sides at 150 and 300 dpi (2026-11-30, 12-01) | automatic, colour, grey, black and white; pages larger than one read (2026-11-27) | [app-initiated mobile scan](PROTOCOL-iX1500-WiFi.md#app-initiated-mobile-scan-without-a-profile) with no profile or press, both sides at 300 dpi (2026-12-16), and from its own panel tile (2026-12-06); discovery, firmware, page counts and the chosen panel user, unregistered (2026-12-06); black and white made and cropped on the scanner, both sides at 300, 400 and 600 dpi, one-button mode (2026-12-12) |
-| Wi-Fi, iPhone and iPad | iPhone XR: both sides at 150, 300 and 600 dpi, three sheets in one job, in the background, the Scan button with a long page (2026-12-04) | scans, including in the background (2026-11-27 to 29) | iPhone, one-button mode: stacks of up to twenty sheets, a 752 mm receipt, in the background with a stop after the current sheet (2026-12-06); not run on the iPad (same code) or in the panel-user mode |
+| [Wi-Fi, iPhone and iPad](#direct-wi-fi-scans-on-iphone-and-ipad) | iPad Pro: both sides at 300 dpi from the app (2026-12-20). iPhone XR: both sides at 150, 300 and 600 dpi, three sheets in one job, in the background, the Scan button with a long page (2026-12-04) | scans, including in the background (2026-11-27 to 29) | iPhone, one-button mode: stacks of up to twenty sheets, a 752 mm receipt, in the background with a stop after the current sheet (2026-12-06); direct 300 dpi scans on iPhone XR and iPad Pro (2026-12-20). Wi-Fi panel-user mode remains untested on both |
 | USB, Mac | both sides, 150 to 600 dpi, grey and black and white made on the device, nine sheets in one job (2026-11-30); cropped to the paper on the scanner at 150, 300 and 600 dpi, a stack of three and a Scan-button hold (2026-12-13) | colour, grey and black and white at 150 dpi, and a scan after a halt and cancel with a sheet loaded (2026-11-30, rechecked on main) | the iX500's sequence: both sides at 150 and 300 dpi, three sheets in order (2026-12-06); 600 dpi, and grey and black and white made on the device at 150 dpi, three sheets each; a stop after the first sheet (halt and cancel; with more sheets behind, each sheet ejected dragged in the next, so the end now loads and discharges them until the feeder is empty, 2026-12-09); a 752 mm receipt cut at 376 mm by `scan`, without a jam (2026-12-08) |
 | USB, iPad (driver) | both sides at 150 and 300 dpi (2026-11-30); 0.4.9 through a USB hub with the iX1500 also on it: info with the page count, both sides at 300 dpi (2026-12-13) | colour, grey, black and white at 150 dpi, colour at 300 and 600 dpi, three sheets in one job (2026-11-29) | three sheets at 300 dpi, both sides in order, through the driver's `159F` personality (iPad Pro M1, 2026-12-06); the panel from the demo app: its own user added and removed, taps on its tile scanned (2026-12-08); 0.4.9: info with the page count, and a sheet cropped to the paper at 300 dpi, both sides (2026-12-13) |
 | Scan button, Wi-Fi standby | button scans, long pages (500 mm), standing by again (2026-11-30 to 12-01) | button scans, in Cloud mode and on battery (2026-11-30 to 12-01); long receipts jam | Scan on its own tile, its tiles rewritten when its user is chosen (2026-12-06) |
 | Scan button, USB standby | Mac: a press and a hold (long-page window) scanned at 150 dpi, standing by again (2026-12-05) | not yet checked on hardware | taps and a hold on our own tile scanned at 150 dpi, standing by as a panel user (`Configuration.panelUser`, the Wi-Fi JSON calls through `SETUP PROF INFO` as ScanSnap Home sends them; 2026-12-08); a hold took a 752 mm receipt whole (the 863 mm window, cut to the image information's 4440 lines; 2026-12-08). From an iPad through the driver the same (2026-12-08). Without a panel user no press reaches the host |
 | Setup over USB | read; rejoin; join another network; DHCP or fixed address; pairing; power-off (2026-11-30 to 12-03) | read and rejoin (2026-11-30) | reads, as on the iX500 (Wi-Fi setup version 03.03, host table, MAC, power-off; 2026-12-06); panel users read, added, renamed and removed (2026-12-08); the other writes refused, none tried |
 | Setup over Wi-Fi | power-off (2026-12-03) | read with control command 0x40 (2026-11-30) | panel user added, renamed and removed, tile and user colours (2026-12-06); power-off refused (the `E6` read closed the connection) |
+
+## Direct Wi-Fi scans on iPhone and iPad
+
+2026-12-20, ScanSnipDemo on an iPhone XR (iOS 18.7.12) and iPad Pro 12.9-inch, fifth generation
+(iPadOS 27.3). The Mac looked up addresses separately. On each device, `-addressOnly YES` replaces
+the browser with one that returns no results. Neither broadcast nor subnet probing can rescue a
+failed lookup. Use `-addressOnly YES -scannerHost 192.0.2.20 -autoScan YES` with the actual address, then relaunch
+with `-addressOnly YES -autoScan YES` and no host to check the saved address and name.
+No scanner button press, panel user change or USB scan is part of this check.
+
+| Scanner and settings | iPhone XR | iPad Pro |
+|---|---|---|
+| iX100, automatic, blank removal off | Supplied address, one JPEG (1181 × 869). A separate remembered run fed a sheet with blank removal on and omitted it as blank. | Supplied address, one JPEG (1200 × 820). Reported busy while the XR held the scanner. |
+| iX500, 300 dpi colour, both sides, blank removal off | Supplied address, two sheets in one job, four JPEGs. Reported busy while the iPad held the scanner. A remembered owner lookup identified the holder. | Supplied address, one sheet, two JPEGs (1181 × 1712 and 1184 × 1712). A remembered run also returned both JPEGs (1204 × 1712 and 1209 × 1709). Earlier supplied and remembered runs each returned one JPEG and skipped a blank back. |
+| iX1500, `IX1500Scanner.scan(onPage:)`, mobile mode with no profiles | Supplied address, one sheet, two 300 dpi colour JPEGs (1211 × 1806 and 1205 × 1806). | Supplied address, one sheet, two 300 dpi colour JPEGs (1211 × 1826 and 1212 × 1826). Remembered owner lookup succeeded. |
+
+The Mac saw both VENS scanners return to state 1 with no holder after the successful jobs.
+A second client's `registrationRefused(.busy)` left the first reservation intact. The XR initially
+got `wrongPassword` on the iX100. The demo has one password field across scanners. Use an empty
+field for the factory password. The demo now parses `-removeBlankPages NO` as a Boolean even when
+the launch argument arrives as text. Stop is visible only during an operation. The demo waits
+15 seconds for another sheet after a feed.
+
+**iX1500 panel and release.** While a computer was connected, the Mac's broadcast and direct
+discovery went unanswered and the XR got `noAnswer`. A temporary demo build using the known
+address directly with `IX1500Scanner` reported `unexpectedReply("iX1500: panel busy")` on both
+devices. Neither fed paper. After the computer released the panel, both devices discovered it by
+address and ran `scan(onPage:)` in `.scanButton` mode without a profile. The Mac read status before
+and after each run. Both returned to idle with the original selected host ID and the same five
+user IDs in order. On the XR, both callbacks arrived before the panel returned to idle. Wait for
+the scan call to return before checking release.
+
+**Interrupted delivery on the XR.** With the saved iX1500 address and name, a temporary demo
+hook called the same `stop()` as the Stop button from the front callback. The app kept one
+1210 × 1751 JPEG, received no back and got `CancellationError`. The panel returned to idle with
+the same selected user and all five IDs unchanged. The client reads both sides before calling
+the handler, so this tests cancellation between callbacks, not a network loss during a read.
+
+**Hardware gaps.** No remembered iX100 lookup on iPad. The iX500 on XR and iX1500 on iPad
+used the remembered address for status only. A free VENS reservation does not prove a previously
+paired computer regained control. The iX1500 check confirms selection and list membership, not
+reconnection by the previous app or a subsequent scan from its tile. No manual Stop tap was
+observed. The iPad iX500 finished on its normal timeout. Interrupted delivery on iPad, interrupted
+VENS jobs on either device, a throwing page store, loss of Wi-Fi mid-read and graceful
+`stopAfterCurrentSheet()` during these direct runs remain unverified on hardware.
+
+**Local tests.** Synthetic checks cover all three address lookups, a changed name with no search
+results, busy refusal, graceful stop and interrupted reads or delivery. On the simulated iX1500,
+`stopAfterCurrentSheet()` after the front completes both sides. Cancelling in a returning callback suppresses the back.
+A throwing callback ends the job and releases before retry. The fake retains the chosen host ID
+and user without profile writes.
 
 ## Done
 
@@ -173,7 +224,7 @@ In rough order of what an app needs most.
 1. **The iX100 getting stuck on USB [HW]** (see Done): catch it with `--trace` if it happens again; recheck the
    iX100 on the iPad on main.
 1. **What is left on the iX1500 [HW]:** `IX1500Scanner`'s panel-user mode from an iPhone (the one-button
-   mode passed there, background included, 2026-12-06; an iPad run is not planned, as it is the same code);
+   mode passed there, background included, 2026-12-06; the direct mobile checks are listed above);
    its power-off and Wi-Fi setup over Wi-Fi, which need a capture of ScanSnap Home (the iX500's `E6` read closed the
    connection). Over USB: why Scan turns active for another user while our standby holds the panel (seen on the
    iPad), and what a tap there does; whether the sheet a stop leaves at the feed scans normally

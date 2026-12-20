@@ -547,6 +547,22 @@ private func waitForRead(_ scanner: SimulatedScanner) async throws {
         #expect(await scanner.registeredMAC == nil)
     }
 
+    @Test(arguments: ["ScanSnap iX100", "ScanSnap iX500"])
+    func directScanReportsBusyWithoutReleasingAnotherClient(model: String) async throws {
+        let scanner = SimulatedScanner()
+        await scanner.setModel(model)
+        let wifi = try await client(scanner)
+        await scanner.holdForAnotherClient(ip: [192, 0, 2, 81])
+        let holder = await scanner.registeredMAC
+        await #expect(throws: ScannerError.registrationRefused(.busy)) {
+            let stream = model == "ScanSnap iX500" ? await wifi.scan(VENS.ScanParameters()) : await wifi.scan()
+            _ = try await collect(stream)
+        }
+        await wifi.waitUntilIdle()
+        #expect(await scanner.events == ["register"])
+        #expect(await scanner.registeredMAC == holder)
+    }
+
     @Test func anotherMobileClientIsNamedByItsAddress() async throws {
         let scanner = SimulatedScanner()
         let wifi = try await client(scanner)
