@@ -9,7 +9,12 @@ one image for each scanned side. They can also read scanner information and add 
 
 ## Status
 
-Version **0.5.8** limits the profile description shown on the iX1500 Scan button to 48 characters over Wi-Fi and USB.
+[Version **0.5.9**](https://github.com/ryanhunt/scansnipswift/releases/tag/0.5.9) lets apps
+choose a scanner on an iPad USB hub and inspect Wi-Fi discovery results with
+`BroadcastBrowser.onReport`. Cancelling an iX1500 Wi-Fi scan in the front-page callback
+now stops delivery before the back.
+
+Version 0.5.8 limits the profile description shown on the iX1500 Scan button to 48 characters over Wi-Fi and USB.
 
 Version 0.5.7 fixes overlong iX1500 panel user and tile names over Wi-Fi and USB.
 The package removes apostrophes and limits each name to 29 UTF-8 bytes, including collision suffixes.
@@ -25,11 +30,12 @@ The maintainers have tested these models on hardware. The table lists the connec
 | Scanner | Wi-Fi | USB | What you can do |
 |---|---|---|---|
 | iX100 | Mac, iPhone, iPad | Mac, M-series iPad | Scan one side of one sheet at a time. Start from the app or use the scanner button over Wi-Fi. |
-| iX500 | Mac, iPhone | Mac, M-series iPad | Scan both sides of a stack. Start from the app or the scanner. |
-| iX1500 | Mac, iPhone | Mac, M-series iPad | Scan both sides. Start from the app, use the mobile Scan button or select a tile on the touch panel. |
+| iX500 | Mac, iPhone, iPad | Mac, M-series iPad | Scan both sides of a stack. Start from the app or the scanner. |
+| iX1500 | Mac, iPhone, iPad | Mac, M-series iPad | Scan both sides. Start from the app, use the mobile Scan button or select a tile on the touch panel. |
 
-The iPad can also run the iX500 and iX1500 Wi-Fi clients. We have no hardware test results
-for those combinations.
+We [started Wi-Fi scans from the app](docs/ROADMAP.md#direct-wi-fi-scans-on-iphone-and-ipad)
+on an iPhone XR and an iPad Pro with all three scanners. The iX500 and iX1500 returned
+both sides at 300 dpi on both devices.
 
 **iX1500 Wi-Fi.** Load paper and leave the panel idle. Tap **Scan** in the demo app or use
 `scansnip ix1500 scan <address> --out scans/` on a Mac. The app registers as a mobile device
@@ -91,18 +97,19 @@ GitHub issue. Keep serial numbers, addresses, passwords, logs and scans private.
 - iOS 16, iPadOS 16 or macOS 13, or a later version.
 - Swift 6.
 - USB on an iPad requires an M-series chip. Include the [driver extension](Drivers/ScanSnipUSBDriver/README.md)
-  in your app. For two scanners on a hub, use `DriverKitChannel.attachedScanners(driverBundleID:)`
-  and `DriverKitChannel.open(attachment:)`. On an iPhone, use Wi-Fi.
+  in your app. For multiple scanners on a hub, use `DriverKitChannel.attachedScanners(driverBundleID:)`
+  and `DriverKitChannel.open(attachment:)`. List the scanners again after reconnecting one.
+  On an iPhone, use Wi-Fi.
 - A sandboxed Mac app needs the `com.apple.security.device.usb` entitlement for USB.
 - No third-party dependencies.
 
 ## Install
 
-To use version 0.5.8 and later fixes in the 0.5 series, add the package to `Package.swift`.
+To use version 0.5.9 and later fixes in the 0.5 series, add the package to `Package.swift`.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.8")),
+    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.9")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "ScanSnipScanner", package: "scansnipswift")]),
