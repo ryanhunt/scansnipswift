@@ -38,6 +38,8 @@ public actor SimulatedScanner {
     /// Notice listeners the client has bound, by port.
     private var noticeListeners: [UInt16: SimulatedNoticeListener] = [:]
     private var nextEphemeralPort: UInt16 = 61000
+    /// Every UDP port a client has bound for notices, in the order bound (port 0 as the free port it was given).
+    public private(set) var boundNoticePorts: [UInt16] = []
     private var noticeCounter: UInt8 = 0
     public private(set) var jobOpen = false
     /// Set by a release while a job is open: every later registration gets -4, as on the real iX100.
@@ -548,6 +550,7 @@ public actor SimulatedScanner {
         guard noticeListeners[port] == nil else { throw ScannerError.network("UDP port \(port) is in use") }
         let listener = SimulatedNoticeListener(port: port)
         noticeListeners[port] = listener
+        boundNoticePorts.append(port)
         return listener
     }
 

@@ -12,4 +12,12 @@ extension SimulatedScanner {
         setButtonByte(held ? 0x21 : 0x01)
         sendNotice(0x01)
     }
+
+    /// The scanner turned off and on again (lid closed, then opened): its registration is gone, and the lid-opened
+    /// notice (`0x21`) goes to `VENS.startupNoticePort`, never to the client's notification port. A client that
+    /// does not listen there (`standby(listensForStartupNotice: false)`) hears nothing.
+    public func openLid() {
+        powerCycle()
+        sendNotice(0x21)
+    }
 }

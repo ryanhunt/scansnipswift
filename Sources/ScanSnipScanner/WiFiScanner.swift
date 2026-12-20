@@ -518,6 +518,11 @@ public actor WiFiScanner {
     ///
     /// While standing by, other computers and phones get "busy" (-4) from the scanner. Also listens on
     /// `VENS.startupNoticePort` for the lid-opened notice, when that port is free, and registers again on it.
+    /// ScanSnap Home can use that port too, and warns that its start-up notification port is taken when another
+    /// program holds it first (an app's helper standing by from login, say). Pass `listensForStartupNotice: false`
+    /// to leave it alone: only `noticePort` is bound, the lid-opened notice is not heard, and `.registeredAgain`
+    /// never comes, so the app finds a scanner that was turned off and on by discovery and stands by again (not
+    /// yet checked on hardware).
     /// Pass 0 for `noticePort` to use any free port. Not while a scan runs (`ScannerError.alreadyScanning`).
     /// When another client takes the scanner (a phone, or ScanSnap Home over USB), the stream reports that notice
     /// and ends with `ScannerError.taken(by:)`, without sending a release.
@@ -528,7 +533,8 @@ public actor WiFiScanner {
     /// Checks fresh discovery for a holder first. With `oneBatch`, supply a scan job and the
     /// scanner will be released after the first attempt, including a reported scan error.
     public func standby(scanOnButton: ButtonScan? = nil, onHold: ButtonScan? = nil,
-                        noticePort: UInt16 = VENS.notificationPort, oneBatch: Bool = false) -> AsyncThrowingStream<StandbyEvent, Error> {
+                        noticePort: UInt16 = VENS.notificationPort, oneBatch: Bool = false,
+                        listensForStartupNotice: Bool = true) -> AsyncThrowingStream<StandbyEvent, Error> {
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: StandbyEvent.self)
         for case .iX500(let parameters, _) in [scanOnButton, onHold].compactMap({ $0 }) {
             if let reason = Self.iX500Refusal(parameters) {
@@ -551,7 +557,7 @@ public actor WiFiScanner {
         }
         scanning = true
         let jobs = scanOnButton.map { press in ButtonJobs(press: press.job, hold: onHold?.job ?? press.job.forLongPage, oneBatch: oneBatch) }
-        let task = Task { await self.runStandby(jobs, noticePort, continuation) }
+        let task = Task { await self.runStandby(jobs, noticePort, listensForStartupNotice, continuation) }
         continuation.onTermination = { _ in task.cancel() }
         return stream
     }
@@ -563,7 +569,7 @@ public actor WiFiScanner {
         let oneBatch: Bool
     }
 
-    private func runStandby(_ jobs: ButtonJobs?, _ port: UInt16,
+    private func runStandby(_ jobs: ButtonJobs?, _ port: UInt16, _ listensForStartupNotice: Bool,
                             _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async {
         defer {
             scanning = false
@@ -572,14 +578,14 @@ public actor WiFiScanner {
             for waiter in waiters { waiter.resume() }
         }
         do {
-            try await standbySession(jobs, port, continuation)
+            try await standbySession(jobs, port, listensForStartupNotice, continuation)
             continuation.finish()
         } catch {
             continuation.finish(throwing: error)
         }
     }
 
-    private func standbySession(_ jobs: ButtonJobs?, _ port: UInt16,
+    private func standbySession(_ jobs: ButtonJobs?, _ port: UInt16, _ listensForStartupNotice: Bool,
                                 _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws {
         guard let model = jobModel, model.wiFi == .vens, jobs == nil || jobs?.press.model == model else {
             throw ScannerError.unsupportedModel(scanner.announcement.model)
@@ -596,7 +602,8 @@ public actor WiFiScanner {
             let listener = try await transport.noticeListener(port: port)
             listeners.append(listener)
             // ScanSnap Home's helper may hold the start-up port; the button notices do not need it.
-            if listener.port != VENS.startupNoticePort,
+            // An app can leave it to Home altogether (`listensForStartupNotice`).
+            if listensForStartupNotice, listener.port != VENS.startupNoticePort,
                let startup = try? await transport.noticeListener(port: VENS.startupNoticePort) {
                 listeners.append(startup)
             }

@@ -25,11 +25,13 @@ let usage = """
                                                     Home runs on this Mac. On an iX1500: who is chosen on its
                                                     touch panel and its users (--identity: whether it is yours),
                                                     without registering
-           scansnip listen [<scanner address>] [--scan] [--port n] [scan options]
+           scansnip listen [<scanner address>] [--scan] [--port n] [--no-startup-port] [scan options]
                                                     hold the scanner as ScanSnap Home does and print
                                                     its notices (Scan button, lid); --scan also scans when the Scan
                                                     button is pressed; --port is where notices go (default 55265,
-                                                    0 for any free port). Other devices get "busy" meanwhile;
+                                                    0 for any free port); --no-startup-port leaves UDP 53220 to
+                                                    ScanSnap Home, so the lid-opened notice is not heard. Other
+                                                    devices get "busy" meanwhile;
                                                     Ctrl-C releases the scanner
            scansnip ix1500 scan <scanner address> [--out <dir>] [--dpi n] [--automatic-size] [--front-only] [--trace]
                 Register as a mobile client and scan immediately. Load paper first. No profile or button press.
@@ -1159,7 +1161,8 @@ do {
         let settings = scanOnButton ? scanSettings(for: scanner) : nil
         let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
                                  configuration: wifiConfiguration())
-        let events = await client.standby(scanOnButton: settings, noticePort: port)
+        let events = await client.standby(scanOnButton: settings, noticePort: port,
+                                          listensForStartupNotice: !arguments.contains("--no-startup-port"))
         let start = Date()
         func stamped(_ line: String) {
             print(String(format: "[%7.2f] ", Date().timeIntervalSince(start)) + line)

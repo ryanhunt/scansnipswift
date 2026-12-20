@@ -9,6 +9,14 @@ one image for each scanned side. They can also read scanner information and add 
 
 ## Status
 
+[Version **0.5.12**](https://github.com/ryanhunt/scansnipswift/releases/tag/0.5.12)
+lets an app leave the startup-notice port (UDP 53220) to ScanSnap Home. Pass
+`listensForStartupNotice: false` to `WiFiScanner.standby` on the iX500 and iX100.
+Standby then binds only the button notification port, and ScanSnap Home does not warn
+that its port is occupied. The app does not hear the lid-opened notice, so it must
+[find the scanner and stand by again](docs/DEVELOPER-GUIDE.md#ports) after the scanner
+restarts. The default is unchanged. This option is not yet checked on hardware.
+
 [Version **0.5.11**](https://github.com/ryanhunt/scansnipswift/releases/tag/0.5.11)
 adds [scan actions by model and transport](docs/BUTTONS.md). Use
 `ScanSnapModel.buttonCapabilities(over:)` to decide which buttons to show.
@@ -125,11 +133,11 @@ GitHub issue. Keep serial numbers, addresses, passwords, logs and scans private.
 
 ## Install
 
-To use version 0.5.11 and later fixes in the 0.5 series, add the package to `Package.swift`.
+To use version 0.5.12 and later fixes in the 0.5 series, add the package to `Package.swift`.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.11")),
+    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.12")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "ScanSnipScanner", package: "scansnipswift")]),

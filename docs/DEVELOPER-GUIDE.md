@@ -372,7 +372,7 @@ Things worth knowing (details in [docs/PROTOCOL-iX500-WiFi.md](PROTOCOL-iX500-Wi
   against the selected scanner's IP address, model and MAC. A reported USB, mobile or paired
   holder raises `ScannerError.registrationRefused(.busy)`. Wait for the other host to release.
   The firmware can still accept a competing registration between discovery and registration.
-- **A held Scan button** (iX500, held until the light flashes): `WiFiScanner.standby(scanOnButton:onHold:noticePort:oneBatch:)`
+- **A held Scan button** (iX500, held until the light flashes): `WiFiScanner.standby(scanOnButton:onHold:noticePort:oneBatch:listensForStartupNotice:)`
   scans `onHold` for a hold, and without it scans `scanOnButton` as a long page when its page size is automatic.
   `.scanStarted(longPage:held:)` reports both: `held` for a hold, `longPage` for a long-page job. Pass the same job as
   both to scan a hold like a press and tell them apart by `held` (simulated tests only, not yet on hardware).
@@ -733,6 +733,40 @@ VENS also uses UDP **52217** for heartbeats. The following ports receive notices
   its settings file). `standby` listens on 53220 when it is free. ScanSnap Home's Wi-Fi tool changes it over USB
   (`SETUP NET CMD 0x100A`, captured 2026-12-03; docs/PROTOCOL-iX500-WiFi.md); this package does not send that write
   yet.
+
+**Leaving the startup-notice port to ScanSnap Home** (iX500 and iX100, since 0.5.12). ScanSnap Home can use 53220
+too. When another program binds it first, Home warns that its startup notification port is occupied. An app whose
+helper stands by from login meets this. Pass `listensForStartupNotice: false`:
+
+```swift
+for try await event in await client.standby(scanOnButton: job, noticePort: 0, listensForStartupNotice: false) {
+    // ...
+}
+```
+
+`standby` then binds only `noticePort` (0 still means any free port) and never opens 53220. Button notices, the
+lid-closed notice and notice `0x11` are unchanged: they go to `noticePort`. The default, `true`, behaves as before.
+The `IX1500Scanner` never binds 53220, so it has no such option.
+
+The cost: the lid-opened notice is not heard, so `.registeredAgain` never comes. After the scanner is turned off and
+on, its registration is gone, the standby stream stays open, and no button notice arrives. The app must notice
+by itself and stand by again:
+
+- Run discovery from time to time (`ScannerDiscovery`). The reply's holder (`VENS.Announcement.holder`) is no
+  longer this client once the scanner has restarted, or the scanner does not answer while it is off.
+- When this happens, and when the computer wakes from sleep, drop the stream and call `standby` again. This
+  registers again.
+
+**Not yet checked on hardware.** The option is covered by simulated tests only (`SimulatedScanner.openLid()`,
+`boundNoticePorts`). It needs a run on a real iX500 and a real iX100, with ScanSnap Home configured for 53220 on
+the same computer:
+
+1. Home starts with no port warning while the app stands by, and the app stands by while Home runs.
+2. Close and open the lid: no `.registeredAgain`; discovery shows the lost registration; a new `standby` registers.
+3. Put the computer to sleep and wake it: a new `standby` registers.
+4. After each step, a press of the Scan button reaches the app and scans.
+
+`scansnip listen --port 0 --no-startup-port` runs the same standby from the command line.
 
 ### The scanner's stored settings
 

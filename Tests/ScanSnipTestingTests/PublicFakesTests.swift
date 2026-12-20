@@ -34,6 +34,33 @@ import ScanSnipTesting  // not @testable: only what an app's tests can use
         }
     }
 
+    /// An app's tests can check which notice ports its standby binds, and what a restart of the scanner does.
+    @Test func standbyWithoutTheStartupPortBindsOnePortAndMissesTheLid() async throws {
+        let scanner = SimulatedScanner()
+        let found = try await ScannerDiscovery.find(using: scanner.transport, timeout: .seconds(10),
+                                                    interval: .milliseconds(50))
+        var configuration = WiFiScanner.Configuration(clientMAC: Self.mac)
+        configuration.heartbeatInterval = .milliseconds(20)
+        let client = WiFiScanner(transport: scanner.transport, scanner: found, configuration: configuration)
+        let seen = Seen()
+        let task = Task {
+            for try await event in await client.standby(noticePort: 0, listensForStartupNotice: false) {
+                await seen.add(event)
+            }
+        }
+        try await until { await seen.listening }
+        let bound = await scanner.boundNoticePorts
+        #expect(bound.count == 1 && !bound.contains(VENS.startupNoticePort))
+        await scanner.openLid()
+        try await Task.sleep(for: .milliseconds(100))
+        // Nothing registered again: the app has to find the scanner and stand by anew.
+        #expect(await scanner.registeredMAC == nil)
+        task.cancel()
+        _ = await task.result
+        await client.waitUntilIdle()
+        #expect(await scanner.boundNoticePorts == bound)
+    }
+
     @Test func anIX500StandsByScansAPressAndAHoldAndReleases() async throws {
         let scanner = SimulatedScanner()
         await scanner.setModel("ScanSnap iX500")

@@ -332,3 +332,71 @@ extension StandbyTests {
         #expect(await log.lines.filter { $0 == "scan started" }.count == 1)
     }
 }
+
+/// The start-up port (53220) is ScanSnap Home's too: an app can leave it alone.
+extension StandbyTests {
+    /// As since 0.5.9: the button port, then the start-up port when the button port is another one.
+    @Test(arguments: [(0, [61000, 53220]), (55265, [55265, 53220]), (53220, [53220])] as [(UInt16, [UInt16])])
+    func bindsTheStartupPortByDefault(_ requested: UInt16, _ bound: [UInt16]) async throws {
+        let scanner = SimulatedScanner()
+        let client = try await standbyClient(scanner)
+        let recorder = Recorder()
+        let task = record(await client.standby(noticePort: requested), into: recorder)
+        try await waitFor(recorder, line: "listening \(bound[0])")
+        #expect(await scanner.boundNoticePorts == bound)
+        #expect(await scanner.notificationPort == bound[0])
+        await scanner.openLid()
+        try await waitFor(recorder, line: "registered again")
+        task.cancel()
+        _ = await task.result
+        await client.waitUntilIdle()
+        #expect(await scanner.events == ["register", "status", "register", "status", "release"])
+    }
+
+    @Test(arguments: [(UInt16(0), UInt16(61000)), (55265, 55265)])
+    func bindsOnlyTheButtonPortWhenToldNotToListenForStartup(_ requested: UInt16, _ bound: UInt16) async throws {
+        let scanner = SimulatedScanner()
+        let client = try await standbyClient(scanner)
+        let recorder = Recorder()
+        let task = record(await client.standby(noticePort: requested, listensForStartupNotice: false), into: recorder)
+        try await waitFor(recorder, line: "listening \(bound)")
+        #expect(await scanner.boundNoticePorts == [bound])
+        #expect(await scanner.notificationPort == bound)
+        // The lid-opened notice goes to the start-up port, where nobody listens: not heard. The button notice
+        // after it (the second notice the scanner sent) still arrives.
+        await scanner.sendNotice(0x21)
+        await scanner.sendNotice(0x01)
+        try await waitFor(recorder, line: "hardware status")
+        #expect(await recorder.lines == ["listening \(bound)", "notice scanButton 2", "hardware status"])
+        // Turned off and on: the registration is gone and standby does not register again, so the scanner has
+        // nowhere to send the button. The app has to find the scanner again and stand by anew.
+        await scanner.openLid()
+        await scanner.pressScanButton()
+        task.cancel()
+        _ = await task.result
+        await client.waitUntilIdle()
+        let lines = await recorder.lines
+        #expect(!lines.contains { $0.contains("lidOpened") } && !lines.contains("registered again"))
+        #expect(await scanner.boundNoticePorts == [bound])
+        #expect(lines.filter { $0.hasPrefix("notice") }.count == 1)
+        #expect(await scanner.events.filter { $0 == "register" }.count == 1)
+        #expect(await scanner.registeredMAC == nil)
+    }
+
+    /// The option changes nothing else: a press scans as before.
+    @Test func aPressScansWithoutTheStartupPort() async throws {
+        let scanner = SimulatedScanner()
+        let client = try await standbyClient(scanner)
+        let recorder = Recorder()
+        let task = record(await client.standby(scanOnButton: .iX100(.init()), noticePort: 0, oneBatch: true,
+                                               listensForStartupNotice: false), into: recorder)
+        try await waitFor(recorder, line: "listening 61000")
+        await scanner.loadSheet(jpeg)
+        await scanner.sendNotice(0x01)
+        try await task.value
+        await client.waitUntilIdle()
+        #expect(await recorder.pages.count == 1)
+        #expect(await scanner.boundNoticePorts == [61000])
+        #expect(await scanner.events.last == "release")
+    }
+}
