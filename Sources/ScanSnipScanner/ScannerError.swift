@@ -22,6 +22,10 @@ public enum ScannerError: Error, Sendable, Equatable {
     /// Another client took the scanner while this one held it (notice `0x11`): its registration is gone. Standing
     /// by ends with this; register again (stand by again) once the other client has let go.
     case taken(by: VENS.Notice.Event.Taker)
+    /// The iX1500's panel is not free (the state it showed: another host connected or pairing, a Scan-button client,
+    /// or something else, such as `.other(0xD0)` while its user list or settings are open). Nothing was registered or
+    /// scanned. `IX1500Scanner.scan(onPage:)` throws it; `standby()` reports `.waitingForPanel` and tries again instead.
+    case panelBusy(SSNR.PanelState)
     /// No sheet was put in before the first-sheet timeout.
     case noSheet
     /// A jam, cover open, double feed or other paper problem.

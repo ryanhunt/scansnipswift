@@ -471,8 +471,13 @@ for try await event in await client.standby() {
 **Which user is chosen.** Right after `.connected`, `standby()` reports the panel's chosen user as it finds it:
 `.chosenOnPanel` when it is this user, `.notChosenOnPanel` when it is another; then again each time the panel changes
 it. Show the app as ready only while this user is chosen. Standby requires an idle panel
-before registration. If the scanner reports that the user is not chosen during registration,
-`.waitingForPanel` comes first and the client retries every `retryInterval`.
+before registration. If the panel is not idle (another host connected or pairing, a Scan-button client, or its user
+list or settings open), or the scanner reports that the user is not chosen during registration, `.waitingForPanel`
+comes first and the client retries every `retryInterval`, registering nothing until the panel is free (in both
+modes; since 0.5.13, as in 0.5.8). `scan(onPage:)` throws `ScannerError.panelBusy(state)` instead, with the state the
+panel showed (`SSNR.PanelState`: `.connected`, `.pairing`, `.scanButtonClient` or `.other(0xD0)`). 0.5.11 and 0.5.12
+threw `unexpectedReply("iX1500: panel busy")` or `unexpectedReply("iX1500: cannot confirm the panel is idle")` in both
+places. Over USB, `USBScanner` still reports a busy panel as `unexpectedReply`.
 
 **Settings for a dedicated user’s tile.** A person can change a tile's scan settings on the panel: colour, grey or black
 and white, one side or both, and the quality. The scanner reports them with the tile when Scan is pressed

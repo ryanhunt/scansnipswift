@@ -50,8 +50,7 @@ import ScanSnipScanner
             let fake = FakeIX1500(status: status, profileList: nil)
             let expected: ScannerError = switch state {
             case 0x80: .noSheet
-            case 0xD0: .unexpectedReply("iX1500: cannot confirm the panel is idle")
-            default: .unexpectedReply("iX1500: panel busy")
+            default: .panelBusy(SSNR.PanelState(status: status))
             }
             await #expect(throws: expected) { try await mobile(fake).scan { _ in } }
             #expect(fake.controlCommands.isEmpty)

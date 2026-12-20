@@ -396,15 +396,42 @@ extension IX1500ScanButtonTests {
         #expect(!fake.isMobileRegistered)
     }
 
-    @Test(arguments: [UInt8(0xC0), 0xE0, 0xE1])
+    /// Another host connected (`e0`) or pairing (`e1`), a Scan-button client (`c0`), or the panel's user list open
+    /// (`d0`): standing by, in either mode, reports `.waitingForPanel` once and keeps checking, and never registers.
+    @Test(arguments: [UInt8(0xC0), 0xE0, 0xE1, 0xD0])
     func busyPanelNeverRegisters(_ state: UInt8) async throws {
         var status = FakeIX1500.status(chosen: Array(repeating: 0, count: 8))
         status[16] = state
         let fake = FakeIX1500(status: status, profileList: nil)
-        for scanner in [client(fake), IX1500Scanner(transport: fake)] {
-            await #expect(throws: ScannerError.unexpectedReply("iX1500: panel busy")) {
-                for try await _ in await scanner.standby() {}
+        var configuration = IX1500Scanner.Configuration(identity: .generate(name: "Desk", colorID: 4), profiles: [])
+        configuration.retryInterval = .milliseconds(10)
+        var buttonConfiguration = configuration
+        buttonConfiguration.mode = .scanButton
+        for scanner in [IX1500Scanner(transport: fake, configuration: buttonConfiguration),
+                        IX1500Scanner(transport: fake, configuration: configuration)] {
+            let before = fake.cdbOpcodes.count
+            var waits = 0
+            let task = Task {
+                for try await event in await scanner.standby() { if case .waitingForPanel = event { waits += 1 } }
+                return waits
             }
+            // Several checks of the panel, 10 ms apart, before giving up.
+            try #require(await eventually { fake.cdbOpcodes.count - before >= 6 })
+            task.cancel()
+            #expect(try await task.value == 1)
+            await scanner.waitUntilIdle()
+        }
+        #expect(fake.controlCommands.isEmpty)
+    }
+
+    /// The typed error names the state the panel showed.
+    @Test(arguments: [UInt8(0xC0), 0xE0, 0xE1, 0xD0])
+    func aScanOnABusyPanelThrowsItsState(_ state: UInt8) async {
+        var status = FakeIX1500.status(chosen: Array(repeating: 0, count: 8))
+        status[16] = state
+        let fake = FakeIX1500(status: status, profileList: nil)
+        await #expect(throws: ScannerError.panelBusy(SSNR.PanelState(status: status))) {
+            try await IX1500Scanner(transport: fake).scan { _ in }
         }
         #expect(fake.controlCommands.isEmpty)
     }

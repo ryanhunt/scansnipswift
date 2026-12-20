@@ -143,8 +143,10 @@ public actor IX1500Scanner {
         /// can accept the registration while another user is chosen on the touch panel (seen with ScanSnap Home's
         /// user chosen, 2026-12-11), and Scan on the panel then goes to that user's host, not here.
         case connected
-        /// The scanner refused the registration because another user is chosen on the touch panel. Choose this
-        /// user there; the client keeps trying.
+        /// The scanner refused the registration because another user is chosen on the touch panel, or the panel is
+        /// busy (`ScannerError.panelBusy`: another host connected or pairing, a Scan-button client, its user list
+        /// open), so nothing was registered. Choose this user there, or free the panel; the client keeps trying
+        /// every `retryInterval`. Reported once per wait.
         case waitingForPanel
         /// This user was chosen on the panel and its profiles were written to the scanner.
         case profilesWritten
@@ -309,11 +311,8 @@ public actor IX1500Scanner {
         let status = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
         guard status.isGood else { throw ScannerError.unexpectedStatus("hardware status", status.status) }
         if panel == .idle, status.data.count == 0x30 {
-            switch SSNR.PanelState(status: status.data) {
-            case .connected, .pairing, .scanButtonClient:
-                throw ScannerError.unexpectedReply("iX1500: panel busy")
-            default: break
-            }
+            let state = SSNR.PanelState(status: status.data)
+            if state != .idle { throw ScannerError.panelBusy(state) }
         }
         guard status.data.count == 0x30, SSNR.PanelState(status: status.data) == panel else {
             throw ScannerError.unexpectedReply("iX1500: cannot confirm the panel is \(panel)")
@@ -608,7 +607,19 @@ public actor IX1500Scanner {
                 throw ScannerError.unexpectedReply("Cannot identify the standby scanner's IPv4 address")
             }
             if configuration.mode == .scanButton {
-                try await onScanChannel { try await self.checkPanel($0, expecting: .idle, requirePaper: false) }
+                // Never register over a busy panel: wait for it, as a panel user waits to be chosen.
+                var reportedWaiting = false
+                while true {
+                    try Task.checkCancellation()
+                    do {
+                        try await onScanChannel { try await self.checkPanel($0, expecting: .idle, requirePaper: false) }
+                        break
+                    } catch ScannerError.panelBusy {
+                        if !reportedWaiting { continuation.yield(.waitingForPanel) }
+                        reportedWaiting = true
+                        try await Task.sleep(for: configuration.retryInterval)
+                    }
+                }
             }
             try Task.checkCancellation()
             heartbeat = startHeartbeat(socket)
@@ -713,7 +724,9 @@ public actor IX1500Scanner {
         var reportedWaiting = false
         while true {
             try Task.checkCancellation()
-            let result = try await onScanChannel { stream in
+            let result: SSNR.RegistrationResult
+            do {
+                result = try await onScanChannel { stream in
                 _ = try await self.command(stream, VENS.Command.inquiry, inputLength: 0x60)
                 _ = try await self.command(stream, [0x12, 0x01, 0xF0, 0x00, 0x90, 0x00], inputLength: 0x90)
                 _ = try await self.command(stream, [0xE7, 0x00, 0x01, 0, 0, 0, 0, 0, 0x0C, 0], inputLength: 0x0C)
@@ -722,6 +735,13 @@ public actor IX1500Scanner {
                 _ = try await self.json(.readProfiles)
                 try await self.announce()
                 return try await self.reserve(.connect)
+                }
+            } catch ScannerError.panelBusy {
+                // Another host holds the panel, or its user list is open: nothing registered; wait as below.
+                if !reportedWaiting { continuation.yield(.waitingForPanel) }
+                reportedWaiting = true
+                try await Task.sleep(for: configuration.retryInterval)
+                continue
             }
             switch result {
             case .accepted:
