@@ -145,6 +145,11 @@ actor SimulatedIX500: SCSIChannel {
         panel?.profiles = []
     }
 
+    func refusePanelCall(_ call: UInt16) { panel?.refusing.insert(call) }
+
+    private var onPanelConnect: (@Sendable () async -> Void)?
+    func whenConnecting(_ action: @escaping @Sendable () async -> Void) { onPanelConnect = action }
+
     /// Every panel call's code, in order.
     var panelCalls: [UInt16] { panel?.calls ?? [] }
     /// Every profile list written to the panel, as JSON.
@@ -190,7 +195,9 @@ actor SimulatedIX500: SCSIChannel {
             return good(status)
         case 0x1D where panel != nil:
             dataOut.append(output)
+            let count = panelCalls.count
             _ = panel?.send(output)
+            if panelCalls.count > count, panelCalls.last == 0x0700 { await onPanelConnect?() }
             return good([])
         case 0x1C where panel?.pendingAnswer != nil:
             return good(Array((panel?.takeAnswer() ?? []).prefix(inputLength)))

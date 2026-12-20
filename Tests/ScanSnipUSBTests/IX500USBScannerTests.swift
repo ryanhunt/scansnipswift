@@ -147,6 +147,19 @@ import ScanSnipScanner
 /// The iX1500 over USB scanned with the iX500's sequence unchanged (firmware AB00, 2026-12-06): both sides of each sheet,
 /// in order, each cut to its sheet by the page size.
 extension IX500USBScannerTests {
+    @Test(arguments: [ScanSnapModel.iX1500, .iX1600, .iX500, .iX2500, .iX2400])
+    func restartsDisplayedSheetNumberOnlyOnIX1500(_ model: ScanSnapModel) async throws {
+        let device = SimulatedIX500(sheets: [20, 10], product: "ScanSnap " + model.name)
+        var config = configuration()
+        config.model = model
+        let scanner = USBScanner(channel: device, configuration: config)
+        _ = try await pages(scanner)
+        let output = await device.dataOut
+        let display: [UInt8] = [0, 0, 0, 0, 0x2F, 6, 1, 0, 0, 0, 0, 0]
+        #expect(output.filter { $0 == display }.count == (model == .iX1500 ? 1 : 0))
+        if model == .iX1500 { #expect(output.first == display) }
+    }
+
     @Test func anIX1500FoundByInquiryTakesTheIX500sSequence() async throws {
         let device = SimulatedIX500(sheets: [300, 120], product: "ScanSnap iX1500", revision: "AB00")
         var configuration = USBScanner.Configuration(resolution: 150)

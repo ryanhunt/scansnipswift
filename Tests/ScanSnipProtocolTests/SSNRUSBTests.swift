@@ -65,6 +65,11 @@ private let name = Array("SETUP PROF INFO ".utf8)
         #expect(throws: VENSError.self) { try SSNR.USBPanel.Reply(answer: answer, length: 19) }
     }
 
+    @Test func ix1500BatchDisplayModePage() {
+        #expect(FujitsuUSB.iX1500BatchDisplayPage == bytes("00000000 2f06 01 0000000000"))
+        #expect(FujitsuUSB.Command.modeSelect(length: 12) == bytes("15 10 00 00 0c 00"))
+    }
+
     @Test func thePanelModePageIsPage2CWithTheValueFirst() {
         #expect(FujitsuUSB.panelModePage(.writing) == bytes("00000000 2c06 16 0000000000"))
         #expect(FujitsuUSB.panelModePage(.ready) == bytes("00000000 2c06 06 0000000000"))

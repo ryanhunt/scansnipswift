@@ -13,6 +13,7 @@ func exactButtonPaths(_ model: ScanSnapModel) {
         #expect((paths.directScan != .unsupported) == direct)
         #expect((paths.temporaryMobileScreen != .unsupported) == mobile)
         #expect((paths.savedPanelUser != .unsupported) == (mobile || (transport == .usb && panels.contains(model))))
+        #expect(paths.existingPanelTile == (model == .iX1500 && transport == .usb ? .verified : .unsupported))
         let usbButton = transport == .usb && !panels.contains(model) && model != .iX2500
         #expect((paths.physicalButton != .unsupported) == (button || usbButton))
         if !ScanSnapModel.checked.contains(model) {

@@ -415,9 +415,143 @@ extension USBPanelTests {
             if let label = name(event) { events.append(label) }
         }
         #expect(events.suffix(4) == ["scan", "page 0 front", "page 0 back", "ended"])
+        #expect(await fake.dataOut.filter { $0 == FujitsuUSB.iX1500BatchDisplayPage }.count == 1)
         #expect(await fake.panelCalls.last == 0x0410)
         #expect(await fake.panelModes.last == 7)
         await client.waitUntilIdle()
         _ = try await client.readPanel()
+    }
+}
+
+extension USBPanelTests {
+    @Test(.timeLimit(.minutes(1)))
+    func existingTileScansOneDuplexBatchWithoutAnnouncingOrWriting() async throws {
+        let fake = await device(chosen: homeHostID, sheets: [40, 30, 20])
+        let client = scanner(fake, panelUser: false)
+        let panel = try await client.readPanel()
+        let tile = try #require(panel.profiles.profiles.first)
+        var events: [String] = []
+        for try await event in await client.standbyOnExistingTile(tile) {
+            if case .standingBy = event { await fake.tap(homeTile, reads: [1, 1, 0, 1]) }
+            if let label = name(event) { events.append(label) }
+        }
+        #expect(events == ["standing by", "pressed", "tile Home", "scan", "page 0 front", "page 0 back",
+                           "page 1 front", "page 1 back", "page 2 front", "page 2 back", "ended"])
+        #expect(await fake.panelCalls == [0x0100, 0x0100, 0x0700, 0x0100, 0x0200])
+        #expect(await fake.panelModes == [6, 4, 5, 7])
+        let output = await fake.dataOut
+        let start = try #require(output.firstIndex(of: FujitsuUSB.panelModePage(.scanning)))
+        #expect(output[start + 1] == [0, 0, 0, 0, 0x2F, 6, 1, 0, 0, 0, 0, 0])
+        #expect(output.filter { $0 == FujitsuUSB.iX1500BatchDisplayPage }.count == 1)
+        #expect(await fake.panelWrites.isEmpty)
+        let after = try await client.readPanel()
+        #expect(after.profiles == panel.profiles)
+        #expect(after.chosenHostID == panel.chosenHostID)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["different tile", "different owner", "selection", "hold", "busy", "empty", "unplug"])
+    func existingTileFailsClosed(_ change: String) async throws {
+        let fake = await device(chosen: homeHostID, sheets: change == "empty" ? [] : [40])
+        let client = scanner(fake, panelUser: false)
+        let panel = try await client.readPanel()
+        let tile = try #require(panel.profiles.profiles.first)
+        if change == "busy" { await fake.setPanelState(0xE0) }
+        await #expect(throws: ScannerError.self) {
+            for try await event in await client.standbyOnExistingTile(tile) {
+                guard case .standingBy = event else { continue }
+                switch change {
+                case "different tile": await fake.tap(.init(id: ourTile.id, name: "Home", userID: homeTile.userID))
+                case "different owner": await fake.tap(.init(id: tile.id, name: "Home", userID: identity.userID))
+                case "selection": await fake.choose(hostID: ourHostID)
+                case "hold": await fake.tap(homeTile, reads: [0x21])
+                case "empty": await fake.tap(homeTile)
+                case "unplug": await fake.unplug()
+                default: await client.stopAfterCurrentSheet()
+                }
+            }
+        }
+        await client.waitUntilIdle()
+        let modes: [UInt8] = change == "busy" ? [] : change == "unplug" ? [6] : [6, 7]
+        #expect(await fake.panelModes == modes)
+        if change == "busy" { #expect(await fake.panelCalls == [0x0100]) }
+        #expect(await !fake.dataOut.contains(FujitsuUSB.iX1500BatchDisplayPage))
+        #expect(await fake.panelWrites.isEmpty)
+        #expect(await !fake.opcodes.contains(0x31))
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    func existingTileStopOrCancelReleasesBeforeReuse(_ cancel: Bool) async throws {
+        let fake = await device(chosen: homeHostID)
+        let client = scanner(fake, panelUser: false)
+        let panel = try await client.readPanel()
+        let tile = try #require(panel.profiles.profiles.first)
+        for try await event in await client.standbyOnExistingTile(tile) {
+            if case .standingBy = event {
+                if cancel { break }
+                await client.stopAfterCurrentSheet()
+            }
+        }
+        await client.waitUntilIdle()
+        #expect(await fake.panelModes == [6, 7])
+        #expect(await !fake.opcodes.contains(0x31))
+        #expect(try await client.readPanel().profiles == panel.profiles)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func cancelDuringExistingTileConnectFinishesHandshakeAndLeaves() async throws {
+        let fake = await device(chosen: homeHostID)
+        let client = scanner(fake, panelUser: false)
+        let panel = try await client.readPanel()
+        let tile = try #require(panel.profiles.profiles.first)
+        let entered = AsyncStream<Void>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        await fake.whenConnecting {
+            entered.continuation.finish()
+            for await _ in resume.stream {}
+        }
+        let consumer = Task {
+            for try await _ in await client.standbyOnExistingTile(tile) { Issue.record("Unexpected event") }
+        }
+        for await _ in entered.stream {}
+        consumer.cancel()
+        try await consumer.value
+        resume.continuation.finish()
+        await client.waitUntilIdle()
+        #expect(await fake.panelModes == [7])
+        #expect(await fake.panelCalls == [0x0100, 0x0100, 0x0700])
+        #expect(try await client.readPanel().profiles == panel.profiles)
+    }
+
+    @Test func existingTileRejectsOtherModelsAndSavedUserMode() async throws {
+        let original = await device(chosen: homeHostID)
+        let client = scanner(original)
+        let panel = try await client.readPanel()
+        let tile = try #require(panel.profiles.profiles.first)
+        let other = SimulatedIX500(sheets: [40], product: "ScanSnap iX1600")
+        var config = USBScanner.Configuration()
+        config.model = .iX1500
+        for target in [client, USBScanner(channel: other, configuration: config)] {
+            await #expect(throws: ScannerError.self) {
+                for try await _ in await target.standbyOnExistingTile(tile) { break }
+            }
+            await target.waitUntilIdle()
+        }
+        #expect(await original.panelCalls == [0x0100])
+        #expect(await other.opcodes == [0x00, 0x12])
+    }
+
+    @Test func refusedConnectDoesNotSendReadyOrRelease() async throws {
+        let fake = await device(chosen: homeHostID)
+        let client = scanner(fake, panelUser: false)
+        let panel = try await client.readPanel()
+        let tile = try #require(panel.profiles.profiles.first)
+        await fake.refusePanelCall(0x0700)
+        await #expect(throws: ScannerError.self) {
+            for try await _ in await client.standbyOnExistingTile(tile) { break }
+        }
+        await client.waitUntilIdle()
+        #expect(await fake.panelCalls == [0x0100, 0x0100, 0x0700])
+        #expect(await fake.panelModes.isEmpty)
+        #expect(await fake.panelWrites.isEmpty)
     }
 }

@@ -162,8 +162,8 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
     /// ScanSnap iX1500 (2018). This duplex scanner has a touch panel. On Wi-Fi, use
     /// `IX1500Scanner` with a mobile registration to scan from the app without a profile
     /// or a button press (firmware AB00, checked on a Mac on 2026-12-16).
-    /// On USB (`0x159F`), `USBScanner` can scan and read the setup. The panel needs a
-    /// panel user for button scans (checked on a Mac and an iPad on 2026-12-08).
+    /// On USB (`0x159F`), `USBScanner` supports direct scans, setup reads, saved panel users
+    /// and a single batch from an existing computer tile without saving an app user.
     /// The package does not write network settings on this model.
     public static let iX1500 = ScanSnapModel(
         name: "iX1500",

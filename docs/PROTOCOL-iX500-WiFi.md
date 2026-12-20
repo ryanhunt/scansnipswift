@@ -1212,6 +1212,21 @@ the iX100.
 - A mobile registration's hold (discovery state `03`) lapsed 20-30 s after the app was killed mid-standby. While the
   scanner was in the hung state above, the hold stayed listed for minutes, until it was power-cycled.
 
+### One-batch standby on iPhone (2026-12-21)
+
+iX500 over Wi-Fi, iPhone 15 Pro Max on iOS 27.3, 300 dpi colour duplex, blank removal
+off. One press with three sheets on 0.5.10 returned just two images. The waiting loop
+logged `C2` bytes 0–3 as `00 00 80 80` then `00 00 00 80`. The earlier status check and
+any preceding `E0` were not logged. All three sheets had exited.
+
+In a double, a loaded first status followed by an empty second status made the client
+wait without asking for the sheets already picked. Within an open job the local fix
+asks `E0` after one status check regardless of the hopper bit, respecting Stop first.
+Only a feeder-empty answer starts the wait for additional paper. In the hardware retry
+the first status after sheet 1 was `00 00 80 80` and after sheet 2 it was `00 00 00 80`.
+Both times `E0` succeeded. The phone received six sides. Neither bit alone establishes
+that there are no more images. The first run's precise timing remains unconfirmed.
+
 ### ScanSnap Home for macOS: no rename over Wi-Fi (2026-12-05)
 
 With the iX500 (firmware 0U00) unplugged from USB, ScanSnap Home 4.2.0 for macOS connected over Wi-Fi, and the user

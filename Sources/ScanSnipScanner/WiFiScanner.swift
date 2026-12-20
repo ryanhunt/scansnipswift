@@ -986,9 +986,17 @@ public actor WiFiScanner {
             var fed = false
             if sheet > 0, sheetsInJob < VENS.maximumSheetsPerJob {
                 let status = try await command(stream, VENS.Command.hardwareStatus, inputLength: 0x20)
-                if VENS.hopperHasPaper(status.data) == false {
-                    fed = try await feedSheet(stream, firstSheet: false)
+                guard status.isGood else { throw ScannerError.unexpectedStatus("HardwareStatus", status.status) }
+                guard let paper = VENS.hopperHasPaper(status.data) else {
+                    throw ScannerError.protocolError(.truncated(expected: 4, actual: status.data.count))
                 }
+                configuration.onProgress?(.hardwareStatus(Array(status.data.prefix(4))))
+                try Task.checkCancellation()
+                if stopRequested { return }
+                // A second C2 can show empty because the scanner just picked the remaining
+                // paper. Ask E0 once either way before waiting for newly loaded sheets.
+                if paper { configuration.onProgress?(.sheetLoaded) }
+                fed = try await feedSheet(stream, firstSheet: false)
             }
             if sheet > 0, !fed {
                 guard try await waitForPaper(stream, timeout: configuration.nextSheetTimeout) else { return }

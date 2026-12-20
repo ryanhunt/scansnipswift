@@ -92,9 +92,21 @@ Keep addresses, serial numbers, credentials, raw logs, captures and scanned page
 
 Follow the [demo build instructions](DEVELOPER-GUIDE.md#development). For an iX1500 on
 Wi-Fi, load paper and tap **Scan** in the app. To wait for a press on the scanner, tap
-**Scan with the scanner's button**. The direct Wi-Fi scan was tested from a Mac.
+**Scan with the scanner's button**. Keep USB disconnected for the temporary mobile screen.
 The iX2500 Wi-Fi test requires the Mac tool or the Swift API.
 
 For USB, use the `ScanSnipDemoUSB` target on an M-series iPad. Follow the
 [iPad driver guide](../Drivers/ScanSnipUSBDriver/README.md) to sign the driver and turn it on.
 Connect one scanner at a time. Use Wi-Fi on an iPhone.
+
+## Test a button in your app
+
+Check [the exact model and transport](BUTTONS.md) first. For a short press on an
+iX500 USB scanner, call `USBScanner.standby(scanOnButton: true, oneBatch: true)`.
+On iX1500 USB, choose an existing local computer tile from `readPanel()` and call
+`standbyOnExistingTile(_:)`. Only the dedicated saved-user workflow needs panel setup.
+
+Wait for `.standingBy`, load three marked sheets and press Scan once. At 300 dpi colour
+duplex with blank removal off, expect six images, front then back for each sheet.
+Check the batch error and consume the stream through completion. Await `waitUntilIdle()`
+before closing the USB channel or reusing the scanner.

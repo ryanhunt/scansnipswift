@@ -54,6 +54,30 @@ import ScanSnipProtocol
         #expect(await scanner.duplexReads == ["F0", "B1", "F2", "B3"])
     }
 
+    @Test func oneButtonBatchKeepsSheetsPickedBetweenPolls() async throws {
+        let scanner = await iX500([(front1, back1), (front2, back2), (front1, back2)])
+        await scanner.pickRemainingAfterStatus()
+        let client = try await client(scanner)
+        var pages: [WiFiScanner.Page] = []
+        var ends = 0
+        for try await event in await client.standby(scanOnButton: .iX500(.init(resolution: 300)),
+                                                    noticePort: 0, oneBatch: true) {
+            switch event {
+            case .listening: await scanner.sendNotice(1)
+            case .page(let page): pages.append(page)
+            case .scanEnded(let error):
+                #expect(error == nil)
+                ends += 1
+            default: break
+            }
+        }
+        await client.waitUntilIdle()
+        #expect(ends == 1)
+        #expect(pages.map(\.sheet) == [0, 0, 1, 1, 2, 2])
+        #expect(await scanner.duplexReads == ["F0", "B1", "F2", "B3", "F4", "B5"])
+        #expect(await scanner.events.suffix(2) == ["D6", "release"])
+    }
+
     @Test func bothSidesOfEachSheetComeInOneJob() async throws {
         let scanner = await iX500([(front1, back1), (front2, back2)])
         let client = try await client(scanner)

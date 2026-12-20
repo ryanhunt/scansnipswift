@@ -183,6 +183,10 @@ extension FujitsuUSB {
         [0, 0, 0, 0, 0x2C, 6, mode.rawValue, 0, 0, 0, 0, 0]
     }
 
+    /// Restart the displayed sheet number for one USB batch. Home sends MODE SELECT 2F before
+    /// pre-read on the iX1500. AB00 advanced the lifetime and roller counters normally (2026-12-21).
+    package static let iX1500BatchDisplayPage: [UInt8] = [0, 0, 0, 0, 0x2F, 6, 1, 0, 0, 0, 0, 0]
+
     /// Whether the 32-byte hardware status (`Command.hardwareStatus`) says the scanner is waiting to scan for
     /// ScanSnap Cloud: byte 16 bit 2 (`84` before `END WAITING SCAN`, `80` after, on an iX100).
     public static func isWaitingToScan(hardwareStatus status: [UInt8]) -> Bool {

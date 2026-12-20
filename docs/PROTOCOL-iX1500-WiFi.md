@@ -690,6 +690,79 @@ With the iX1500's USB cable plugged into a Mac (no program holding it), a Wi-Fi 
 one-button screen (`c0`) and the press arrived at once. Repeated `0x12` notices (kind 18) came while the cable was in;
 what they mean is not known.
 
+## Existing computer tile over USB (2026-12-21)
+
+iX1500 AB00, M1 iPad Pro, iPadOS 27.3. The app used only the chosen DriverKit attachment.
+Simple polling had missed the tap. The following sequence enabled the normal computer tile
+without announcing the iPad or writing a user, profile or selection.
+
+1. Read 48 bytes of `C2`. Check for idle (`80` at 16) and retain the chosen host at 32–39.
+   Read the selected user's tiles with `0x0100`.
+2. Send `SETUP PROF INFO` `0x0700` without JSON (status zero, four payload bytes), then
+   MODE SELECT page `2C` value `06`. Re-read `0x0100`. The list matched. No `0x0210` or `0x0110`.
+3. Poll `C2` every 40 ms. The normal computer tile became connected. An empty-feeder tap
+   produced no event in the trial. Loading paper cleared byte 3 bit 7. A short tap then
+   changed byte 4 from `00` to `01`. Byte 16 stayed `80`. The Wi-Fi mobile screen reads `C0`.
+4. Read `0x0200`. The returned tile and user IDs matched an entry from the original list.
+   A diagnostic that stopped here sent `2C 07` and the tile immediately showed the computer
+   as unavailable. For the scan, recheck host, idle and paper, send `2C 04`, then scan with
+   the iPad settings (300 dpi colour duplex, zero next-sheet wait). Send `2C 05` and `2C 07`.
+   No `0x0410` was needed. Reopening the same attachment confirmed idle and unchanged panel data.
+
+The prototype accepted a known tile from the initial list. The package further restricts
+this to the specific tile requested by the app. There is no evidence yet for a panel
+without an existing user and tile, or for entering the mobile screen over USB.
+
+### Which USB reservation activates the mobile screen?
+
+Two more trials on the same iPad sampled `C2` byte 16 immediately after `0x0700` and again
+after ready (`2C 06`). Both reads gave `80` in both trials. The selected host stayed unchanged.
+The control case above with a Mac and a Wi-Fi registration also stayed at `80` with USB connected.
+
+In ScanSnap Home 4.2.0 for Mac, the USB branch of
+`SSScanController.DoReserveOrReleaseForIX1500:lockDevice:` calls the controller's batch
+method. The iX1500 dispatches to `SSDevCtlS2500::DoBatch(bool)`. For product `159F` the
+observed branches select these pairs of MODE SELECT page `2C` values:
+
+| Use in Home | Start / end |
+|---|---|
+| USB computer ready / leave | `06` / `07` |
+| Scan | `04` / `05` |
+| Profile editing | `16` / `17` |
+| Wi-Fi setup tool or cloud setup | `0E` / `0F` |
+
+These mappings come from static inspection. We left the editing and setup modes alone.
+The explicit reservation mode is on the Wi-Fi path. [Ricoh's mobile instructions](https://scansnap-faq.pfu.ricoh.com/hc/en-us/articles/45728631501849-How-can-I-connect-iX1600-iX1500-to-my-computer-or-mobile-device-by-direct-connection)
+also use Wi-Fi. Neither establishes a firmware prohibition on USB. A positive USB result
+would need the actual temporary screen and a press delivered over the same attachment
+without any saved user, tile or selection changes. No such request is known.
+
+### Restarting the USB sheet display (2026-12-21)
+
+On iX1500 AB00, send MODE SELECT `15 10 00 00 0C 00` with data
+`00 00 00 00 2F 06 01 00 00 00 00 00` once before the first sheet's pre-read setup.
+Home for Windows sends this page at scan start. The Mac helper's
+`SSDevCtliX1500::ClearCounter(true)` constructs the same page. Maintenance commands
+such as `DoClearCount` are separate and were never sent. The Wi-Fi job uses `D5` byte 3.
+
+The first three-sheet prototype appeared to end at nine. The following trials used the
+same iX1500 and selected M1 iPad Pro attachment, iPadOS 27.3, 300 dpi colour duplex.
+The operator read the display. The iPad logged JPEGs and compared read-only `READ COUNT`
+values before and after each job.
+
+| Job | Page 2F | Display | JPEGs | Total / each roller increase |
+|---|---|---|---|---|
+| Existing tile, one sheet, control | omitted | 0 → 10 | 2 | 1 / 1 |
+| Existing tile, one sheet, same sequence | `01` | 0 → 1 | 2 | 1 / 1 |
+| Package `standbyOnExistingTile(_:)`, three sheets | `01` | 1, 2, 3 | 6 | 3 / 3 |
+| Package `scan()`, one sheet | `01` | 0 → 1 | 2 | 1 / 1 |
+
+The display briefly showing zero does not guarantee a restart. The first fed sheet
+distinguishes a reset from carry-over. Page `2F` worked without Home's extra `3A` and `2B`
+pages. All jobs released with the selection, users and tiles unchanged. The package sends
+the command only on iX1500 USB, once paper is detected. Saved-user standby shares the same
+batch code and has test-double coverage for this change.
+
 ## 600 dpi over Wi-Fi: no long page, no cropping (2026-12-11)
 
 From a Mac in one-button mode (firmware AB00), one marked sheet each time, `D5`, `D8`, `E9`, `D4` as above:
@@ -814,7 +887,7 @@ the first 600 dpi run; the repeat ran with nothing else connected.
    answered above).
 7. The iX1500's power-off and Wi-Fi setup over Wi-Fi (`E6` closed the connection; control command `0x40` not tried),
    and the discovery reply's bytes 124-143.
-8. Over USB: what the `0x0700` reply (`01 00 00 00`) and `0x0a00` mean, pages `3A`, `2B` and `2F`, and the `f1` CDB. (Whether our own
+8. Over USB: what the `0x0700` reply (`01 00 00 00`) and `0x0a00` mean, pages `3A` and `2B`, and the `f1` CDB. (Whether our own
    `SETUP PROF INFO` calls take the panel and get the tile's Scan: answered, yes; see "Our own code over USB".)
 9. Which byte of the cropping block hangs the iX1500 at 600 dpi over Wi-Fi (answered in part: not byte 13 and not `E9`;
    the app never sends colour above 300 dpi, so there is no capture to copy).

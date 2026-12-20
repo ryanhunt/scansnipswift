@@ -9,8 +9,20 @@ one image for each scanned side. They can also read scanner information and add 
 
 ## Status
 
-Version 0.5.10 adds [button capabilities by model and transport](docs/BUTTONS.md),
-standby ownership checks and `oneBatch: true`. Temporary iX1500 mobile standby remains Wi-Fi only.
+[Version **0.5.11**](https://github.com/ryanhunt/scansnipswift/releases/tag/0.5.11)
+adds [scan actions by model and transport](docs/BUTTONS.md). Use
+`ScanSnapModel.buttonCapabilities(over:)` to decide which buttons to show.
+
+- Pass `oneBatch: true` to standby to release after one scan attempt. Wi-Fi standby
+  checks ownership before registering and filters duplicate and foreign notices.
+- On iX500 Wi-Fi, a stack could feed completely while the app received only the first
+  pair of images. This release fixes a race between paper detection and feeding.
+- On iX1500 USB, `USBScanner.standbyOnExistingTile(_:)` accepts a short press on a
+  chosen computer tile without saving the app as a user. The displayed sheet count
+  restarts for each USB batch. **Scan to the mobile device** remains Wi-Fi only.
+
+[Hardware tests](docs/ROADMAP.md#where-each-path-stands) returned all six images from
+three duplex sheets on both models over Wi-Fi on iPhone and USB on M-series iPad.
 
 [Version **0.5.9**](https://github.com/ryanhunt/scansnipswift/releases/tag/0.5.9) lets apps
 choose a scanner on an iPad USB hub and inspect Wi-Fi discovery results with
@@ -46,6 +58,11 @@ for one job. You do not need a profile or a button press. The panel returns to t
 user when the job ends. We tested this [direct scan](docs/DEVELOPER-GUIDE.md#foreground-scan-action-over-wi-fi)
 on a Mac with firmware AB00. You can still use [standby](docs/DEVELOPER-GUIDE.md#scanning-from-the-panel)
 to wait for a button press.
+
+**iX1500 USB.** For [one batch from an existing computer tile](docs/BUTTONS.md#one-existing-computer-tile-over-ix1500-usb),
+leave `Configuration.panelUser` unset. The tile triggers a scan with the app's settings
+and sends the images to the app. The scanner keeps its selected user and profiles.
+Setting up a dedicated user and tiles is a separate operation.
 
 **Scanner settings.** The iX500 supports Wi-Fi setup, pairing, network addresses, names and
 automatic power-off. The iX100 can rejoin its network and change its name. On the iX1500 you
@@ -108,11 +125,11 @@ GitHub issue. Keep serial numbers, addresses, passwords, logs and scans private.
 
 ## Install
 
-To use version 0.5.10 and later fixes in the 0.5 series, add the package to `Package.swift`.
+To use version 0.5.11 and later fixes in the 0.5 series, add the package to `Package.swift`.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.10")),
+    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.11")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "ScanSnipScanner", package: "scansnipswift")]),

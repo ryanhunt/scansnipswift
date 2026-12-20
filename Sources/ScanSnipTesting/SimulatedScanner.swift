@@ -83,6 +83,12 @@ public actor SimulatedScanner {
     /// How many of the last `duplexSheets` the iX500 has already picked: they have left its feeder sensor, which
     /// reads empty once only those are left, though a feed still scans them (iX500 over Wi-Fi, 2026-12-04).
     var sheetsPickedAhead = 0
+    private var picksAfterStatus = false
+
+    /// The feeder sensor clears between the first status after a sheet and the next command.
+    func pickRemainingAfterStatus() {
+        picksAfterStatus = true
+    }
     /// The iX500's next feed answers 3/80/01 (a jam).
     var jamOnFeed = false
     /// Hardware status byte 4 on the iX500: `01` after a press of the Scan button, `21` after a hold.
@@ -369,6 +375,10 @@ public actor SimulatedScanner {
             statusPolls += 1
             var status = [UInt8](repeating: 0, count: 32)
             status[3] = duplexSheets.count > sheetsPickedAhead ? 0 : 0x80
+            if picksAfterStatus, jobOpen, !duplexReads.isEmpty {
+                sheetsPickedAhead = duplexSheets.count
+                picksAfterStatus = false
+            }
             status[4] = buttonByte
             reply(0, status)
         case 0xE9:

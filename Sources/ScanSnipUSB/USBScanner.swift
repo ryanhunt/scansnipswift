@@ -88,7 +88,7 @@ public actor USBScanner {
         /// stays ended until the scanner is turned off.
         public var resumesCloudWaiting = true
         /// On a scanner with a touch panel (the iX1500), the panel user this host is over USB, and its tiles:
-        /// `standby(scanOnButton:)` needs it there, since the panel offers Scan only to the chosen user's host;
+        /// `standby(scanOnButton:oneBatch:)` needs it there. Leave nil for `standbyOnExistingTile(_:)`.
         /// `addPanelUser()` writes it. The same identity as `IX1500Scanner`'s over Wi-Fi is the same user.
         public var panelUser: PanelUser?
         /// Called as a scan moves along. Called on the scanner's actor: hop to the main actor for UI state.
@@ -223,8 +223,8 @@ public actor USBScanner {
     /// Whether the scanner picks the next sheet while reading one, so its feeder can read empty with a sheet still to
     /// scan (the iX1500 over USB, 2026-12-06).
     private var picksAhead = false
-    /// Whether the scanner has a touch panel (the iX1500), which shows a scanning screen until told the job is over.
-    private var hasTouchPanel = false
+    /// The active USB panel protocol, if any. Only the iX1500 has a verified batch display command.
+    private var panelModel: ScanSnapModel?
     /// Whether this scan asks the scanner to crop to the paper: `Configuration.cropsToPaper` on a model that does it.
     private var cropsOnScanner = false
     /// The iX1500 at 600 dpi cuts only the length, so black and white made here is cut to the paper's width first.
@@ -916,7 +916,7 @@ public actor USBScanner {
             ricohWindow = model == .iX2400 || model == .iX2500 ? .init(resolution: configuration.resolution) : nil
             s1500Sequence = model?.usbSequence == .s1500
             picksAhead = model?.picksNextSheetEarly == true
-            hasTouchPanel = model?.supportsUSBPanel == true
+            panelModel = model?.supportsUSBPanel == true ? model : nil
             cropsOnScanner = configuration.cropsToPaper && model?.cropsToPaperOverUSB == true
             cropsWidthOnDevice = cropsOnScanner && model == .iX1500
             try await endCloudWaiting(on: model)
@@ -1011,6 +1011,19 @@ public actor USBScanner {
     /// ScanSnap Home's helper holds the USB interface while it runs, and must be quit first.
     /// With `oneBatch`, stop polling after the first scan attempt. Requires `scanOnButton`.
     public func standby(scanOnButton: Bool = true, oneBatch: Bool = false) -> AsyncThrowingStream<StandbyEvent, Error> {
+        beginStandby(scanOnButton: scanOnButton, oneBatch: oneBatch, existingTile: nil)
+    }
+
+    /// iX1500 USB only. Wait for one short tap on a local computer tile explicitly chosen from
+    /// `readPanel().profiles.profiles`. Leave `Configuration.panelUser` nil. Uses app settings and
+    /// sends the images here, without running the tile's desktop workflow or saving a panel user.
+    /// The normal computer screen stays visible. A different tile, hold or selection change ends the wait.
+    public func standbyOnExistingTile(_ tile: SSNR.Profile) -> AsyncThrowingStream<StandbyEvent, Error> {
+        beginStandby(scanOnButton: true, oneBatch: true, existingTile: tile)
+    }
+
+    private func beginStandby(scanOnButton: Bool, oneBatch: Bool, existingTile: SSNR.Profile?)
+        -> AsyncThrowingStream<StandbyEvent, Error> {
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: StandbyEvent.self)
         guard !scanning else {
             continuation.finish(throwing: ScannerError.alreadyScanning)
@@ -1021,16 +1034,24 @@ public actor USBScanner {
             return stream
         }
         scanning = true
-        let task = Task { await self.runStandby(scanOnButton: scanOnButton, oneBatch: oneBatch, continuation) }
+        stopRequested = false
+        let task = Task {
+            await self.runStandby(scanOnButton: scanOnButton, oneBatch: oneBatch, existingTile: existingTile, continuation)
+        }
         continuation.onTermination = { _ in task.cancel() }
         return stream
     }
 
-    private func runStandby(scanOnButton: Bool, oneBatch: Bool,
+    private func runStandby(scanOnButton: Bool, oneBatch: Bool, existingTile: SSNR.Profile?,
                             _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async {
         do {
             try await wake()
-            // Plain polling missed iX1500 taps. Only the explicit saved-user path is implemented.
+            if let existingTile {
+                try await runExistingTileStandby(existingTile, continuation)
+                becomeIdle()
+                continuation.finish()
+                return
+            }
             guard let model = try await usbModel() else {
                 throw ScannerError.unsupportedModel("Unknown USB scanner for standby")
             }
@@ -1039,7 +1060,7 @@ public actor USBScanner {
                     throw ScannerError.unsupportedModel("\(model.name): USB panel control is unavailable. Use scan()")
                 }
                 guard let user = configuration.panelUser else {
-                    throw ScannerError.unsupportedModel("\(model.name): its Scan button needs a panel user "
+                    throw ScannerError.unsupportedModel("\(model.name): standby() needs a panel user "
                                                         + "(Configuration.panelUser); or use scan()")
                 }
                 try await runPanelStandby(user, model: model, scanOnButton: scanOnButton, oneBatch: oneBatch, continuation)
@@ -1051,7 +1072,7 @@ public actor USBScanner {
             ricohWindow = model == .iX2400 || model == .iX2500 ? .init(resolution: configuration.resolution) : nil
             s1500Sequence = model.usbSequence == .s1500
             picksAhead = model.picksNextSheetEarly == true
-            hasTouchPanel = false
+            panelModel = nil
             cropsOnScanner = configuration.cropsToPaper && model.cropsToPaperOverUSB == true
             cropsWidthOnDevice = cropsOnScanner && model == .iX1500
             try await endCloudWaiting(on: model)
@@ -1295,6 +1316,118 @@ public actor USBScanner {
         }
     }
 
+    private func configurePanelScan(_ model: ScanSnapModel) {
+        duplexJPEG = Self.takesDuplexJPEG(model)
+        picksAhead = model.picksNextSheetEarly
+        panelModel = model
+        cropsOnScanner = configuration.cropsToPaper && model.cropsToPaperOverUSB
+        cropsWidthOnDevice = cropsOnScanner && model == .iX1500
+    }
+
+    /// The AB00 USB ready handshake enables the existing computer tile. Never announce a host,
+    /// reconnect as another user or write profiles on this path, even if the user changes.
+    private func runExistingTileStandby(_ tile: SSNR.Profile,
+                                        _ events: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws {
+        guard configuration.panelUser == nil,
+              configuration.model == nil || configuration.model == .iX1500,
+              channel.connectedModel == nil || channel.connectedModel == .iX1500 else {
+            throw ScannerError.unsupportedModel("Existing tile requires iX1500 USB with panelUser unset")
+        }
+        let inquiry = try await command("INQUIRY", FujitsuUSB.Command.inquiry, inputLength: 0x60)
+        guard let product = VENS.Inquiry(data: inquiry)?.product,
+              ScanSnapModel.matching(inquiryProduct: product) == .iX1500 else {
+            throw ScannerError.unsupportedModel("Existing tile requires iX1500 USB")
+        }
+        let initial = try await panelStatus()
+        guard initial.count == 48, SSNR.PanelState(status: initial) == .idle,
+              let host = SSNR.chosenHostID(status: initial), host.contains(where: { $0 != 0 }) else {
+            throw ScannerError.unexpectedReply("USB panel busy or no computer selected")
+        }
+        let list = try await readPanelList().0
+        let hostID = host.map { String(format: "%02x", $0) }.joined()
+        guard list.users?.select?.id == hostID, list.users?.select?.kind == 1,
+              list.users?.users.contains(where: { $0.hostID == hostID }) == true,
+              !tile.id.isEmpty, !tile.userID.isEmpty, list.profiles.contains(tile) else {
+            throw ScannerError.unexpectedReply("The selected computer does not list this tile")
+        }
+        _ = try await checkedTileStatus(host)
+        try Task.checkCancellation()
+        guard !stopRequested else { return }
+        // Finish the connect exchange even if the consumer cancels, so a successful reservation
+        // always gets its matching release. A refusal grants no permission to change panel mode.
+        let connection = try await Task { try await self.panelCall(.usbConnect) }.value
+        guard connection.status == 0 else {
+            throw ScannerError.unexpectedReply("USB panel connection refused")
+        }
+        var started = false
+        var failure: (any Error)?
+        do {
+            try Task.checkCancellation()
+            if stopRequested { throw CancellationError() }
+            try await panelMode(.ready)
+            guard try await readPanelList().0 == list else {
+                throw ScannerError.unexpectedReply("USB panel changed while connecting")
+            }
+            if try await waitForTile(tile, host: host, events) {
+                configurePanelScan(.iX1500)
+                started = true
+                try await panelMode(.scanning)
+                try Task.checkCancellation()
+                if !stopRequested { try await buttonScan(longPage: false, events) }
+            }
+        } catch {
+            failure = error
+        }
+        // Cleanup must survive consumer cancellation. No host announcement means no 0410.
+        let endJob = started
+        let cleanupError = await Task { () -> (any Error)? in
+            var errorOnEnd: (any Error)?
+            if endJob {
+                do { try await self.panelMode(.jobEnded) } catch { errorOnEnd = error }
+            }
+            do { try await self.panelMode(.leaving) } catch { return error }
+            return errorOnEnd
+        }.value
+        if let error = failure ?? cleanupError { throw error }
+    }
+
+    private func checkedTileStatus(_ host: [UInt8]) async throws -> [UInt8] {
+        let status = try await panelStatus()
+        guard status.count == 48, SSNR.PanelState(status: status) == .idle, SSNR.chosenHostID(status: status) == host else {
+            throw ScannerError.unexpectedReply("USB panel busy or selection changed")
+        }
+        return status
+    }
+
+    private func waitForTile(_ tile: SSNR.Profile, host: [UInt8],
+                             _ events: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws -> Bool {
+        var armed = false
+        while !stopRequested {
+            try Task.checkCancellation()
+            let status = try await checkedTileStatus(host)
+            if !armed, status[4] == 0 {
+                armed = true
+                events.yield(.standingBy)
+            } else if armed, status[4] == 1 || status[4] == 0x21 {
+                guard status[4] == 1 else { throw ScannerError.unexpectedReply("Existing tile needs a short tap") }
+                events.yield(.button(.pressed))
+                guard VENS.hopperHasPaper(status) == true else { throw ScannerError.noSheet }
+                let reply = try await panelCall(.panelProfile)
+                guard reply.status == 0, let json = reply.json,
+                      let tiles = try? JSONDecoder().decode(SSNR.ProfileList.self, from: Data(json)).profiles,
+                      tiles.count == 1, let tapped = tiles.first, tapped.id == tile.id, tapped.userID == tile.userID else {
+                    throw ScannerError.unexpectedReply("USB tap did not match the selected tile")
+                }
+                events.yield(.tile(tapped))
+                guard VENS.hopperHasPaper(try await checkedTileStatus(host)) == true else { throw ScannerError.noSheet }
+                try Task.checkCancellation()
+                return !stopRequested
+            }
+            try await Task.sleep(for: configuration.buttonPollInterval)
+        }
+        return false
+    }
+
     /// Stands by as `user` on a touch-panel scanner until cancelled or a command fails; lets go of the panel either
     /// way. Only ends by throwing.
     private func runPanelStandby(_ user: PanelUser, model: ScanSnapModel, scanOnButton: Bool, oneBatch: Bool,
@@ -1305,11 +1438,7 @@ public actor USBScanner {
             throw ScannerError.unexpectedReply("USB panel busy or unavailable")
         }
         try Task.checkCancellation()
-        duplexJPEG = Self.takesDuplexJPEG(model)
-        picksAhead = model.picksNextSheetEarly
-        hasTouchPanel = model.touchPanel
-        cropsOnScanner = configuration.cropsToPaper && model.cropsToPaperOverUSB
-        cropsWidthOnDevice = cropsOnScanner && model == .iX1500
+        configurePanelScan(model)
         let hostID = SSNR.hostID(mac: user.identity.mac)
         do {
             try await connectPanel(user, reconnecting: false, continuation)
@@ -1820,7 +1949,7 @@ public actor USBScanner {
             // The iX1500's panel stayed on its scanning screen (a spinner and the sheet count) after a job ended this
             // way, until a later scan ended cleanly; MODE SELECT page `2C` `05`, which ScanSnap Home sends once a job
             // is over, cleared it at once (firmware AB00, 2026-12-10).
-            if hasTouchPanel {
+            if panelModel != nil {
                 let page = FujitsuUSB.panelModePage(.jobEnded)
                 _ = try? await channel.run(FujitsuUSB.Command.modeSelect(length: page.count), output: page, inputLength: 0,
                                            timeout: short)
@@ -1888,6 +2017,13 @@ public actor USBScanner {
                 if sheet == 0 && !stopRequested { throw ScannerError.noSheet }
                 guard picksAhead, !stopRequested else { break }
                 lastFeed = true
+            }
+            if sheet == 0, panelModel == .iX1500, channel.connectedModel == nil || channel.connectedModel == .iX1500 {
+                let display = FujitsuUSB.iX1500BatchDisplayPage
+                try await command("restart sheet display", FujitsuUSB.Command.modeSelect(length: display.count),
+                                  output: display)
+                try Task.checkCancellation()
+                if stopRequested { break }
             }
             jobStarted = true
             if sheet == 0 {

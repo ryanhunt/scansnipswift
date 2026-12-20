@@ -22,19 +22,19 @@ least one platform. Experimental actions have an implementation awaiting a hardw
 Unsupported means the package has no such action. Every unlisted combination is unsupported.
 Check the exact model before using a family client. Show `untestedWarning` before an experimental model feeds.
 
-| Model | Transport | directScan | physicalButton | temporaryMobileScreen | savedPanelUser |
-|---|---|---|---|---|---|
-| iX100, iX500 | .vens | verified | verified | unsupported | unsupported |
-| iX110 | .vens | experimental | experimental | unsupported | unsupported |
-| iX1500 | .ssnr | verified | unsupported | verified | verified |
-| iX1600 | .ssnr | experimental | unsupported | experimental | experimental |
-| iX2500 | .ix2500HTTPS | experimental | unsupported | unsupported | unsupported |
-| iX100 | .usb | verified | experimental | unsupported | unsupported |
-| iX500 | .usb | verified | verified | unsupported | unsupported |
-| iX1500 | .usb | verified | unsupported | unsupported | verified |
-| iX1600 | .usb | experimental | unsupported | unsupported | experimental |
-| iX2500 | .usb | experimental | unsupported | unsupported | unsupported |
-| iX110, iX1300 feeder, iX1400, iX2400, iX500 EE, S1500, S510, S500 and their M variants | .usb | experimental | experimental | unsupported | unsupported |
+| Model | Transport | directScan | physicalButton | temporaryMobileScreen | savedPanelUser | existingPanelTile |
+|---|---|---|---|---|---|---|
+| iX100, iX500 | .vens | verified | verified | unsupported | unsupported | unsupported |
+| iX110 | .vens | experimental | experimental | unsupported | unsupported | unsupported |
+| iX1500 | .ssnr | verified | unsupported | verified | verified | unsupported |
+| iX1600 | .ssnr | experimental | unsupported | experimental | experimental | unsupported |
+| iX2500 | .ix2500HTTPS | experimental | unsupported | unsupported | unsupported | unsupported |
+| iX100 | .usb | verified | experimental | unsupported | unsupported | unsupported |
+| iX500 | .usb | verified | verified | unsupported | unsupported | unsupported |
+| iX1500 | .usb | verified | unsupported | unsupported | verified | verified |
+| iX1600 | .usb | experimental | unsupported | unsupported | experimental | unsupported |
+| iX2500 | .usb | experimental | unsupported | unsupported | unsupported | unsupported |
+| iX110, iX1300 feeder, iX1400, iX2400, iX500 EE, S1500, S510, S500 and their M variants | .usb | experimental | experimental | unsupported | unsupported | unsupported |
 
 ## Running one batch
 
@@ -50,9 +50,10 @@ Check the exact model before using a family client. Show `untestedWarning` befor
   ports for simultaneous listeners. Custom transports must supply the peer's `remoteIPv4`.
 - On USB open only `DriverKitChannel.open(attachment:)` for the chosen attachment and pass
   that channel to `USBScanner(channel:configuration:)`. Use `scan()` directly or
-  `standby(scanOnButton:oneBatch:)` with scanning enabled. A saved tile requires an
-  existing user in `Configuration.panelUser`. Adding it with `addPanelUser()` is a separate
-  setup action requiring consent. Saved-user standby can change the panel and write tiles.
+  `standby(scanOnButton:oneBatch:)` for a physical button. On iX1500, use
+  [one existing tile](#one-existing-computer-tile-over-ix1500-usb) or configure
+  `Configuration.panelUser` for dedicated saved-user standby. Adding a user with
+  `addPanelUser()` is a separate setup action requiring consent. Saved-user standby can change the panel and write tiles.
 - For [iX2500 HTTPS](PROTOCOL-iX2500-WiFi.md) use `IX2500Scanner.scan(connector:deviceCode:profile:onPage:)`
   for 300 dpi colour duplex. A discovery packet tagged ssNR does not establish ssNR panel support.
   The connector UUID identifies the app installation. The iX2400 has no Wi-Fi client.
@@ -66,22 +67,59 @@ USB channel after cleanup. One batch can contain multiple sheets. An early USB s
 remaining sheets. Release is best effort after a disconnect. Discovery and registration are
 separate operations, so another host can race the check. UDP source filtering is by address.
 
+## One existing computer tile over iX1500 USB
+
+Available in 0.5.11. It leaves the normal computer screen visible. The selected
+computer must already have a tile. The iPad needs no saved identity. Offer this as a separate
+choice and tell the user which app will receive the images. The tile acts as a trigger only.
+The app uses its own settings and does not run the desktop workflow. Use a local computer tile
+only. Cloud destinations have no hardware evidence.
+
+Open the chosen attachment, leave `Configuration.panelUser` nil and let the user choose a
+specific tile from `try await scanner.readPanel().profiles.profiles`. Pass that `SSNR.Profile`
+to the same scanner. For example, with `chosenTile` from that selection and an app event handler:
+
+```swift
+for try await event in await scanner.standbyOnExistingTile(chosenTile) {
+    try await handle(event)
+}
+```
+
+Wait for `.standingBy`, load paper and tap Scan once. The client checks the selected computer,
+the tile and its owner, panel state and paper before feeding. A hold, mismatched tile or changed
+selection ends the wait with an error. A short tap starts at most one batch. Consume through
+stream completion for release, then close the channel. After early exit await `waitUntilIdle()`
+first. No user announcement, profile write or selection change is part of this path. Neither
+`standby()` nor Wi-Fi automatically switches to it.
+
 ## Evidence and open hardware checks
+
+An iX500 Wi-Fi test with the 0.5.10 development build reported success with only two
+images from three sheets. The [0.5.11 fix and hardware retry](ROADMAP.md#one-batch-ix500-wi-fi-standby-on-iphone)
+returned six images. Check the expected side count before discarding originals.
+
+On [iX500 USB with an M1 iPad Pro](ROADMAP.md#one-batch-ix500-usb-standby-on-ipad),
+one short physical press produced three duplex sheets and six JPEGs at 300 dpi.
+The app released the scanner and immediately reacquired the same DriverKit
+attachment for a listen-only status check, then closed it again.
 
 [Prior runs](ROADMAP.md) include direct scans on Mac and iPad for all three checked models,
 VENS presses on iX100 and iX500, iX500 USB press and hold on Mac, iX1500 mobile standby on
 iPhone and Mac, saved Wi-Fi tiles on Mac and saved USB tiles on Mac and M1 iPad Pro.
-The new ownership and one-batch behaviour was tested with doubles only.
+On 2026-12-21 an iPhone 15 Pro Max completed [one-batch iX1500 Wi-Fi standby](ROADMAP.md#one-batch-ix1500-wi-fi-standby-on-iphone)
+with three duplex sheets and unchanged panel selection and users. The busy scanner did
+not answer discovery, so the standby registration guard remains tested with doubles.
 
-On iX1500 AB00, ordinary USB polling did not deliver a tap without a panel user.
-[USB captures](PROTOCOL-iX1500-WiFi.md#over-usb-scansnap-home-for-windows) show
-`SETUP PROF INFO` with `0x0700` and an announcement for a saved host. They establish no
-USB equivalent of the Wi-Fi mode-1 reservation. A cable can even prevent Wi-Fi mobile
-mode. This does not prove a firmware requirement. Do not substitute a saved user or send
-guessed writes. A future M-series iPad trial needs an identified temporary USB request,
-the chosen attachment only, and a comparison of users, selection and tiles before and after.
-Check a second attached scanner stays idle, one tap delivers a duplex batch, another tap
-cannot feed after release, and Stop, cancellation and unplug allow clean reacquisition.
+On iX1500 AB00, ordinary USB polling missed the tap. The [USB ready sequence](PROTOCOL-iX1500-WiFi.md#existing-computer-tile-over-usb-2026-12-21)
+enabled Scan on an existing tile. [On an M1 iPad Pro](ROADMAP.md#ix1500-usb-without-a-saved-panel-identity-on-ipad)
+`standbyOnExistingTile(_:)` received three duplex sheets. The USB display counted 1, 2, 3
+and restarted at 1 on the next direct scan. The package now restarts the displayed count
+automatically for iX1500 USB batches. Tests with doubles cover busy, duplicate input,
+Stop, unplug, cancellation and reuse. Hardware checks remain for these
+cases, two simultaneous attachments and a panel with no existing computer. No USB equivalent
+of the Wi-Fi mobile reservation has been identified. A cable can even prevent Wi-Fi mobile
+mode. The package reports `temporaryMobileScreen` as unsupported on USB. This leaves the
+firmware question open.
 
 For a remembered scanner, the iX100, iX500 and iX1500 returned distinct Wi-Fi MACs on the
 iPad hub. Match `DriverKitChannel.Attachment.readWiFiMACAddress()` privately against
