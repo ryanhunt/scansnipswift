@@ -18,10 +18,9 @@ static CFMutableDictionaryRef matching(const char *serverName) {
     CFDictionarySetValue(properties, CFSTR("IOUserClass"), CFSTR(SSUSB_DRIVER_CLASS));
     if (serverName) {
         CFStringRef server = CFStringCreateWithCString(kCFAllocatorDefault, serverName, kCFStringEncodingUTF8);
-        if (server) {
-            CFDictionarySetValue(properties, CFSTR("IOUserServerName"), server);
-            CFRelease(server);
-        }
+        if (!server) { CFRelease(properties); CFRelease(dict); return NULL; }
+        CFDictionarySetValue(properties, CFSTR("IOUserServerName"), server);
+        CFRelease(server);
     }
     CFDictionarySetValue(dict, CFSTR(kIOPropertyMatchKey), properties);
     CFRelease(properties);
@@ -76,17 +75,89 @@ static uint16_t personality_id(io_service_t service, CFStringRef key) {
     return result > 0 && result <= UINT16_MAX ? (uint16_t)result : 0;
 }
 
-ssusb_return_t ssusb_open(const char *serverName, ssusb_connection_t *connection, uint16_t *vendor, uint16_t *product) {
-    *connection = 0;
-    io_service_t service = find_service(serverName);
-    if (service == IO_OBJECT_NULL) return kIOReturnNotFound;
-    *vendor = personality_id(service, CFSTR("idVendor"));
-    *product = personality_id(service, CFSTR("idProduct"));
-    io_connect_t connect = IO_OBJECT_NULL;
-    kern_return_t kr = IOServiceOpen(service, mach_task_self(), 0, &connect);
-    IOObjectRelease(service);
-    if (kr == KERN_SUCCESS) *connection = connect;
+// iPadOS can hide the personality properties from direct reads while still
+// allowing the kernel to match them. Match both IDs under the original scope.
+static bool add_id(CFMutableDictionaryRef properties, CFStringRef key, int value) {
+    CFNumberRef number = CFNumberCreate(NULL, kCFNumberIntType, &value);
+    if (!number) return false;
+    CFDictionarySetValue(properties, key, number);
+    CFRelease(number);
+    return true;
+}
+
+// Keep the selected object until IOServiceOpen. Never look it up again by position or model.
+static kern_return_t services(const char *serverName, uint64_t wanted, ssusb_visitor_t visit,
+                              uint16_t matchVendor, uint16_t matchProduct,
+                              io_connect_t *connection, uint16_t *vendor, uint16_t *product) {
+    if (connection) *connection = 0;
+    CFMutableDictionaryRef dict = matching(serverName);
+    if (!dict) return kIOReturnBadArgument;
+    if (matchVendor && matchProduct) {
+        CFMutableDictionaryRef props = (CFMutableDictionaryRef)CFDictionaryGetValue(dict, CFSTR(kIOPropertyMatchKey));
+        if (!add_id(props, CFSTR("idVendor"), matchVendor) || !add_id(props, CFSTR("idProduct"), matchProduct)) {
+            CFRelease(dict);
+            return kIOReturnNoMemory;
+        }
+    }
+    io_iterator_t iterator = IO_OBJECT_NULL;
+    kern_return_t kr = IOServiceGetMatchingServices(kIOMainPortDefault, dict, &iterator);
+    if (kr != KERN_SUCCESS) return kr;
+    // An empty match can return success without an iterator.
+    if (!iterator) return visit ? KERN_SUCCESS : kIOReturnNotFound;
+    io_service_t selected = IO_OBJECT_NULL, service;
+    while ((service = IOIteratorNext(iterator)) != IO_OBJECT_NULL) {
+        uint64_t entry = 0;
+        kr = IORegistryEntryGetRegistryEntryID(service, &entry);
+        if (kr != KERN_SUCCESS || !entry) {
+            IOObjectRelease(service);
+            kr = kIOReturnNoDevice;
+            break;
+        }
+        if (visit) {
+            visit(entry, personality_id(service, CFSTR("idVendor")), personality_id(service, CFSTR("idProduct")));
+        } else if (!wanted || wanted == entry) {
+            if (selected) {
+                IOObjectRelease(service);
+                kr = kIOReturnBadArgument;
+                break;
+            }
+            selected = service;
+            continue;
+        }
+        IOObjectRelease(service);
+    }
+    if (!IOIteratorIsValid(iterator)) kr = kIOReturnNoDevice;
+    IOObjectRelease(iterator);
+    if (!visit && kr == KERN_SUCCESS) {
+        if (!selected) return kIOReturnNotFound;
+        if (vendor) *vendor = personality_id(selected, CFSTR("idVendor"));
+        if (product) *product = personality_id(selected, CFSTR("idProduct"));
+        io_connect_t opened = IO_OBJECT_NULL;
+        kr = IOServiceOpen(selected, mach_task_self(), 0, &opened);
+        if (kr == KERN_SUCCESS) *connection = opened;
+    }
+    if (selected) IOObjectRelease(selected);
     return kr;
+}
+
+ssusb_return_t ssusb_enumerate(const char *serverName, ssusb_visitor_t visit) {
+    if (!visit) return kIOReturnBadArgument;
+    return services(serverName, 0, visit, 0, 0, NULL, NULL, NULL);
+}
+
+ssusb_return_t ssusb_enumerate_model(const char *serverName, uint16_t vendor, uint16_t product, ssusb_visitor_t visit) {
+    if (!visit || !vendor || !product) return kIOReturnBadArgument;
+    return services(serverName, 0, visit, vendor, product, NULL, NULL, NULL);
+}
+
+ssusb_return_t ssusb_open_entry(const char *serverName, uint64_t entry, ssusb_connection_t *connection, uint16_t *vendor, uint16_t *product) {
+    *connection = 0;
+    if (!entry) return kIOReturnBadArgument;
+    return services(serverName, entry, NULL, 0, 0, connection, vendor, product);
+}
+
+ssusb_return_t ssusb_open(const char *serverName, ssusb_connection_t *connection, uint16_t *vendor, uint16_t *product) {
+    return services(serverName, 0, NULL, 0, 0, connection, vendor, product);
 }
 
 ssusb_return_t ssusb_write(ssusb_connection_t connection, const void *bytes, size_t length, uint32_t timeoutMs) {

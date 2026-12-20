@@ -91,8 +91,8 @@ GitHub issue. Keep serial numbers, addresses, passwords, logs and scans private.
 - iOS 16, iPadOS 16 or macOS 13, or a later version.
 - Swift 6.
 - USB on an iPad requires an M-series chip. Include the [driver extension](Drivers/ScanSnipUSBDriver/README.md)
-  in your app. Connect one scanner at a time. If you connect two, the app opens the first one
-  the driver lists. On an iPhone, use Wi-Fi.
+  in your app. For two scanners on a hub, use `DriverKitChannel.attachedScanners(driverBundleID:)`
+  and `DriverKitChannel.open(attachment:)`. On an iPhone, use Wi-Fi.
 - A sandboxed Mac app needs the `com.apple.security.device.usb` entitlement for USB.
 - No third-party dependencies.
 

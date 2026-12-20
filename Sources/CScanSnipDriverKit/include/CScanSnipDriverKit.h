@@ -28,8 +28,17 @@ bool ssusb_driver_present(const char *serverName);
 /// (NUL-terminated, truncated to `capacity`). A new entry ID means the scanner re-enumerated. Returns the count.
 int ssusb_describe_services(const char *serverName, char *out, size_t capacity);
 
-/// Opens a connection to the driver's user client. Returns kIOReturnNotFound (0xE00002F0) when no driver service
-/// is registered: no scanner is plugged in, or the driver is not enabled.
+/// Synchronous snapshot. Zero USB IDs mean unavailable.
+typedef void (^ssusb_visitor_t)(uint64_t entry, uint16_t vendor, uint16_t product);
+ssusb_return_t ssusb_enumerate(const char *serverName, ssusb_visitor_t visit);
+
+/// Filter by the driver's personality when iPadOS hides registry properties.
+ssusb_return_t ssusb_enumerate_model(const char *serverName, uint16_t vendor, uint16_t product, ssusb_visitor_t visit);
+
+/// Only the exact live registry entry may be opened. Zero is invalid.
+ssusb_return_t ssusb_open_entry(const char *serverName, uint64_t entry, ssusb_connection_t *connection, uint16_t *vendor, uint16_t *product);
+
+/// Opens only when exactly one service matches.
 ssusb_return_t ssusb_open(const char *serverName, ssusb_connection_t *connection, uint16_t *vendor, uint16_t *product);
 
 /// One bulk OUT transfer of `length` bytes.

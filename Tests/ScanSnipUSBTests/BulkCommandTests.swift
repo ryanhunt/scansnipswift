@@ -155,7 +155,11 @@ final class FakePipes: BulkPipes, @unchecked Sendable {
         #expect(other.contains("0xe00002bc"))
     }
 
-    @Test func noDriverServiceMeansNoScanner() {
+    @Test func noDriverServiceMeansNoScanner() throws {
+        let bundle = "io.github.scansnipswift.tests.Driver"
+        #expect(try DriverKitChannel.attachedScanners(driverBundleID: bundle).isEmpty)
+        let stale = DriverKitChannel.Attachment(driverBundleID: bundle, id: 42, vendorID: 0x04C5, productID: 0x132B)
+        #expect(throws: ScannerError.self) { try DriverKitChannel.open(attachment: stale) }
         // No ScanSnip driver runs on a test machine, so this is the "not connected" path.
         #expect(!DriverKitChannel.isScannerConnected(driverBundleID: "io.github.scansnipswift.tests.Driver"))
         #expect(throws: ScannerError.network(DriverKitChannel.notConnectedMessage)) {

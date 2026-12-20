@@ -39,16 +39,123 @@ public final class DriverKitChannel: SCSIChannel, BulkPipes, @unchecked Sendable
             .split(separator: "\n").map(String.init)
     }
 
-    /// Connects to the driver. Only one connection at a time: a second gets "in use".
+    /// A driver service for this attachment only. Discard after disconnect, reset or driver restart.
+    /// The registry ID must never be saved as the scanner's identity.
+    public struct Attachment: Identifiable, Sendable, Hashable {
+        public let driverBundleID: String
+        public let id: UInt64
+        public let vendorID: UInt16
+        public let productID: UInt16
+
+        public var model: ScanSnapModel? {
+            ScanSnapModel.matching(usbVendorID: vendorID, productID: productID)
+        }
+
+        /// Briefly opens just this scanner. Match the private result with VENS.Announcement.hasMACAddress.
+        /// Throws if the scanner cannot supply its own Wi-Fi address.
+        public func readWiFiMACAddress() async throws -> [UInt8] {
+            try await readWiFiMACAddress { try DriverKitChannel.open(attachment: $0) }
+        }
+
+        func readWiFiMACAddress(open: (Attachment) throws -> any SCSIChannel) async throws -> [UInt8] {
+            try Task.checkCancellation()
+            let channel = try open(self)
+            let address: [UInt8]
+            do {
+                try Task.checkCancellation()
+                address = try await USBScanner(channel: channel).readWiFiMACAddress()
+            } catch {
+                await channel.close()
+                throw error
+            }
+            await channel.close()
+            try Task.checkCancellation()
+            guard address.first.map({ $0 & 1 == 0 }) == true else {
+                throw ScannerError.unexpectedReply("Invalid scanner Wi-Fi address")
+            }
+            return address
+        }
+    }
+
+    /// Lists this driver's services without opening a scanner or sending commands.
+    public static func attachedScanners(driverBundleID: String) throws -> [Attachment] {
+        try Task.checkCancellation()
+        try validate(driverBundleID)
+        var items = [Attachment]()
+        let code = ssusb_enumerate(driverBundleID) { entry, vendor, product in
+            items.append(Attachment(driverBundleID: driverBundleID, id: entry, vendorID: vendor, productID: product))
+        }
+        try Task.checkCancellation()
+        guard code == 0 else { throw error("list ScanSnap drivers", code) }
+        guard Set(items.map(\.id)).count == items.count else {
+            throw ScannerError.network("Ambiguous USB attachments. List the scanners again.")
+        }
+        // Some iPads allow matching the personality but hide its properties from direct reads.
+        let missing = Set(items.filter { $0.vendorID == 0 || $0.productID == 0 }.map(\.id))
+        guard !missing.isEmpty else { return items }
+        var identified = [UInt64: Attachment]()
+        var ambiguous = false
+        for pair in ScanSnapModel.usb.flatMap(\.usbIDs) {
+            try Task.checkCancellation()
+            let status = ssusb_enumerate_model(driverBundleID, pair.vendorID, pair.productID) { entry, _, _ in
+                guard missing.contains(entry) else { return }
+                if identified[entry] != nil { ambiguous = true }
+                identified[entry] = Attachment(driverBundleID: driverBundleID, id: entry,
+                                               vendorID: pair.vendorID, productID: pair.productID)
+            }
+            guard status == 0 else { throw error("match ScanSnap model", status) }
+            guard !ambiguous else { throw ScannerError.network("Ambiguous USB model. List the scanners again.") }
+        }
+        try Task.checkCancellation()
+        return items.map { identified[$0.id] ?? $0 }
+    }
+
+    private static func validate(_ bundle: String) throws {
+        guard !bundle.isEmpty, !bundle.utf8.contains(0) else {
+            throw ScannerError.network("Invalid driver bundle identifier.")
+        }
+    }
+
+    /// Connects only when exactly one matching service is present.
     public static func open(driverBundleID: String? = defaultDriverBundleID) throws -> DriverKitChannel {
+        try connect(driverBundleID, selection: nil)
+    }
+
+    /// Opens only this service, within the same driver bundle that listed it.
+    public static func open(attachment: Attachment) throws -> DriverKitChannel {
+        try connect(attachment.driverBundleID, selection: attachment)
+    }
+
+    private static func connect(_ bundle: String?, selection: Attachment?) throws -> DriverKitChannel {
+        try Task.checkCancellation()
+        if let bundle { try validate(bundle) }
         var connection: ssusb_connection_t = 0
         var vendor: UInt16 = 0, product: UInt16 = 0
-        let code = ssusb_open(driverBundleID, &connection, &vendor, &product)
+        let code: Int32
+        if let selection {
+            code = ssusb_open_entry(bundle, selection.id, &connection, &vendor, &product)
+        } else {
+            code = ssusb_open(bundle, &connection, &vendor, &product)
+        }
         guard code == 0 else {
-            if UInt32(bitPattern: code) == IOReturn.notFound { throw ScannerError.network(notConnectedMessage) }
+            if UInt32(bitPattern: code) == IOReturn.notFound {
+                if selection != nil {
+                    throw ScannerError.connectionClosed("The selected USB scanner is gone. List the scanners again.")
+                }
+                throw ScannerError.network(notConnectedMessage)
+            }
+            if UInt32(bitPattern: code) == IOReturn.badArgument {
+                throw ScannerError.network("Select one scanner from a fresh list of USB attachments.")
+            }
             throw error("open the ScanSnip driver", code)
         }
-        return DriverKitChannel(connection: connection, model: ScanSnapModel.matching(usbVendorID: vendor, productID: product))
+        let model = selection?.model ?? ScanSnapModel.matching(usbVendorID: vendor, productID: product)
+        let channel = DriverKitChannel(connection: connection, model: model)
+        try Task.checkCancellation() // deinit releases the claim on cancellation or mismatch
+        if let selection, (vendor != 0 && vendor != selection.vendorID) || (product != 0 && product != selection.productID) {
+            throw ScannerError.connectionClosed("The selected scanner changed. List the scanners again.")
+        }
+        return channel
     }
 
     public let connectedModel: ScanSnapModel?
@@ -152,6 +259,7 @@ public final class DriverKitChannel: SCSIChannel, BulkPipes, @unchecked Sendable
 
     /// The IOKit return codes the driver and IOKit hand back.
     enum IOReturn {
+        static let badArgument: UInt32 = 0xE000_02C2
         static let notFound: UInt32 = 0xE000_02F0
         static let exclusiveAccess: UInt32 = 0xE000_02C5
         static let timeout: UInt32 = 0xE000_02D6

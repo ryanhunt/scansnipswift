@@ -154,7 +154,8 @@ actor SimulatedSetupScanner: SCSIChannel {
         return SCSIResult(data: [], status: SimulatedUSBScanner.status(FujitsuUSB.StatusPacket.good))
     }
 
-    func close() async {}
+    private(set) var closeCount = 0
+    func close() async { closeCount += 1 }
 
     private func le(_ value: UInt32) -> [UInt8] { (0..<4).map { UInt8(value >> (8 * $0) & 0xFF) } }
 
@@ -706,3 +707,51 @@ extension NetworkSetupReadTests {
         #expect(await device.hosts == [[2, 0, 0, 0, 0, 1, 0, 0]])
     }
 }
+
+#if os(macOS) || os(iOS)
+struct DriverKitAttachmentTests {
+    typealias Attachment = DriverKitChannel.Attachment
+
+    @Test func selectionAndIdentity() async throws {
+        let first = Attachment(driverBundleID: "example.Driver", id: 1, vendorID: 0x04C5, productID: 0x132B)
+        let second = Attachment(driverBundleID: "example.Driver", id: 2, vendorID: 0x04C5, productID: 0x132B)
+        #expect(second.model == .iX500)
+        #expect(Set([first, second]).count == 2)
+        let device = SimulatedSetupScanner()
+        let address = try await second.readWiFiMACAddress { selected in
+            #expect(selected == second)
+            return device
+        }
+        #expect(address == [2, 0, 0x5E, 0x10, 0, 1])
+        #expect(await device.closeCount == 1)
+        await device.setFaults(echoWrongOpcode: true)
+        await #expect(throws: ScannerError.self) {
+            try await second.readWiFiMACAddress { _ in device }
+        }
+        #expect(await device.closeCount == 2)
+    }
+
+    @Test func cancellationDuringClaimReleasesBeforeRecovery() async throws {
+        let device = SimulatedSetupScanner()
+        let selection = Attachment(driverBundleID: "example.Driver", id: 12, vendorID: 0x04C5, productID: 0x132B)
+        let task = Task {
+            try await selection.readWiFiMACAddress { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return device
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(await device.closeCount == 1)
+        #expect(await device.sent.isEmpty)
+        _ = try await selection.readWiFiMACAddress { _ in device }
+        #expect(await device.closeCount == 2)
+    }
+
+    @Test func invalidScopeCannotBecomeAWildcardOrPrefix() {
+        for name in ["", "example.Driver\0.other"] {
+            #expect(throws: ScannerError.self) { try DriverKitChannel.attachedScanners(driverBundleID: name) }
+            #expect(throws: ScannerError.self) { try DriverKitChannel.open(driverBundleID: name) }
+        }
+    }
+}
+#endif

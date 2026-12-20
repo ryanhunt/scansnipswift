@@ -71,6 +71,14 @@ and user without profile writes.
 
 ## Done
 
+- **[HW] 2026-12-20, USB hub, iPad Pro M1, iPadOS 27.3.** With iX100, iX500 and iX1500
+  connected together, bundle-scoped enumeration matched all three inquiry results. Another bundle
+  returned no devices and unqualified open rejected the ambiguous list. Each selected scanner
+  returned a distinct Wi-Fi MAC. A pre-cancelled lookup was followed by a successful iX500 inquiry.
+  With the iX500 unplugged, its old selection failed and the iX100 still answered. After replug,
+  the old selection still failed and a new iX500 entry answered. No paper fed. Cancellation during
+  a claim was tested with a simulated channel.
+
 - **Wi-Fi protocol** (`ScanSnipProtocol`): frames, discovery and heartbeat probes, the discovery reply, notices,
   password encoding, registration body and status, the host ID, the release command, the SCSI tunnel, scan
   commands, window and parameter blocks with page sizes, image chunk headers, the hopper bit. Adapted from

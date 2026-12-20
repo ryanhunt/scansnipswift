@@ -288,7 +288,27 @@ on the iPad.
 0.4.9 on the same iPad, through a USB hub (2026-12-13): the iX500 read its info with the page count and scanned a
 sheet at 300 dpi, both sides; the iX1500 read its info with the page count and scanned a sheet cropped to the paper on
 the scanner (1211 × 1720 at 300 dpi), both sides. With both scanners on the hub, `DriverKitChannel.open()` opened the
-first service the driver listed (the iX500): it takes no model or location, so connect only the scanner to use.
+first service the driver listed (the iX500) in that release.
+
+The current `open()` requires exactly one match. For a hub, list the services of your embedded driver
+and let the user choose an attachment. Enumeration sends no scanner commands. On an M1 iPad Pro
+with iPadOS 27.3 (2026-12-20), the iX100, iX500 and iX1500 on one hub each matched their USB
+inquiry and returned distinct Wi-Fi MAC addresses. Direct registry property reads did not identify
+the models. Matching the driver personalities by vendor and product did.
+
+```swift
+let scanners = try DriverKitChannel.attachedScanners(driverBundleID: driverBundleID)
+// In the selection handler, selected is the chosen Attachment from scanners.
+let channel = try DriverKitChannel.open(attachment: selected)
+let scanner = USBScanner(channel: channel)
+```
+
+Close the channel with `await channel.close()` on success, failure and cancellation. Refresh the list
+after a disconnect or reset. Even an identical model can have a different owner. Never save the
+temporary `id` or automatically choose another entry. To match Wi-Fi discovery before opening, use
+`try await selected.readWiFiMACAddress()` (opens and closes just this service). With a channel already
+open, use `try await scanner.readWiFiMACAddress()`. Compare the result with `announcement.hasMACAddress(_:)`.
+Keep the address private. If unavailable or ambiguous, leave the transports unpaired.
 
 The protocol layer underneath builds and parses packets without opening sockets:
 
