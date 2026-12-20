@@ -296,6 +296,11 @@ with iPadOS 27.3 (2026-12-20), the iX100, iX500 and iX1500 on one hub each match
 inquiry and returned distinct Wi-Fi MAC addresses. Direct registry property reads did not identify
 the models. Matching the driver personalities by vendor and product did.
 
+If your app embeds another USB driver, give each extension a separate bundle ID and enable
+both in Settings. Pass the ScanSnip extension’s bundle ID to `attachedScanners`. In the
+[four-scanner hub test](ROADMAP.md#done), ScanSnip listed the three ScanSnaps and PhastPhoto
+listed the Epson FF-680W. Unplugging the FF-680W left the iX500 available and vice versa.
+
 ```swift
 let scanners = try DriverKitChannel.attachedScanners(driverBundleID: driverBundleID)
 // In the selection handler, selected is the chosen Attachment from scanners.

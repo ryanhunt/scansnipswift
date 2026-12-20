@@ -71,6 +71,19 @@ and user without profile writes.
 
 ## Done
 
+- **[HW] 2026-12-20, four scanners on one USB hub, M1 iPad Pro, iPadOS 27.3.** One app
+  embedded the ScanSnip and PhastPhoto drivers with separate bundle IDs. ScanSnip listed only
+  the iX100, iX500 and iX1500. PhastPhoto listed only the Epson FF-680W. Swapping the bundle
+  IDs returned no matches. All four models matched their USB replies. The three ScanSnaps
+  returned distinct Wi-Fi MAC addresses.
+
+  The iX500 answered an inquiry after a pre-cancelled identity lookup. Cancelling before
+  and during an Epson `INFO` query left the FF-680W available for a fresh query, which returned
+  the same serial number. We unplugged and reconnected the FF-680W, then the iX500. Each time,
+  the other scanner still answered. Both old selections failed while disconnected and again
+  after reconnection. Each scanner answered through a new attachment ID. The final list showed
+  all four scanners. No paper was fed.
+
 - **[HW] 2026-12-20, USB hub, iPad Pro M1, iPadOS 27.3.** With iX100, iX500 and iX1500
   connected together, bundle-scoped enumeration matched all three inquiry results. Another bundle
   returned no devices and unqualified open rejected the ambiguous list. Each selected scanner
