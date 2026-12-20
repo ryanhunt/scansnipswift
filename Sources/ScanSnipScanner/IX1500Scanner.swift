@@ -329,7 +329,6 @@ public actor IX1500Scanner {
         let socket = try await transport.datagramSocket(port: VENS.discoveryPort)
         hostIP = socket.localIPv4
         var heartbeat: Task<Void, Never>?
-        var registered = false
         do {
             // Mode 1 can take the panel from a connected computer. Check first, then verify the
             // mobile panel on the job channel before StartJob. A button notice never triggers a feed.
@@ -337,7 +336,7 @@ public actor IX1500Scanner {
             try Task.checkCancellation()
             heartbeat = startHeartbeat(socket)
             try await registerForScanButton()
-            registered = true
+            try Task.checkCancellation()
             try await prepareMobileSession()
             try await onScanChannel { stream in
                 try await self.checkPanel(stream, expecting: .scanButtonClient, requirePaper: true)
@@ -346,7 +345,7 @@ public actor IX1500Scanner {
                                        registered: true, onPage)
             }
         } catch {
-            if registered { await Task { await self.leave() }.value }
+            if reservationPending { await Task { await self.leave() }.value }
             heartbeat?.cancel()
             await socket.close()
             throw error
@@ -366,7 +365,8 @@ public actor IX1500Scanner {
     /// press, so `onHold` is not used there. `Configuration.includeBacks` applies to both. Both jobs go through
     /// `SSNR.wiFiParameters`: at 600 dpi a long page is sent as the automatic size and nothing is cropped; the hold
     /// made from `Configuration.parameters` at 600 dpi colour is a long page at 300 dpi instead.
-    public func standby(onHold: VENS.ScanParameters? = nil) -> AsyncThrowingStream<Event, any Error> {
+    /// With `oneBatch`, leave after the first scan attempt, including a reported scan error.
+    public func standby(onHold: VENS.ScanParameters? = nil, oneBatch: Bool = false) -> AsyncThrowingStream<Event, any Error> {
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: Event.self, throwing: (any Error).self)
         if let reason = onHold?.invalidReason {
             continuation.finish(throwing: ScannerError.commandFailed(reason, nil))
@@ -377,7 +377,7 @@ public actor IX1500Scanner {
             return stream
         }
         running = true
-        let jobs = ButtonParameters(press: configuration.parameters, onHold: onHold)
+        let jobs = ButtonParameters(press: configuration.parameters, onHold: onHold, oneBatch: oneBatch)
         let task = Task { await self.runStandby(jobs, continuation) }
         continuation.onTermination = { _ in task.cancel() }
         return stream
@@ -580,6 +580,7 @@ public actor IX1500Scanner {
     struct ButtonParameters: Sendable {
         let press: VENS.ScanParameters
         let onHold: VENS.ScanParameters?
+        let oneBatch: Bool
     }
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -595,23 +596,33 @@ public actor IX1500Scanner {
         var notices: (any VENSNoticeListener)?
         var heartbeat: Task<Void, Never>?
         var heartbeatSocket: (any VENSDatagramSocket)?
-        var connected = false
+        var polling: (any VENSStream)?
+        var failure: (any Error)?
         do {
             let listener = try await transport.noticeListener(port: configuration.identity.hostPort)
             notices = listener
             let socket = try await transport.datagramSocket(port: VENS.discoveryPort)
             heartbeatSocket = socket
             hostIP = socket.localIPv4
+            guard let peer = socket.remoteIPv4, peer.count == 4, peer.contains(where: { $0 != 0 }) else {
+                throw ScannerError.unexpectedReply("Cannot identify the standby scanner's IPv4 address")
+            }
+            if configuration.mode == .scanButton {
+                try await onScanChannel { try await self.checkPanel($0, expecting: .idle, requirePaper: false) }
+            }
+            try Task.checkCancellation()
             heartbeat = startHeartbeat(socket)
 
             let scanButton = configuration.mode == .scanButton
             if scanButton { try await registerForScanButton() } else { try await connect(continuation) }
-            connected = true
+            try Task.checkCancellation()
             if scanButton { try await prepareMobileSession() }
-            continuation.yield(.connected)
             var poll = try await openScanChannel()
+            polling = poll
+            if scanButton { try await checkPanel(poll, expecting: .scanButtonClient, requirePaper: false) }
+            continuation.yield(.connected)
             var lastAnnounce = ContinuousClock.now
-            var lastCounter: UInt8?
+            var recent: [SSNR.Notice] = []
             var lastStatus: [UInt8] = []
             // The chosen user as found, so a client knows it from the start: the loop below reports only changes.
             var chosen = false
@@ -620,20 +631,25 @@ public actor IX1500Scanner {
                 continuation.yield(chosen ? .chosenOnPanel : .notChosenOnPanel)
             }
             while !Task.isCancelled {
-                if let (bytes, _) = try await listener.receive(timeout: configuration.statusInterval),
-                   let notice = SSNR.Notice(bytes), notice.counter != lastCounter {
-                    lastCounter = notice.counter
+                if let (bytes, sender) = try await listener.receive(timeout: configuration.statusInterval),
+                   sender == peer, let notice = SSNR.Notice(bytes), !recent.contains(notice) {
+                    recent.append(notice)
+                    if recent.count > 16 { recent.removeFirst() }
                     continuation.yield(.notice(notice))
                     if notice.kind == .scanButton {
+                        let scanned: Bool
                         if scanButton {
+                            scanned = true
                             continuation.yield(.scanButton(nil))
                             try await scan(on: poll, profile: nil, jobs, continuation)
                         } else {
-                            try await scanFromPanel(on: poll, jobs, continuation)
+                            scanned = try await scanFromPanel(on: poll, jobs, continuation)
                         }
+                        if scanned && jobs.oneBatch { break }
                         await poll.close()
                         try await keepAlive()
                         poll = try await openScanChannel()
+                        polling = poll
                         lastAnnounce = .now
                         continue
                     }
@@ -646,6 +662,7 @@ public actor IX1500Scanner {
                     // same scan worked on the next try: give it one fresh connection before giving up.
                     await poll.close()
                     poll = try await openScanChannel()
+                    polling = poll
                     status = try await command(poll, SSNR.hardwareStatus, inputLength: 0x30).data
                 }
                 let statusChanged = status != lastStatus
@@ -664,6 +681,7 @@ public actor IX1500Scanner {
                             await poll.close()
                             try await connect(continuation)
                             poll = try await openScanChannel()
+                            polling = poll
                             lastAnnounce = .now
                             continue
                         }
@@ -674,17 +692,17 @@ public actor IX1500Scanner {
                     lastAnnounce = .now
                 }
             }
-            await poll.close()
         } catch is CancellationError {
         } catch {
-            if !Task.isCancelled { continuation.finish(throwing: error) }
+            if !Task.isCancelled { failure = error }
         }
+        await polling?.close()
         // This task is cancelled by now, which would cancel the leave's own connections: run it in a task of its own.
-        if connected { await Task { await self.leave() }.value }
+        if reservationPending { await Task { await self.leave() }.value }
         heartbeat?.cancel()
         await heartbeatSocket?.close()
         await notices?.close()
-        continuation.finish()
+        continuation.finish(throwing: failure)
     }
 
     // MARK: Session
@@ -695,16 +713,16 @@ public actor IX1500Scanner {
         var reportedWaiting = false
         while true {
             try Task.checkCancellation()
-            let stream = try await openScanChannel()
-            _ = try await command(stream, VENS.Command.inquiry, inputLength: 0x60)
-            _ = try await command(stream, [0x12, 0x01, 0xF0, 0x00, 0x90, 0x00], inputLength: 0x90)
-            _ = try await command(stream, [0xE7, 0x00, 0x01, 0, 0, 0, 0, 0, 0x0C, 0], inputLength: 0x0C)
-            _ = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
-            _ = try await control(.name)
-            _ = try await json(.readProfiles)
-            try await announce()
-            let result = SSNR.RegistrationResult(frame: try await control(.register, body: registration(.connect)))
-            await stream.close()
+            let result = try await onScanChannel { stream in
+                _ = try await self.command(stream, VENS.Command.inquiry, inputLength: 0x60)
+                _ = try await self.command(stream, [0x12, 0x01, 0xF0, 0x00, 0x90, 0x00], inputLength: 0x90)
+                _ = try await self.command(stream, [0xE7, 0x00, 0x01, 0, 0, 0, 0, 0, 0x0C, 0], inputLength: 0x0C)
+                try await self.checkPanel(stream, expecting: .idle, requirePaper: false)
+                _ = try await self.control(.name)
+                _ = try await self.json(.readProfiles)
+                try await self.announce()
+                return try await self.reserve(.connect)
+            }
             switch result {
             case .accepted:
                 _ = try await control(.status)
@@ -722,11 +740,23 @@ public actor IX1500Scanner {
         }
     }
 
+    // A cancelled receive may follow a successful registration. Release on an ambiguous
+    // exchange, but never send cancel in response to an explicit refusal.
+    private var reservationPending = false
+
+    private func reserve(_ mode: SSNR.RegistrationMode) async throws -> SSNR.RegistrationResult {
+        try Task.checkCancellation()
+        let body = registration(mode)
+        let result = SSNR.RegistrationResult(frame: try await control(.register, body: body, reserving: true))
+        reservationPending = result == .accepted
+        return result
+    }
+
     /// The ScanSnap iOS app's connection (captured 2026-12-06): the registration in mode 1 with this identity's name and
     /// no host ID, then INQUIRY and page `F0` on the scan channel and the status call. No JSON call: no profiles, no
     /// announce, no panel user. The scanner accepted it while a computer's user was chosen and connected.
     private func registerForScanButton() async throws {
-        let result = SSNR.RegistrationResult(frame: try await control(.register, body: registration(.scanButton)))
+        let result = try await reserve(.scanButton)
         guard result == .accepted else {
             throw ScannerError.unexpectedReply("Register for the Scan button: refused (\(result))")
         }
@@ -837,6 +867,7 @@ public actor IX1500Scanner {
 
     /// Release with control command 0x12 only, including for mobile reservations. Best effort.
     private func leave() async {
+        reservationPending = false
         // Not JSON call 0x0410, though ScanSnap Home sends it on quitting: after this client sent it, the scanner
         // returned no profiles at all, every user's gone (2026-12-06). Until that is understood, only cancel.
         _ = try? await control(.cancel, extra: [0, 0, 0, 1], timeout: .milliseconds(500))
@@ -866,16 +897,17 @@ public actor IX1500Scanner {
 
     /// After the Scan notice: which profile the panel shows, then a scan if it is this user's.
     private func scanFromPanel(on stream: any VENSStream, _ jobs: ButtonParameters,
-                               _ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async throws {
+                               _ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async throws -> Bool {
         let reply = try await json(.panelProfile)
         let profile = try reply.json.map { try JSONDecoder().decode(SSNR.ProfileList.self, from: Data($0)) }?.profiles.first
         continuation.yield(.scanButton(profile))
         guard let profile, profile.userID == configuration.identity.userID else {
             continuation.yield(.notOurProfile(profile))
-            return
+            return false
         }
         _ = try await json(.readProfiles)
         try await scan(on: stream, profile: profile, jobs, continuation)
+        return true
     }
 
     /// A scan job on the polling connection, reported as events; an error other than cancellation ends the scan, not
@@ -884,10 +916,17 @@ public actor IX1500Scanner {
                       _ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async throws {
         // The first status after the notice tells a hold (byte 4 `21`, then `20`) from a press (`01`), as on the iX500.
         // The `20` stays until the next press, so a status read before the notice says nothing about this one
-        // (checked from a tile, 2026-12-06). A status that cannot be read counts as a press.
-        let status = try? await command(stream, SSNR.hardwareStatus, inputLength: 0x30).data
+        // (checked from a tile, 2026-12-06). A notice can outlive the mobile reservation.
+        let status = try await command(stream, SSNR.hardwareStatus, inputLength: 0x30)
         try Task.checkCancellation()
-        let held = status.flatMap(VENS.scanButton) == .held
+        guard status.isGood, status.data.count == 0x30 else {
+            throw ScannerError.unexpectedReply("Cannot confirm panel status after Scan")
+        }
+        if configuration.mode == .scanButton, SSNR.PanelState(status: status.data) != .scanButtonClient {
+            reservationPending = false
+            throw ScannerError.unexpectedReply("Mobile panel reservation lost")
+        }
+        let held = VENS.scanButton(status.data) == .held
         let (parameters, includeBacks) = SSNR.buttonScanParameters(
             jobs.press, includeBacks: configuration.includeBacks, held: held, onHold: jobs.onHold,
             tile: configuration.followsPanelSettings ? profile?.scanSettings : nil)
@@ -1036,12 +1075,16 @@ public actor IX1500Scanner {
 
     /// One control command on its own connection, sent the moment the greeting arrives.
     private func control(_ command: SSNR.ControlCommand, body: [UInt8] = [], extra: [UInt8] = [0, 0, 0, 0],
-                         timeout: Duration? = nil) async throws -> [UInt8] {
+                         timeout: Duration? = nil, reserving: Bool = false) async throws -> [UInt8] {
         let stream = try await transport.connect(port: VENS.controlPort)
         do {
             let wait = timeout ?? configuration.commandTimeout
             let greeting = try await stream.receiveSSNRFrame(timeout: wait)
             guard greeting.count == VENS.serverHeaderLength else { throw ScannerError.protocolError(.badLength(greeting.count)) }
+            if reserving {
+                try Task.checkCancellation()
+                reservationPending = true
+            }
             try await stream.send(SSNR.clientFrame(command: command.rawValue, mac: mac, extra: extra, body: body))
             let reply = try await stream.receiveSSNRFrame(timeout: wait)
             await stream.close()

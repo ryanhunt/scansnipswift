@@ -390,3 +390,34 @@ private let ourPanelTile = SimulatedIX500.Tile(id: ourTile.id, name: ourTile.nam
         #expect(app.following(SSNR.ScanSettings(colorMode: .color, sides: .both, quality: nil)).includeBacks)
     }
 }
+
+extension USBPanelTests {
+    @Test func busyPanelIsLeftAlone() async throws {
+        let fake = await device()
+        await fake.setPanelState(0xE0)
+        let client = scanner(fake)
+        await #expect(throws: ScannerError.unexpectedReply("USB panel busy or unavailable")) {
+            for try await _ in await client.standby() { break }
+        }
+        await client.waitUntilIdle()
+        #expect(await fake.panelCalls.isEmpty)
+        #expect(await fake.panelModes.isEmpty)
+    }
+}
+
+extension USBPanelTests {
+    @Test func oneSavedTileBatchLetsGoBeforeFinishing() async throws {
+        let fake = await device()
+        let client = scanner(fake)
+        var events: [String] = []
+        for try await event in await client.standby(oneBatch: true) {
+            if case .panelUserChosen(true) = event { await fake.tap(ourPanelTile, reads: [0, 1, 0, 1]) }
+            if let label = name(event) { events.append(label) }
+        }
+        #expect(events.suffix(4) == ["scan", "page 0 front", "page 0 back", "ended"])
+        #expect(await fake.panelCalls.last == 0x0410)
+        #expect(await fake.panelModes.last == 7)
+        await client.waitUntilIdle()
+        _ = try await client.readPanel()
+    }
+}

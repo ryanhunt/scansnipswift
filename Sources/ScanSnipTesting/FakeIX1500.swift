@@ -25,6 +25,15 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
     private var commands: [UInt32] = []
     private var bodies: [[UInt8]] = []
     private var notices: [[UInt8]]
+    var pendingNoticeCount: Int { lock.withLock { notices.count } }
+    private var senders: [[UInt8]] = []
+    private var registrationHook: (@Sendable () async throws -> Void)?
+    var onRegister: (@Sendable () async throws -> Void)? {
+        get { lock.withLock { registrationHook } }
+        set { lock.withLock { registrationHook = newValue } }
+    }
+    private var losesReservation = false
+    func loseReservationOnNotice() { lock.withLock { losesReservation = true } }
     private var registrationMode: SSNR.RegistrationMode?
     var isMobileRegistered: Bool { lock.withLock { registrationMode == .scanButton } }
     private var closedChannels = 0
@@ -45,7 +54,8 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
     /// Called (awaited) when the scanner is asked for the front of each sheet, before it answers: the image index.
     private let onFrontRead: (@Sendable (Int) async -> Void)?
 
-    /// Hardware status reads (`C2`) to leave unanswered, from the first: the reply never comes.
+    /// Skip the specified number of status reads before dropping replies to simulate timeouts.
+    private var statusReadsBeforeDrop: Int
     private var statusRepliesToDrop: Int
     /// Each side's image (after the 2-byte chunk header).
     private let image: [UInt8]
@@ -53,15 +63,18 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
     private let imageInfo: [UInt8]
 
     public init(status: [UInt8], profileList: [UInt8]?, notices: [[UInt8]] = [], sheets: Int = 0,
-                statusRepliesToDrop: Int = 0, image: [UInt8] = FakeIX1500.jpeg, imageInfo: [UInt8] = [],
-                waitsForPanel: Bool = false, onFrontRead: (@Sendable (Int) async -> Void)? = nil) {
+                statusRepliesToDrop: Int = 0, statusReadsBeforeDrop: Int = 0, image: [UInt8] = FakeIX1500.jpeg, imageInfo: [UInt8] = [],
+                waitsForPanel: Bool = false, noticeSenders: [[UInt8]] = [],
+                onFrontRead: (@Sendable (Int) async -> Void)? = nil) {
         self.waitsForPanel = waitsForPanel
+        self.statusReadsBeforeDrop = statusReadsBeforeDrop
         self.statusRepliesToDrop = statusRepliesToDrop
         self.image = image
         self.imageInfo = imageInfo
         self.status = status
         self.profileList = profileList
         self.notices = notices
+        self.senders = noticeSenders
         self.sheets = sheets
         self.onFrontRead = onFrontRead
     }
@@ -131,8 +144,15 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
         return Listener(scanner: self, port: port)
     }
 
-    fileprivate func nextNotice() -> [UInt8]? {
-        lock.withLock { notices.isEmpty ? nil : notices.removeFirst() }
+    fileprivate func nextNotice() -> ([UInt8], [UInt8])? {
+        lock.withLock {
+            guard !notices.isEmpty else { return nil }
+            if losesReservation {
+                registrationMode = nil
+                status[16] = 0xE0
+            }
+            return (notices.removeFirst(), senders.isEmpty ? [192, 0, 2, 20] : senders.removeFirst())
+        }
     }
 
     public func connect(port: UInt16) async throws -> any VENSStream { Stream(scanner: self, port: port) }
@@ -185,6 +205,10 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
                 return Self.frame([UInt8](repeating: 0, count: 24) + lock.withLock { self.sense })
             case 0xC2:
                 let drop: Bool = lock.withLock {
+                    if statusReadsBeforeDrop > 0 {
+                        statusReadsBeforeDrop -= 1
+                        return false
+                    }
                     guard statusRepliesToDrop > 0 else { return false }
                     statusRepliesToDrop -= 1
                     return true
@@ -272,6 +296,9 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
                     await hook(Int(request[58]))
                 }
                 pending += scanner.answer(request, port: port)
+                if port == VENS.controlPort, u32(request, 8) == SSNR.ControlCommand.register.rawValue {
+                    try await scanner.onRegister?()
+                }
             }
         }
 
@@ -290,7 +317,7 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
         let scanner: FakeIX1500
         let port: UInt16
         func receive(timeout: Duration) async throws -> (bytes: [UInt8], sender: [UInt8])? {
-            if let notice = scanner.nextNotice() { return (notice, [192, 0, 2, 20]) }
+            if let notice = scanner.nextNotice() { return notice }
             try await Task.sleep(for: timeout)
             return nil
         }
@@ -298,6 +325,7 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
     }
 
     private struct Socket: VENSDatagramSocket {
+        let remoteIPv4: [UInt8]? = [192, 0, 2, 20]
         let localIPv4: [UInt8] = [192, 0, 2, 10]
         let localPort: UInt16 = 50000
         func send(_ bytes: [UInt8]) async throws {}

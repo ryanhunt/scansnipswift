@@ -525,14 +525,20 @@ public actor WiFiScanner {
     /// Checked on the iX500 (firmware 0U00) and the iX100 (0V00, in ScanSnap Cloud mode) on 2026-11-30: both send
     /// the Scan-button notice to this mobile registration, on any port it names, and a scan started by it worked at
     /// 150 dpi, on the iX100 on battery too, and twice in one session.
+    /// Checks fresh discovery for a holder first. With `oneBatch`, supply a scan job and the
+    /// scanner will be released after the first attempt, including a reported scan error.
     public func standby(scanOnButton: ButtonScan? = nil, onHold: ButtonScan? = nil,
-                        noticePort: UInt16 = VENS.notificationPort) -> AsyncThrowingStream<StandbyEvent, Error> {
+                        noticePort: UInt16 = VENS.notificationPort, oneBatch: Bool = false) -> AsyncThrowingStream<StandbyEvent, Error> {
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: StandbyEvent.self)
         for case .iX500(let parameters, _) in [scanOnButton, onHold].compactMap({ $0 }) {
             if let reason = Self.iX500Refusal(parameters) {
                 continuation.finish(throwing: ScannerError.commandFailed(reason, nil))
                 return stream
             }
+        }
+        if oneBatch && scanOnButton == nil {
+            continuation.finish(throwing: ScannerError.commandFailed("oneBatch needs a scanOnButton job", nil))
+            return stream
         }
         if onHold != nil, scanOnButton == nil || onHold?.job.model != scanOnButton?.job.model {
             continuation.finish(throwing: ScannerError.commandFailed("onHold needs a scanOnButton for the same model",
@@ -544,7 +550,7 @@ public actor WiFiScanner {
             return stream
         }
         scanning = true
-        let jobs = scanOnButton.map { press in ButtonJobs(press: press.job, hold: onHold?.job ?? press.job.forLongPage) }
+        let jobs = scanOnButton.map { press in ButtonJobs(press: press.job, hold: onHold?.job ?? press.job.forLongPage, oneBatch: oneBatch) }
         let task = Task { await self.runStandby(jobs, noticePort, continuation) }
         continuation.onTermination = { _ in task.cancel() }
         return stream
@@ -554,6 +560,7 @@ public actor WiFiScanner {
     struct ButtonJobs: Sendable {
         let press: Job
         let hold: Job
+        let oneBatch: Bool
     }
 
     private func runStandby(_ jobs: ButtonJobs?, _ port: UInt16,
@@ -605,13 +612,14 @@ public actor WiFiScanner {
                     }
                 })
             }
+            try await checkStandbyOwner()
             try await register(password: password, notificationPort: listener.port)
             heartbeat = try await startHeartbeat()
             continuation.yield(.listening(port: listener.port))
             // Each notice comes three times with the same counter (and the lid-opened one to two ports).
-            var last: (event: ArraySlice<UInt8>, counter: UInt8)?
+            var recent: [(event: ArraySlice<UInt8>, counter: UInt8)] = []
             var lastElsewhere: (sender: [UInt8], event: ArraySlice<UInt8>, counter: UInt8)?
-            for await (bytes, sender) in datagrams {
+            notices: for await (bytes, sender) in datagrams {
                 guard let notice = VENS.Notice(bytes) else { continue }
                 guard sender == scanner.announcement.ipAddress else {
                     // Another scanner, or this one at a new address (a new DHCP lease after it was turned off),
@@ -624,8 +632,10 @@ public actor WiFiScanner {
                     continue
                 }
                 let key = (event: bytes[8..<12], counter: notice.counter)
-                if let last, last.event == key.event, last.counter == key.counter { continue }
-                last = key
+                if recent.contains(where: { $0.event == key.event && $0.counter == key.counter }) { continue }
+                if notice.event == .lidOpened { recent.removeAll() }
+                recent.append(key)
+                if recent.count > 16 { recent.removeFirst() }
                 continuation.yield(.notice(notice, bytes: bytes))
                 switch notice.event {
                 case .scanButton:
@@ -637,9 +647,11 @@ public actor WiFiScanner {
                     if let jobs {
                         let held = status.flatMap(VENS.scanButton) == .held
                         try await buttonScan(held ? jobs.hold : jobs.press, held: held, continuation)
+                        if jobs.oneBatch { break notices }
                     }
                 case .lidOpened:
                     // The scanner was off, so its registration is gone; it may take a moment to answer.
+                    registered = false
                     try await registerAgain(password: password, notificationPort: listener.port)
                     continuation.yield(.registeredAgain)
                 case .taken(let taker):
@@ -681,11 +693,27 @@ public actor WiFiScanner {
         return reply.data
     }
 
+    private func checkStandbyOwner() async throws {
+        let fresh = try await ScannerDiscovery.find(using: transport, timeout: configuration.commandTimeout).announcement
+        let selected = scanner.announcement
+        guard fresh.ipAddress == selected.ipAddress, fresh.model == selected.model,
+              fresh.macAddress == selected.macAddress else {
+            throw ScannerError.unexpectedReply("Standby discovery no longer matches the selected scanner")
+        }
+        guard fresh.holder == nil, ![2, 3, 4].contains(fresh.holdStatus) else {
+            throw ScannerError.registrationRefused(.busy)
+        }
+        try Task.checkCancellation()
+    }
+
     private func registerAgain(password: String, notificationPort: UInt16) async throws {
         var attempt = 0
         while true {
             do {
+                try await checkStandbyOwner()
                 return try await register(password: password, notificationPort: notificationPort)
+            } catch ScannerError.registrationRefused(.busy) {
+                throw ScannerError.registrationRefused(.busy)
             } catch let error as ScannerError {
                 attempt += 1
                 if attempt == 3 { throw error }

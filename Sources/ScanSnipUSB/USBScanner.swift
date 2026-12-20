@@ -1009,26 +1009,32 @@ public actor USBScanner {
     /// written once its user was chosen, two taps and a hold each scanned at 150 dpi, and it let go on stopping.
     ///
     /// ScanSnap Home's helper holds the USB interface while it runs, and must be quit first.
-    public func standby(scanOnButton: Bool = true) -> AsyncThrowingStream<StandbyEvent, Error> {
+    /// With `oneBatch`, stop polling after the first scan attempt. Requires `scanOnButton`.
+    public func standby(scanOnButton: Bool = true, oneBatch: Bool = false) -> AsyncThrowingStream<StandbyEvent, Error> {
         let (stream, continuation) = AsyncThrowingStream.makeStream(of: StandbyEvent.self)
         guard !scanning else {
             continuation.finish(throwing: ScannerError.alreadyScanning)
             return stream
         }
+        guard scanOnButton || !oneBatch else {
+            continuation.finish(throwing: ScannerError.commandFailed("oneBatch needs scanOnButton", nil))
+            return stream
+        }
         scanning = true
-        let task = Task { await self.runStandby(scanOnButton: scanOnButton, continuation) }
+        let task = Task { await self.runStandby(scanOnButton: scanOnButton, oneBatch: oneBatch, continuation) }
         continuation.onTermination = { _ in task.cancel() }
         return stream
     }
 
-    private func runStandby(scanOnButton: Bool,
+    private func runStandby(scanOnButton: Bool, oneBatch: Bool,
                             _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async {
         do {
             try await wake()
-            // The iX1500's panel offers Scan only to a host holding a panel user: polling saw a sheet go in but no
-            // press (2026-12-06). Assumed the same on every touch-panel model.
-            let model = try await usbModel()
-            if let model, model.touchPanel {
+            // Plain polling missed iX1500 taps. Only the explicit saved-user path is implemented.
+            guard let model = try await usbModel() else {
+                throw ScannerError.unsupportedModel("Unknown USB scanner for standby")
+            }
+            if model.touchPanel {
                 guard model.supportsUSBPanel else {
                     throw ScannerError.unsupportedModel("\(model.name): USB panel control is unavailable. Use scan()")
                 }
@@ -1036,15 +1042,17 @@ public actor USBScanner {
                     throw ScannerError.unsupportedModel("\(model.name): its Scan button needs a panel user "
                                                         + "(Configuration.panelUser); or use scan()")
                 }
-                try await runPanelStandby(user, model: model, scanOnButton: scanOnButton, continuation)
-                throw CancellationError()  // it ends only by throwing; never fall through to the button loop below
+                try await runPanelStandby(user, model: model, scanOnButton: scanOnButton, oneBatch: oneBatch, continuation)
+                becomeIdle()
+                continuation.finish()
+                return
             }
             duplexJPEG = Self.takesDuplexJPEG(model)
             ricohWindow = model == .iX2400 || model == .iX2500 ? .init(resolution: configuration.resolution) : nil
-            s1500Sequence = model?.usbSequence == .s1500
-            picksAhead = model?.picksNextSheetEarly == true
+            s1500Sequence = model.usbSequence == .s1500
+            picksAhead = model.picksNextSheetEarly == true
             hasTouchPanel = false
-            cropsOnScanner = configuration.cropsToPaper && model?.cropsToPaperOverUSB == true
+            cropsOnScanner = configuration.cropsToPaper && model.cropsToPaperOverUSB == true
             cropsWidthOnDevice = cropsOnScanner && model == .iX1500
             try await endCloudWaiting(on: model)
             continuation.yield(.standingBy)
@@ -1076,7 +1084,10 @@ public actor USBScanner {
                     // A press shows only once let go; a hold shows while still down: wait for the release.
                     armed = button == .held ? try await waitForRelease(continuation) : false
                     continuation.yield(.button(button))
-                    if scanOnButton { try await buttonScan(longPage: button == .held && duplexJPEG, continuation) }
+                    if scanOnButton {
+                        try await buttonScan(longPage: button == .held && duplexJPEG, continuation)
+                        if oneBatch { break }
+                    }
                 }
                 try await Task.sleep(for: configuration.buttonPollInterval)
             }
@@ -1089,6 +1100,7 @@ public actor USBScanner {
         }
         await resumeCloudWaiting()
         becomeIdle()
+        continuation.finish()
     }
 
     /// One hardware status read: reports it when it changed, and gives the Scan button's state.
@@ -1285,9 +1297,14 @@ public actor USBScanner {
 
     /// Stands by as `user` on a touch-panel scanner until cancelled or a command fails; lets go of the panel either
     /// way. Only ends by throwing.
-    private func runPanelStandby(_ user: PanelUser, model: ScanSnapModel, scanOnButton: Bool,
+    private func runPanelStandby(_ user: PanelUser, model: ScanSnapModel, scanOnButton: Bool, oneBatch: Bool,
                                  _ continuation: AsyncThrowingStream<StandbyEvent, Error>.Continuation) async throws {
         try checkPanelColors(user)
+        let status = try await panelStatus()
+        guard status.count == 0x30, SSNR.PanelState(status: status) == .idle else {
+            throw ScannerError.unexpectedReply("USB panel busy or unavailable")
+        }
+        try Task.checkCancellation()
         duplexJPEG = Self.takesDuplexJPEG(model)
         picksAhead = model.picksNextSheetEarly
         hasTouchPanel = model.touchPanel
@@ -1358,12 +1375,14 @@ public actor USBScanner {
                 defer { configuration = appSettings }
                 try await buttonScan(longPage: held, continuation)
                 try? await panelMode(.jobEnded)
+                if oneBatch { break }
             }
         } catch {
             // Cancelled by now, which could cancel the commands too: let go in a task of its own.
             await Task { await self.letGoOfPanel(user) }.value
             throw error
         }
+        await Task { await self.letGoOfPanel(user) }.value
     }
 
     /// Takes the panel as `user` and writes its tiles if it is the chosen user and the scanner lacks them. Throws if
@@ -2276,5 +2295,5 @@ extension USBScanner.Configuration {
 
 private extension ScanSnapModel {
     /// Sharing a scan controller does not establish compatibility with the panel's user and profile commands.
-    var supportsUSBPanel: Bool { self == .iX1500 || self == .iX1600 }
+    var supportsUSBPanel: Bool { buttonCapabilities(over: .usb).savedPanelUser != .unsupported }
 }

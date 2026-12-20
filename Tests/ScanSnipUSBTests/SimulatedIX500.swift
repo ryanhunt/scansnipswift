@@ -41,6 +41,10 @@ actor SimulatedIX500: SCSIChannel {
     var emptyReads = false
 
     /// Hardware status byte 4 (the Scan button) for the next status reads, one value each; 0 once used up.
+    private var panelState: UInt8 = 0x80
+    func setPanelState(_ state: UInt8) { panelState = state }
+    private var unplugged = false
+    func unplug() { unplugged = true }
     private var buttonReads: [UInt8] = []
     /// Each SET WINDOW's length, in 1/1200 in.
     private(set) var windowLengths: [Int] = []
@@ -150,6 +154,7 @@ actor SimulatedIX500: SCSIChannel {
     var panelModes: [UInt8] { dataOut.filter { $0.count > 6 && $0[4] == 0x2C }.map { $0[6] } }
 
     func run(_ cdb: [UInt8], output: [UInt8], inputLength: Int, timeout: Duration) async throws -> SCSIResult {
+        if unplugged { throw ScannerError.connectionClosed("USB unplugged") }
         cdbs.append(cdb)
         switch cdb[0] {
         case 0x03:
@@ -177,7 +182,7 @@ actor SimulatedIX500: SCSIChannel {
             if sheets.isEmpty { sheets += sheetsAfterEmptyRead; sheetsAfterEmptyRead = [] }
             status[4] = buttonReads.isEmpty ? 0 : buttonReads.removeFirst()
             status[5] = 1
-            status[16] = 0x80
+            status[16] = panelState
             if inputLength >= 0x30 {
                 status += [UInt8](repeating: 0, count: inputLength - status.count)
                 if let panel { status.replaceSubrange(32..<40, with: panel.chosenHostIDBytes) }

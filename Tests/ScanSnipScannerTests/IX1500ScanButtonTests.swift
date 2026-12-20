@@ -340,7 +340,7 @@ import ScanSnipProtocol
         var other = Self.scanNotice(counter: 1)
         other[11] = 0x30
         let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
-                                 notices: [other, Self.scanNotice(counter: 2)], sheets: 1, statusRepliesToDrop: 1)
+                                 notices: [other, Self.scanNotice(counter: 2)], sheets: 1, statusRepliesToDrop: 1, statusReadsBeforeDrop: 2)
         let (pages, ended) = try await scanOnce(scanner, client(scanner))
         #expect(ended == nil)
         #expect(pages.count == 2)
@@ -349,7 +349,7 @@ import ScanSnipProtocol
     /// Two in a row end standing by, with an error that names the command.
     @Test func twoUnansweredStatusReadsEndStandingByNamingTheCommand() async throws {
         let scanner = FakeIX1500(status: IX1500ReadTests.status(chosen: [UInt8](repeating: 0, count: 8)), profileList: nil,
-                                 statusRepliesToDrop: 2)
+                                 statusRepliesToDrop: 2, statusReadsBeforeDrop: 2)
         let client = client(scanner)
         let watch = Task { () -> (any Error)? in
             do {
@@ -367,5 +367,95 @@ import ScanSnipProtocol
         }
         #expect(what.hasSuffix("to C2"))
         #expect(scanner.controlCommands.last == SSNR.ControlCommand.cancel.rawValue)  // still released
+    }
+}
+
+extension IX1500ScanButtonTests {
+    @Test func onlySelectedPeerCanStartOneBatch() async throws {
+        let fake = FakeIX1500(status: FakeIX1500.status(chosen: Self.identity.mac + [0, 0]), profileList: nil,
+                              notices: [7, 7, 7, 8].map(Self.scanNotice), sheets: 1,
+                              noticeSenders: [[192, 0, 2, 21]])
+        let client = client(fake)
+        var counters: [UInt8] = []
+        var pages = 0
+        var ended = 0
+        for try await event in await client.standby(oneBatch: true) {
+            switch event {
+            case .notice(let notice): counters.append(notice.counter)
+            case .page: pages += 1
+            case .scanEnded: ended += 1
+            default: break
+            }
+        }
+        await client.waitUntilIdle()
+        #expect(counters == [7])
+        #expect(fake.pendingNoticeCount == 2)
+        #expect(pages == 2 && ended == 1)
+        #expect(fake.controlCommands == [0x11, 0x30, 0x12])
+        #expect(fake.profileWrites.isEmpty)
+        #expect(!fake.isMobileRegistered)
+    }
+
+    @Test(arguments: [UInt8(0xC0), 0xE0, 0xE1])
+    func busyPanelNeverRegisters(_ state: UInt8) async throws {
+        var status = FakeIX1500.status(chosen: Array(repeating: 0, count: 8))
+        status[16] = state
+        let fake = FakeIX1500(status: status, profileList: nil)
+        for scanner in [client(fake), IX1500Scanner(transport: fake)] {
+            await #expect(throws: ScannerError.unexpectedReply("iX1500: panel busy")) {
+                for try await _ in await scanner.standby() {}
+            }
+        }
+        #expect(fake.controlCommands.isEmpty)
+    }
+
+    @Test func cancellationAfterRegisterReleasesBeforeReacquisition() async throws {
+        let fake = FakeIX1500(status: FakeIX1500.status(chosen: Array(repeating: 0, count: 8)), profileList: nil)
+        fake.onRegister = { try await Task.sleep(for: .milliseconds(300)) }
+        let scanner = client(fake)
+        let task = Task { for try await _ in await scanner.standby() {} }
+        try #require(await eventually { fake.isMobileRegistered })
+        task.cancel()
+        _ = await task.result
+        await scanner.waitUntilIdle()
+        #expect(fake.controlCommands == [0x11, 0x12])
+        #expect(!fake.isMobileRegistered)
+        for try await event in await scanner.standby() { if case .connected = event { break } }
+        await scanner.waitUntilIdle()
+        #expect(fake.controlCommands == [0x11, 0x12, 0x11, 0x30, 0x12])
+    }
+}
+
+extension IX1500ScanButtonTests {
+    @Test func repeatedPressAfterAnotherNoticeIsIgnored() async throws {
+        var other = Self.scanNotice(counter: 2)
+        other[11] = 0x30
+        let press = Self.scanNotice(counter: 1)
+        let fake = FakeIX1500(status: FakeIX1500.status(chosen: Array(repeating: 0, count: 8)), profileList: nil,
+                              notices: [press, other, press, Self.scanNotice(counter: 3)], sheets: 1)
+        let scanner = client(fake)
+        var counters: [UInt8] = []
+        for try await event in await scanner.standby() {
+            if case .notice(let notice) = event { counters.append(notice.counter) }
+            if counters.last == 3 { break }
+        }
+        await scanner.waitUntilIdle()
+        #expect(counters == [1, 2, 3])
+    }
+}
+
+extension IX1500ScanButtonTests {
+    @Test func delayedPressAfterTakeoverCannotFeedOrReleaseAnotherHost() async throws {
+        let fake = FakeIX1500(status: FakeIX1500.status(chosen: Array(repeating: 0, count: 8)), profileList: nil,
+                              notices: [Self.scanNotice(counter: 9)], sheets: 1)
+        fake.loseReservationOnNotice()
+        let scanner = client(fake)
+        await #expect(throws: ScannerError.unexpectedReply("Mobile panel reservation lost")) {
+            for try await _ in await scanner.standby(oneBatch: true) {}
+        }
+        await scanner.waitUntilIdle()
+        #expect(fake.sheetsFed == 0)
+        #expect(!fake.cdbOpcodes.contains(0xD5))
+        #expect(fake.controlCommands == [0x11, 0x30])
     }
 }

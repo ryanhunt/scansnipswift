@@ -173,7 +173,10 @@ import ScanSnipScanner
         await device.setCloudMode(true)
         await device.pressButton([0, 0x20, 0x21, 0])
         await device.loadSheet(lines: 20)
-        let events = try await standby(USBScanner(channel: device, configuration: configuration()), until: ended(1))
+        // This double has no standard INQUIRY response. Supply the selected model explicitly.
+        var settings = configuration()
+        settings.model = .iX100
+        let events = try await standby(USBScanner(channel: device, configuration: settings), until: ended(1))
         #expect(events.compactMap(name) == ["standing by", "held", "scan", "page 0 front", "ended"])
         #expect(await device.cloudMode)
         // Page 2C ended the wait before standing by and set it back to 7 at the end.
@@ -252,5 +255,35 @@ extension USBStandbyTests {
             }
         }
         #expect(await !device.opcodes.contains(0xC2))
+    }
+}
+
+extension USBStandbyTests {
+    @Test func oneBatchStaysOnChosenChannelAndEndsAfterDuplex() async throws {
+        let selected = SimulatedIX500(sheets: [42])
+        let other = SimulatedIX500(sheets: [43])
+        await other.pressButton([1])
+        await selected.pressButton([0, 1, 0, 1])
+        let scanner = USBScanner(channel: selected, configuration: configuration())
+        var events: [String] = []
+        for try await event in await scanner.standby(oneBatch: true) {
+            if let value = name(event) { events.append(value) }
+        }
+        await scanner.waitUntilIdle()
+        #expect(events == ["standing by", "pressed", "scan", "page 0 front", "page 0 back", "ended"])
+        #expect(await other.opcodes.isEmpty)
+        _ = try await scanner.readInfo()
+    }
+
+    @Test func unplugDuringStandbyEndsWithoutSwitchingChannels() async throws {
+        let selected = SimulatedIX500(sheets: [])
+        let scanner = USBScanner(channel: selected, configuration: configuration())
+        await #expect(throws: ScannerError.self) {
+            for try await event in await scanner.standby() {
+                if case .standingBy = event { await selected.unplug() }
+            }
+        }
+        await scanner.waitUntilIdle()
+        await #expect(throws: ScannerError.self) { _ = try await scanner.readInfo() }
     }
 }

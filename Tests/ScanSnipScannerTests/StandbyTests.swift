@@ -301,3 +301,34 @@ private func record(_ stream: AsyncThrowingStream<WiFiScanner.StandbyEvent, Erro
         await client.waitUntilIdle()
     }
 }
+
+extension StandbyTests {
+    @Test(arguments: [2, 3, 4])
+    func standbyRefusesFreshHolder(_ state: Int) async throws {
+        let fake = SimulatedScanner()
+        let client = try await standbyClient(fake)
+        if state == 2 { await fake.setHeldOverUSB(true) }
+        else { await fake.holdForAnotherClient(ip: [192, 0, 2, 42], pairedHost: state == 4) }
+        await #expect(throws: ScannerError.registrationRefused(.busy)) {
+            for try await _ in await client.standby(noticePort: 0) { break }
+        }
+        #expect(await !fake.events.contains("register"))
+        #expect(await !fake.events.contains("release"))
+    }
+
+    @Test func oneBatchStopsBeforeQueuedPress() async throws {
+        let fake = SimulatedScanner()
+        let client = try await standbyClient(fake)
+        let log = Recorder()
+        let task = record(await client.standby(scanOnButton: .iX100(.init()), noticePort: 0, oneBatch: true), into: log)
+        try await waitFor(log, line: "listening 61000")
+        await fake.loadSheet(jpeg)
+        await fake.sendNotice(1)
+        await fake.sendNotice(1)
+        try await task.value
+        await client.waitUntilIdle()
+        #expect(await fake.events.last == "release")
+        #expect(await log.pages.count == 1)
+        #expect(await log.lines.filter { $0 == "scan started" }.count == 1)
+    }
+}

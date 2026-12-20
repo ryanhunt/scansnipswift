@@ -9,6 +9,9 @@ one image for each scanned side. They can also read scanner information and add 
 
 ## Status
 
+Version 0.5.10 adds [button capabilities by model and transport](docs/BUTTONS.md),
+standby ownership checks and `oneBatch: true`. Temporary iX1500 mobile standby remains Wi-Fi only.
+
 [Version **0.5.9**](https://github.com/ryanhunt/scansnipswift/releases/tag/0.5.9) lets apps
 choose a scanner on an iPad USB hub and inspect Wi-Fi discovery results with
 `BroadcastBrowser.onReport`. Cancelling an iX1500 Wi-Fi scan in the front-page callback
@@ -105,11 +108,11 @@ GitHub issue. Keep serial numbers, addresses, passwords, logs and scans private.
 
 ## Install
 
-To use version 0.5.9 and later fixes in the 0.5 series, add the package to `Package.swift`.
+To use version 0.5.10 and later fixes in the 0.5 series, add the package to `Package.swift`.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.9")),
+    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.10")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "ScanSnipScanner", package: "scansnipswift")]),
