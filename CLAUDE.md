@@ -40,6 +40,7 @@ docs/ROADMAP.md for what is next.
 swift build && swift test                       # macOS; no scanner needed
 xcodebuild -scheme ScanSnip-Package -destination 'generic/platform=iOS Simulator' build
 swift build --package-path Tools/scansnip       # the hardware-check tool
+swift test --package-path Tools/scansnip        # its saved scanner and batch folders; no scanner needed
 Tools/scansnip/.build/debug/scansnip scan <scanner IP> --trace [--dump <dir>]
 Tools/scansnip/.build/debug/scansnip owner <iX1500 IP> [--identity <file>]   # who is chosen on its panel; no registration (info and discover take it too)
 Tools/scansnip/.build/debug/scansnip listen <scanner IP> [--scan]   # hold the scanner, print notices; --scan scans on the Scan button
@@ -94,7 +95,7 @@ local: scans and dumps can hold documents, so keep them out of the repo.
 | `Sources/ScanSnipCapture/` | Tooling: reads USB captures (pcap/pcapng, USBPcap or usbmon) and rebuilds the commands; `scansnip decode-usb`, docs/CAPTURING-USB.md |
 | `Sources/ScanSnipScanner/` | The Wi-Fi client: transport protocols, Network.framework transport, discovery (`ScannerDiscovery`, BSD-socket `BroadcastBrowser`), the `WiFiScanner` actor |
 | `Sources/ScanSnipTesting/` | The `ScanSnipTesting` product, for apps' tests: `SimulatedScanner` (an in-memory iX100 or iX500 that keeps the rules learned on hardware; extend it when a new one is found) and `FakeIX1500`. Our tests reach their internals with `@testable import`; `Tests/ScanSnipTestingTests` uses only the public API |
-| `Tools/scansnip/` | A separate package: the command-line tool for checking against real scanners |
+| `Tools/scansnip/` | A separate package: the command-line tool for checking against real scanners. `ScansnipSupport` holds what is tested: which scanner a command with no address may use (`savedOrOnlyScanner`), and `BatchFolder`, a new folder per scan that never replaces a file (the demo app compiles it too) |
 | `Examples/ScanSnipDemo/` | A SwiftUI demo app (XcodeGen `project.yml`): `ScanSnipDemo` (Wi-Fi) and `ScanSnipDemoUSB` (iPad, driver embedded); team and bundle IDs only in the git-ignored `Config/Local.xcconfig` |
 | `docs/DEVELOPER-GUIDE.md` | The full API and each model's behaviour, for app developers and AI agents; the README is the short overview |
 | `docs/PROTOCOL-iX500-WiFi.md` | Copy of ScanSnack's iX500 protocol notes, then open-scansnap's findings; our hardware findings go in its last section |

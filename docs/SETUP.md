@@ -50,6 +50,8 @@ Git ignores this folder.
 | iX1500 or experimental iX1600 | `"$scanner" ix1500 scan 192.0.2.20 --out scans/` |
 | Experimental iX2500 | `"$scanner" ix2500 scan 192.0.2.20 --out scans/` |
 
+Each scan makes a new folder in `scans/`, such as `scan-20261222-221500`. The tool prints the path of each page.
+
 **iX1500.** Leave the touch panel idle. The app registers as a mobile device for one job.
 It starts the scan immediately. You do not need a profile or a button press. The panel
 returns to its previous user after the job. To wait for a button press instead, see

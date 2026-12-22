@@ -128,9 +128,13 @@ For other models, see [the iX1500](#the-ix1500) or [experimental iX2500 Wi-Fi](#
 import ScanSnipProtocol
 import ScanSnipScanner
 
-// The scanner used last (saved below), else whatever answers a search of the local network.
-let scanner = try await ScannerDiscovery.locate(remembered: savedScanner)
-savedScanner = scanner.remembered                                // address and name; keep it on the device
+// The scanner used last (saved below) and no other; on the first run, whatever answers a search of the local network.
+let scanner = if let savedScanner {
+    try await ScannerDiscovery.locateSelected(savedScanner)
+} else {
+    try await ScannerDiscovery.locate(remembered: nil)
+}
+savedScanner = scanner.remembered                                // address, name and identity; keep it on the device
 let transport = NetworkTransport(host: scanner.host)
 let client = WiFiScanner(transport: transport, scanner: scanner,
                          configuration: .init(clientMAC: savedClientMAC))  // randomClientMAC() once, then keep it
@@ -151,9 +155,23 @@ runs low, so the page in hand is kept and the scanner is released before the app
 app cannot end a job, and an iX100 left mid-job stays busy until it is turned off and on). The demo app does
 this.
 
-`locate` tries the remembered address first and, if nothing answers there (addresses change), searches the
-local network with `BroadcastBrowser`, preferring the remembered scanner by name. To list every scanner, call
-`BroadcastBrowser().browse()`; for an address the user typed, `ScannerDiscovery.find(using:)`. Searching
+`locateSelected` finds the scanner the user chose, and no other. It compares the model and Wi-Fi MAC address saved in
+`RememberedScanner.identity`, so a new address or a new name does not matter. It tries the saved address first, then
+searches the local network with `BroadcastBrowser` and stops as soon as that scanner answers. Use it before every scan,
+standby and settings change:
+
+- `ScannerError.selectedScannerNotFound`: that scanner did not answer. Others may have, and none was used. Ask the user
+  to turn it on, or to choose another scanner.
+- `ScannerError.selectionUnverified`: the record has no identity, because an earlier version saved it or the scanner's
+  reply gave no MAC address. Nothing was contacted. Ask the user to choose the scanner again.
+
+The MAC address picks a scanner out and does not authenticate it: another device can claim any address. Keep the
+record on the device and out of logs.
+
+`locate(remembered:)` treats the remembered scanner as a preference. It looks for the remembered name, and when that
+scanner is not there **it returns another one**. Use it for the first search only. To list every scanner, call
+`BroadcastBrowser().browse()`, and pick from those where `isUsable(with:)` is true; for an address the user typed,
+`ScannerDiscovery.find(using:)`. Searching
 broadcasts the discovery probe with BSD sockets; where a broadcast is refused it probes each address on the
 subnet instead. An iPhone on iOS 27.2.1 broadcast without the multicast entitlement (development build).
 
@@ -449,7 +467,7 @@ For a dedicated saved user, the scanner keeps only the chosen user's tiles. The 
 example adds a user once with the owner's consent. Keep that identity for subsequent runs.
 
 ```swift
-let scanner = try await ScannerDiscovery.locate(remembered: savedScanner, wiFiProtocols: [.vens, .ssnr])
+let scanner = try await ScannerDiscovery.locateSelected(savedScanner, wiFiProtocols: [.vens, .ssnr])
 guard scanner.wiFiProtocol == .ssnr else { /* an iX500 or iX100: use WiFiScanner */ return }
 let transport = NetworkTransport(host: scanner.host)
 
@@ -697,8 +715,9 @@ The next table applies to `WiFiScanner.Configuration`.
 | `heartbeatInterval` | 5 s | Heartbeats keep the reservation; the scanner drops one about 40 s after registering without them (send at least every 10 s). |
 | `onProgress` | nil | Where a scan is, for UI status and diagnosis. |
 
-Around it: `NetworkTransport(host:connectTimeout:)` (10 s per connection); `ScannerDiscovery.locate(remembered:
-addressTimeout:browseTimeout:)` (4 s at the remembered address, then a 6 s search); `ScannerDiscovery.find(using:
+Around it: `NetworkTransport(host:connectTimeout:)` (10 s per connection); `ScannerDiscovery.locateSelected(_:
+addressTimeout:browseTimeout:)` and `locate(remembered:addressTimeout:browseTimeout:)` (4 s at the saved address, then
+a search of up to 6 s); `ScannerDiscovery.find(using:
 timeout:)` (10 s at one address); `BroadcastBrowser().browse(timeout:)` (5 s).
 
 `USBScanner.Configuration` (USB, macOS and iPadOS):
@@ -944,6 +963,18 @@ Tools/scansnip/.build/debug/scansnip scan 192.0.2.20 --color auto --out ~/Deskto
 ```
 
 `--trace` prints every command and the shape of each reply (never the password or image data).
+
+Each scan saves its pages in a new folder in the `--out` directory, such as `scan-20261222-221500/scan-001.jpg` and
+`scan-001-back.jpg`, or `usb-page-1.jpg` over USB. A second scan in the same second gets `-2`. No earlier file is ever
+replaced, and with `listen` each press of the Scan button gets its own folder. The tool prints each saved path; a
+script that read fixed names such as `usb-page-1.jpg` has to read them from there.
+
+Given no address, a command uses the scanner used last, found by its MAC address, and stops with an error when that one
+does not answer. With none saved it uses the only scanner that answers. A record from an earlier version has no MAC
+address: give the scanner's address once to save it again. `power-off --set` needs a saved scanner or an address.
+
+`swift test --package-path Tools/scansnip` tests the saved scanner and the batch folders. The demo app compiles the same
+`BatchFolder.swift`.
 
 `Examples/ScanSnipDemo` is a small SwiftUI app on `ScanSnipScanner` for iPhone and iPad. Generate its project
 with [XcodeGen](https://github.com/yonaskolb/XcodeGen), and to run it on a device put your team and bundle ID
