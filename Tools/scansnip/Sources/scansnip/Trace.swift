@@ -2,20 +2,21 @@ import Foundation
 import ScanSnipProtocol
 import ScanSnipScanner
 import ScanSnipUSB
+import ScansnipSupport
 
 /// Wraps a transport and prints every frame's shape: commands, reply sizes, statuses and the first data bytes.
-/// Registration bodies (which carry the encoded password) and image data are not printed. With a dump directory,
+/// Registration bodies (which carry the encoded password) and image data are not printed. With a dump folder,
 /// image reads and control replies' JSON (without ScanSnap Cloud details) are saved there.
 struct TracingTransport: VENSTransport {
     let base: any VENSTransport
     /// Where to save the data of each large scan-channel reply (image reads), if anywhere.
-    let dumpDirectory: URL?
+    let dumpFolder: BatchFolder?
     let start = Date()
 
     func connect(port: UInt16) async throws -> any VENSStream {
         let stream = try await base.connect(port: port)
         trace("connect \(port)")
-        return TracingStream(base: stream, port: port, start: start, dumpDirectory: dumpDirectory)
+        return TracingStream(base: stream, port: port, start: start, dumpFolder: dumpFolder)
     }
 
     func datagramSocket(port: UInt16) async throws -> any VENSDatagramSocket {
@@ -37,20 +38,30 @@ final class TracingStream: VENSStream, @unchecked Sendable {
     let base: any VENSStream
     let port: UInt16
     let start: Date
-    let dumpDirectory: URL?
+    let dumpFolder: BatchFolder?
     private let lock = NSLock()
     private var pendingHead: [UInt8]?
     private static let counter = Counter()
 
-    init(base: any VENSStream, port: UInt16, start: Date, dumpDirectory: URL?) {
+    init(base: any VENSStream, port: UInt16, start: Date, dumpFolder: BatchFolder?) {
         self.base = base
         self.port = port
         self.start = start
-        self.dumpDirectory = dumpDirectory
+        self.dumpFolder = dumpFolder
     }
 
     private func trace(_ line: String) {
         print(String(format: "  [%7.2f] ", Date().timeIntervalSince(start)) + "\(port) " + line)
+    }
+
+    /// Saves a reply in the dump folder, if there is one. A failure is printed: a dump must not stop a scan.
+    private func dump(_ data: Data, as name: String) {
+        guard let dumpFolder else { return }
+        do {
+            trace("  saved \(try dumpFolder.save(data, as: name).relativePath)")
+        } catch {
+            trace("  \(error)")
+        }
     }
 
     func send(_ bytes: [UInt8]) async throws {
@@ -76,15 +87,11 @@ final class TracingStream: VENSStream, @unchecked Sendable {
             let data = frame.count > dataStart ? Array(frame[dataStart...]) : []
             let preview = data.prefix(data.count <= 32 ? 32 : 16).map { String(format: "%02x", $0) }.joined(separator: " ")
             trace("← \(frame.count) bytes, status \(status), data \(data.count): \(preview)")
-            if let dumpDirectory, port == VENS.scanPort, data.count > 1000 {
-                let url = dumpDirectory.appendingPathComponent(String(format: "read-%02d.bin", Self.counter.next()))
-                try? Data(data).write(to: url)
-                trace("  saved \(url.lastPathComponent)")
+            if port == VENS.scanPort, data.count > 1000 {
+                dump(Data(data), as: String(format: "read-%02d.bin", Self.counter.next()))
             }
-            if let dumpDirectory, port != VENS.scanPort, let json = Self.jsonWithoutCloud(data) {
-                let url = dumpDirectory.appendingPathComponent(String(format: "json-%02d.json", Self.counter.next()))
-                try? json.write(to: url)
-                trace("  saved \(url.lastPathComponent)")
+            if port != VENS.scanPort, let json = Self.jsonWithoutCloud(data) {
+                dump(json, as: String(format: "json-%02d.json", Self.counter.next()))
             }
         } else if count == 8, bytes.count == 8, (UInt32(bytes[3]) | UInt32(bytes[2]) << 8) == 8 {
             trace("← 8-byte frame")

@@ -35,32 +35,147 @@ public struct DiscoveredScanner: Sendable, Equatable {
     /// and the iX1600, not yet checked on hardware). The iX2500 uses its own HTTPS client.
     public var wiFiProtocol: ScanSnapModel.WiFiProtocol { announcement.wiFiProtocol }
 
+    /// Whether this is a known model that a client for one of `wiFiProtocols` can drive, for picking from a browse's
+    /// results as `ScannerDiscovery` does. The iX110 counts only when it answered in `.vens`.
+    public func isUsable(with wiFiProtocols: Set<ScanSnapModel.WiFiProtocol>) -> Bool {
+        model?.wiFi.map(wiFiProtocols.contains) == true && (model != .iX110 || wiFiProtocol == .vens)
+    }
+
     /// The scanner's IPv4 address as text, for `NetworkTransport(host:)`.
     public var host: String { announcement.ipAddress.map(String.init).joined(separator: ".") }
 
-    /// What to save to find this scanner again next time (`ScannerDiscovery.locate`).
-    public var remembered: RememberedScanner { RememberedScanner(host: host, name: announcement.name) }
-}
-
-/// A scanner to look for first: its last address, and its name to recognise it if the address has changed.
-/// The name holds the serial number, so keep it on the device; it is not meant for logs.
-public struct RememberedScanner: Codable, Sendable, Equatable {
-    public var host: String
-    public var name: String?
-
-    public init(host: String, name: String? = nil) {
-        self.host = host
-        self.name = name
+    /// What to save to find this scanner again next time (`ScannerDiscovery.locateSelected` or `locate`).
+    public var remembered: RememberedScanner {
+        RememberedScanner(host: host, name: announcement.name, identity: ScannerIdentity(announcement))
     }
 }
 
-/// Finds scanners: at a known address (`find`), on the local networks (`BroadcastBrowser`), or both, starting
-/// from the one found last time (`locate`).
+/// A scanner to look for: its last address, its name, and the identity that tells it from every other scanner.
+/// The name holds the serial number and the identity the MAC address, so keep it on the device; it is not meant for
+/// logs.
+public struct RememberedScanner: Codable, Sendable, Equatable {
+    public var host: String
+    public var name: String?
+    /// The scanner's model and Wi-Fi MAC address, which `ScannerDiscovery.locateSelected` needs. Nil in a record saved
+    /// by a version without it, for a scanner whose discovery reply gave no usable MAC address, and in a record whose
+    /// identity cannot be read. The address and name then help to find candidates, and the user has to choose again.
+    public var identity: ScannerIdentity?
+
+    public init(host: String, name: String? = nil, identity: ScannerIdentity? = nil) {
+        self.host = host
+        self.name = name
+        self.identity = identity
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        host = try container.decode(String.self, forKey: .host)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        // A damaged identity, or one naming a model this version does not know, is no evidence, and no reason to lose
+        // the address and name.
+        identity = try? container.decodeIfPresent(ScannerIdentity.self, forKey: .identity)
+    }
+}
+
+/// Which scanner this is: its model and its Wi-Fi MAC address. It stays the same when the scanner is renamed or gets
+/// another IP address. It picks a scanner out; it does not authenticate it, since another device can claim any MAC.
+public struct ScannerIdentity: Codable, Sendable, Hashable, CustomStringConvertible {
+    public let model: ScanSnapModel
+    /// Six bytes, never all zero or all `FF`.
+    public let macAddress: [UInt8]
+
+    /// Nil for a MAC address that names no scanner: not six bytes, all zero, or all `FF`.
+    public init?(model: ScanSnapModel, macAddress: [UInt8]) {
+        guard macAddress.count == 6, macAddress.contains(where: { $0 != 0 }), macAddress.contains(where: { $0 != 0xFF })
+        else { return nil }
+        self.model = model
+        self.macAddress = macAddress
+    }
+
+    /// The identity in a discovery reply; nil for an unknown model or a reply without a usable MAC address.
+    public init?(_ announcement: VENS.Announcement) {
+        guard let model = announcement.knownModel else { return nil }
+        self.init(model: model, macAddress: announcement.macAddress)
+    }
+
+    /// Whether `announcement` comes from this scanner: the same MAC address and the same model.
+    public func matches(_ announcement: VENS.Announcement) -> Bool {
+        announcement.knownModel == model && announcement.hasMACAddress(macAddress)
+    }
+
+    /// The model only: the MAC address stays out of logs.
+    public var description: String { model.name }
+
+    private enum CodingKeys: String, CodingKey { case model, macAddress }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let model = ScanSnapModel.matching(name: try container.decode(String.self, forKey: .model))
+        let mac = VENS.macAddress(try container.decode(String.self, forKey: .macAddress))
+        guard let model, let mac, let identity = ScannerIdentity(model: model, macAddress: mac) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: container.codingPath,
+                                                    debugDescription: "not a known model and a usable MAC address"))
+        }
+        self = identity
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(model.name, forKey: .model)
+        try container.encode(VENS.macAddressText(macAddress), forKey: .macAddress)
+    }
+}
+
+/// Finds scanners: at a known address (`find`), on the local networks (`BroadcastBrowser`), or both: the one the user
+/// chose and no other (`locateSelected`), or the one found last time if it is there (`locate`).
 public enum ScannerDiscovery {
+    /// Finds the scanner the user chose earlier, and only that one: the scanner with the saved `identity`, whatever its
+    /// name or address is now. Use it before a scan, a standby or a change to the scanner's settings, where another
+    /// scanner on the network must not be taken instead. Save the result's `remembered`, which has the new address.
+    ///
+    /// It tries the saved address first (for up to `addressTimeout`), then searches the local networks and stops as
+    /// soon as the scanner answers. Nothing is registered, fed or written.
+    /// - Throws: `ScannerError.selectionUnverified`, before sending anything, for a record without an identity: ask the
+    ///   user to choose the scanner again. `ScannerError.selectedScannerNotFound` when it did not answer, answered in a
+    ///   dialect not in `wiFiProtocols`, or only other scanners answered.
+    public static func locateSelected(
+        _ selected: RememberedScanner, addressTimeout: Duration = .seconds(4), browseTimeout: Duration = .seconds(6),
+        wiFiProtocols: Set<ScanSnapModel.WiFiProtocol> = [.vens],
+        transport: @Sendable (String) -> any VENSTransport = { NetworkTransport(host: $0, connectTimeout: .seconds(4)) },
+        browser: any ScannerBrowser = BroadcastBrowser()
+    ) async throws -> DiscoveredScanner {
+        guard let identity = selected.identity else { throw ScannerError.selectionUnverified }
+        let matches: @Sendable (DiscoveredScanner) -> Bool = {
+            identity.matches($0.announcement) && $0.isUsable(with: wiFiProtocols)
+        }
+        if let found = try await scanner(at: selected.host, timeout: addressTimeout, transport: transport), matches(found) {
+            return warnIfUntested(found)
+        }
+        let found = try await browser.browse(timeout: browseTimeout, stopWhen: matches)
+        try Task.checkCancellation()
+        guard let match = found.first(where: matches) else { throw ScannerError.selectedScannerNotFound }
+        return warnIfUntested(match)
+    }
+
+    /// Whatever scanner answers at `host` within `timeout`; nil for none, or for an empty `host`.
+    private static func scanner(at host: String, timeout: Duration,
+                                transport: @Sendable (String) -> any VENSTransport) async throws -> DiscoveredScanner? {
+        guard !host.isEmpty else { return nil }
+        // The whole attempt is capped, connecting included: a moved scanner's old address has no route,
+        // and the connection would otherwise wait out its own timeout first.
+        let addressed = transport(host)
+        let found = try? await withTimeout(timeout) { try await find(using: addressed, timeout: timeout) }
+        try Task.checkCancellation()
+        return found
+    }
+
     /// Finds the remembered scanner, or any scanner if there is none to remember. Tries the remembered address
     /// first (for up to `addressTimeout`); if nothing answers there, or another scanner does (the address can
     /// change), it searches the local networks with `browser` and prefers the scanner with the remembered name.
     /// Save the result's `remembered` for next time.
+    ///
+    /// **The remembered scanner is a preference: when it is not there, another one is returned.** That suits a first
+    /// search. Once the user has chosen a scanner, use `locateSelected`, which returns that one or throws.
     ///
     /// With nothing remembered, only a known model speaking one of `wiFiProtocols` is taken: `.vens` by default,
     /// for `WiFiScanner`; add `.ssnr` for `IX1500Scanner`. Include `.iX2500` explicitly for experimental HTTPS,
@@ -71,10 +186,7 @@ public enum ScannerDiscovery {
         transport: @Sendable (String) -> any VENSTransport = { NetworkTransport(host: $0, connectTimeout: .seconds(4)) },
         browser: any ScannerBrowser = BroadcastBrowser()
     ) async throws -> DiscoveredScanner {
-        let usable: @Sendable (DiscoveredScanner) -> Bool = { scanner in
-            scanner.model?.wiFi.map(wiFiProtocols.contains) == true
-                && (scanner.model != .iX110 || scanner.wiFiProtocol == .vens)
-        }
+        let usable: @Sendable (DiscoveredScanner) -> Bool = { $0.isUsable(with: wiFiProtocols) }
         // A remembered scanner historically overrides the scan dialect preference. Never hand a
         // scanner requiring HTTPS to a caller expecting a legacy scan client.
         let wanted = remembered?.name
@@ -82,17 +194,10 @@ public enum ScannerDiscovery {
             if scanner.wiFiProtocol == .iX2500 || scanner.model == .iX110, !usable(scanner) { return false }
             return wanted == nil || scanner.announcement.name == wanted
         }
-        if let remembered, !remembered.host.isEmpty {
-            // The whole attempt is capped, connecting included: a moved scanner's old address has no route,
-            // and the connection would otherwise wait out its own timeout first.
-            let rememberedTransport = transport(remembered.host)
-            let attempt = try? await withTimeout(addressTimeout) {
-                try await find(using: rememberedTransport, timeout: addressTimeout)
-            }
-            if let found = attempt, matches(found) {
-                return warnIfUntested(found)
-            }
-            try Task.checkCancellation()
+        if let remembered,
+           let found = try await scanner(at: remembered.host, timeout: addressTimeout, transport: transport),
+           matches(found) {
+            return warnIfUntested(found)
         }
         let preferred = wanted == nil ? usable : matches
         let found = try await browser.browse(timeout: browseTimeout, stopWhen: preferred)

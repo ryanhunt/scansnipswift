@@ -4,9 +4,8 @@ import ScanSnipScanner
 import ScanSnipUSB
 import ScanSnipCapture
 import ScanSnipMetadata
-import ImageIO
+import ScansnipSupport
 import CommonCrypto
-import UniformTypeIdentifiers
 
 let usage = """
     usage: scansnip discover [<scanner address>]
@@ -122,9 +121,14 @@ let usage = """
            scansnip decode-usb <capture> [--bytes n]  the scanner commands in a USB capture (pcap or pcapng from
                                                     USBPcap on Windows or usbmon on Linux)
 
-    Without an address, discover searches the local networks (broadcast) and lists every scanner, and scan
-    looks for the scanner it used last (remembered in ~/Library/Application Support/scansnip), then searches.
+    Without an address, discover searches the local networks (broadcast) and lists every scanner. The other
+    commands use the scanner used last (saved in ~/Library/Application Support/scansnip), found by its MAC
+    address, and never another one in its place. With none saved they use the only scanner that answers; if
+    several do, give one's address. power-off --set needs a saved scanner or an address.
     discover --probe-subnet probes each address on the subnet instead of broadcasting.
+
+    Each scan saves its pages in a new folder, such as scan-20261222-221500 in the --out directory, so no
+    earlier page is replaced. With listen, each press of the Scan button gets its own.
 
     scan options:
       --color auto|color|gray|bw       colour mode (default auto)
@@ -136,11 +140,12 @@ let usage = """
                                        receipt's back (off by default, as ScanSnap Home sends it)
       --paper auto|a4|long             (default auto, up to 14.7 in; long: iX500, up to 863 mm. With listen
                                        --scan, holding the Scan button 3 s scans an iX500 as long)
-      --out <directory>                where pages go (default: the current directory)
+      --out <directory>                where each scan's folder goes (default: the current directory)
       --password <password>            the scanner's password (default: the factory password)
       --next-sheet <seconds>           how long to wait for each further sheet (default 10)
       --trace                          print every command and the shape of each reply
-      --dump <directory>               with --trace, also save each image read's raw data there
+      --dump <directory>               with --trace, also save each image read's raw data there, in a new
+                                       folder for each run
       --metadata                       write scan information into each page: scanner, firmware, date and time,
                                        resolution, size, colour, side, sheet and page (EXIF, TIFF and XMP tags)
       --metadata-serial                with --metadata, also the scanner's serial number (Wi-Fi only; it
@@ -222,32 +227,13 @@ func describe(_ scanner: DiscoveredScanner) -> String {
         + (scanner.untestedWarning.map { "\nwarning: " + $0 } ?? "")
 }
 
-/// Saves a USB page as a PNG (colour, grey, or 1-bit black and white), with `provenance` in it when given.
-func writePNG(_ page: USBScanner.Page, to url: URL, provenance: ScanProvenance?) throws {
-    let (bitsPerPixel, space): (Int, CGColorSpace) = switch page.format {
-    case .rgb8: (24, CGColorSpaceCreateDeviceRGB())
-    case .gray8: (8, CGColorSpaceCreateDeviceGray())
-    case .blackAndWhite1: (1, CGColorSpaceCreateDeviceGray())
-    case .jpeg: throw CocoaError(.fileWriteUnknown)
+/// A USB page's file, as it goes to disk: the scanner's JPEG, or a PNG made here.
+func fileData(_ page: USBScanner.Page, name: String, provenance: ScanProvenance?) throws -> Data {
+    guard page.format != .jpeg else {
+        return stampedData(name, original: page.data) { try page.data(stampedWith: provenance) }
     }
-    // In the page 1 is black; in a 1-bit grey PNG 1 is white. The PNG encoder writes the raw bits and ignores a
-    // decode array (checked 2026-11-29: a page saved with decode [1, 0] came out inverted), so flip the bits.
-    let data = page.format == .blackAndWhite1 ? Data(page.data.map { ~$0 }) : page.data
-    guard let provider = CGDataProvider(data: data as CFData),
-          let image = CGImage(width: page.width, height: page.height, bitsPerComponent: bitsPerPixel == 24 ? 8 : bitsPerPixel,
-                              bitsPerPixel: bitsPerPixel, bytesPerRow: page.format.bytesPerLine(width: page.width),
-                              space: space, bitmapInfo: CGBitmapInfo(rawValue: 0), provider: provider, decode: nil,
-                              shouldInterpolate: false, intent: .defaultIntent),
-          let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
-    else { throw CocoaError(.fileWriteUnknown) }
-    let dpi = Double(page.resolution)
-    let properties: [CFString: Any] = [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi]
-    if let provenance {
-        provenance.addImage(image, to: destination, properties: properties)
-    } else {
-        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
-    }
-    guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+    return try pngData(page.data, width: page.width, height: page.height, resolution: page.resolution,
+                       format: page.format, provenance: provenance)
 }
 
 /// The `scan` options (`--color`, `--resolution`, `--paper`, `--front-only`, `--keep-blank`, `--remove-blank`) for this
@@ -324,10 +310,15 @@ func parseMAC(_ text: String) -> [UInt8] {
     return configuration
 }
 
-/// The file name for a page: a sheet's front and back share its number.
-func pageName(_ page: WiFiScanner.Page, stamp: Int) -> String {
-    String(format: "scan-%d-%03d%@.%@", stamp, page.sheet + 1, page.side == .back ? "-back" : "",
+/// The file name for a page in its batch's folder: a sheet's front and back share its number.
+func pageName(_ page: WiFiScanner.Page) -> String {
+    String(format: "scan-%03d%@.%@", page.sheet + 1, page.side == .back ? "-back" : "",
            page.format == .tiff ? "tif" : "jpg")
+}
+
+/// The same for a USB page, which counts pages and not sheets.
+func pageName(_ page: USBScanner.Page) -> String {
+    "usb-page-\(page.index + 1)\(page.side == .back ? "-back" : "").\(page.format == .jpeg ? "jpg" : "png")"
 }
 
 /// `stamp()`'s file, or `original` with a note when writing the scan information fails: a metadata problem must
@@ -428,9 +419,15 @@ if ["help", "--help", "-h"].contains(verb) || arguments.contains("--help") || ar
 let givenHost = arguments.first.flatMap { $0.hasPrefix("--") ? nil : $0 }
 if givenHost != nil { arguments.removeFirst() }
 let dumpDirectory = option("--dump", in: arguments).map { URL(fileURLWithPath: $0) }
-if let dumpDirectory { try? FileManager.default.createDirectory(at: dumpDirectory, withIntermediateDirectories: true) }
 
 let tracing = arguments.contains("--trace")
+/// Where --trace saves raw replies: a new folder each run.
+let dumpFolder: BatchFolder? = if tracing, let dumpDirectory {
+    try? BatchFolder.create(in: dumpDirectory, prefix: "dump")
+} else {
+    nil
+}
+if tracing, dumpDirectory != nil, dumpFolder == nil { fail("--dump: cannot make a folder there") }
 /// Scan information in saved pages: off unless asked for; the serial number only with its own flag.
 let writesMetadata = arguments.contains("--metadata")
 let writesSerial = arguments.contains("--metadata-serial")
@@ -453,19 +450,27 @@ func readDeviceCode() -> String {
 
 @MainActor func makeTransport(_ host: String) -> any VENSTransport {
     let network = NetworkTransport(host: host)
-    return tracing ? TracingTransport(base: network, dumpDirectory: dumpDirectory) : network
+    return tracing ? TracingTransport(base: network, dumpFolder: dumpFolder) : network
 }
 
 /// The scanner used last, kept on this Mac only (its name holds the serial number).
-let memoryFile = URL.applicationSupportDirectory.appending(path: "scansnip/scanner.json")
+let savedScanner = SavedScanner(file: URL.applicationSupportDirectory.appending(path: "scansnip/scanner.json"))
 
-func rememberedScanner() -> RememberedScanner? {
-    (try? Data(contentsOf: memoryFile)).flatMap { try? JSONDecoder().decode(RememberedScanner.self, from: $0) }
+/// The scanner at the address given; without one, the saved scanner and no other (`savedOrOnlyScanner`).
+@MainActor func chosenScanner(_ wiFiProtocols: Set<ScanSnapModel.WiFiProtocol> = [.vens],
+                              changesSettings: Bool = false) async throws -> DiscoveredScanner {
+    if let givenHost { return try await ScannerDiscovery.find(using: makeTransport(givenHost)) }
+    return try await savedOrOnlyScanner(savedScanner.read(), wiFiProtocols: wiFiProtocols, changesSettings: changesSettings)
 }
 
+/// Saves the scanner for commands without an address. Call it once the command has taken the scanner, so one it refuses
+/// does not replace the scanner in use.
 func remember(_ scanner: DiscoveredScanner) {
-    try? FileManager.default.createDirectory(at: memoryFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try? JSONEncoder().encode(scanner.remembered).write(to: memoryFile)
+    do {
+        try savedScanner.save(scanner)
+    } catch {
+        print("could not save this scanner for next time: \(error.localizedDescription)")
+    }
 }
 
 /// Prints what a `readNetworkSetup` (over USB or Wi-Fi) read without the secrets: names, keys and addresses are shown
@@ -960,7 +965,6 @@ do {
             }
         }
         let out = URL(fileURLWithPath: option("--out", in: arguments) ?? ".")
-        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let scanner = USBScanner(channel: channel, configuration: configuration)
         // Firmware for --metadata: INQUIRY, as `scansnip usb` reads it. Without it the pages still get the rest.
         var info: USBScanner.Info?
@@ -972,13 +976,22 @@ do {
         }
         if givenHost == "listen" {
             let scanOnButton = arguments.contains("--scan")
+            if scanOnButton {
+                do {
+                    try BatchFolder.check(out)
+                } catch {
+                    await channel.close()
+                    throw error
+                }
+            }
             let start = Date()
             func stamped(_ line: String) {
                 print(String(format: "[%7.2f] ", Date().timeIntervalSince(start)) + line)
             }
             let listenTask = Task { () throws -> Int in
                 var pages = 0
-                var stamp = 0
+                var batch: BatchFolder?
+                defer { batch?.removeIfEmpty() }
                 for try await event in await scanner.standby(scanOnButton: scanOnButton) {
                     switch event {
                     case .standingBy:
@@ -992,24 +1005,21 @@ do {
                     case .button(let button):
                         stamped(button == .held ? "Scan button held" : "Scan button pressed")
                     case .scanStarted(let longPage):
-                        stamp = Int(Date().timeIntervalSince1970)
+                        batch?.removeIfEmpty()
+                        batch = try BatchFolder.create(in: out)
                         stamped(longPage ? "scan started, long page (the button was held)" : "scan started")
                     case .page(let page):
-                        let side = page.side == .back ? "-back" : ""
-                        let file = out.appending(path: "usb-\(stamp)-page-\(page.index + 1)\(side)."
-                                                 + (page.format == .jpeg ? "jpg" : "png"))
+                        let folder = try batch ?? BatchFolder.create(in: out)
+                        batch = folder
                         let provenance = writesMetadata
                             ? ScanProvenance(page: page, info: info, model: usbModel, software: softwareName) : nil
-                        if page.format == .jpeg {
-                            try stampedData(file.lastPathComponent, original: page.data) {
-                                try page.data(stampedWith: provenance)
-                            }.write(to: file)
-                        } else {
-                            try writePNG(page, to: file, provenance: provenance)
-                        }
+                        let name = pageName(page)
+                        let file = try folder.save(fileData(page, name: name, provenance: provenance), as: name)
                         pages += 1
-                        stamped("saved \(file.lastPathComponent): \(page.width) x \(page.height) at \(page.resolution) dpi")
+                        stamped("saved \(file.relativePath): \(page.width) x \(page.height) at \(page.resolution) dpi")
                     case .scanEnded(let error):
+                        batch?.removeIfEmpty()
+                        batch = nil
                         stamped("scan ended" + (error.map { ": \($0)" } ?? "") + "; standing by")
                     case .recovered(let error):
                         stamped("a status read failed (\(error)); the scanner answers again, standing by")
@@ -1041,19 +1051,14 @@ do {
             break
         }
         do {
+            let batch = try BatchFolder.create(in: out)
+            defer { batch.removeIfEmpty() }
             for try await page in await scanner.scan() {
-                let side = page.side == .back ? "-back" : ""
-                let file = out.appending(path: "usb-page-\(page.index + 1)\(side).\(page.format == .jpeg ? "jpg" : "png")")
                 let provenance = writesMetadata
                     ? ScanProvenance(page: page, info: info, model: usbModel, software: softwareName) : nil
-                if page.format == .jpeg {
-                    try stampedData(file.lastPathComponent, original: page.data) {
-                        try page.data(stampedWith: provenance)
-                    }.write(to: file)
-                } else {
-                    try writePNG(page, to: file, provenance: provenance)
-                }
-                print("saved \(file.lastPathComponent): \(page.width) x \(page.height) at \(page.resolution) dpi, \(page.format)"
+                let name = pageName(page)
+                let file = try batch.save(fileData(page, name: name, provenance: provenance), as: name)
+                print("saved \(file.relativePath): \(page.width) x \(page.height) at \(page.resolution) dpi, \(page.format)"
                       + ", sheet \(page.sheet + 1) \(page.side == .back ? "back" : "front")")
             }
         } catch {
@@ -1074,11 +1079,7 @@ do {
         }
 
     case "wifi-setup":
-        let scanner = if let host = givenHost {
-            try await ScannerDiscovery.find(using: makeTransport(host))
-        } else {
-            try await ScannerDiscovery.locate(remembered: rememberedScanner())
-        }
+        let scanner = try await chosenScanner()
         print(describe(scanner))
         refuseIX1500(scanner, "wifi-setup (the iX1500's Wi-Fi setup is not known yet)")
         let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
@@ -1089,11 +1090,7 @@ do {
                           networks: reading.networks, pairedHosts: nil, reveal: false)
 
     case "info":
-        let scanner = if let host = givenHost {
-            try await ScannerDiscovery.find(using: makeTransport(host))
-        } else {
-            try await ScannerDiscovery.locate(remembered: rememberedScanner(), wiFiProtocols: [.vens, .ssnr, .iX2500])
-        }
+        let scanner = try await chosenScanner([.vens, .ssnr, .iX2500])
         print(describe(scanner))
         if scanner.wiFiProtocol == .iX2500 {
             let client = try webScanner(scanner)
@@ -1118,14 +1115,10 @@ do {
         printInfo(try await client.readInfo())
 
     case "power-off":
-        let scanner = if let host = givenHost {
-            try await ScannerDiscovery.find(using: makeTransport(host))
-        } else {
-            try await ScannerDiscovery.locate(remembered: rememberedScanner())
-        }
+        let scanner = try await chosenScanner(changesSettings: arguments.contains("--set"))
         print(describe(scanner))
-        remember(scanner)
         refuseIX1500(scanner, "power-off (the iX1500 closed the connection on the iX500's E6 read)")
+        remember(scanner)
         let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
                                  configuration: wifiConfiguration())
         func shown(_ value: VENS.PowerOff) -> String {
@@ -1146,18 +1139,14 @@ do {
     case "listen":
         let directory = URL(fileURLWithPath: option("--out", in: arguments) ?? ".")
         let scanOnButton = arguments.contains("--scan")
-        if scanOnButton { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        if scanOnButton { try BatchFolder.check(directory) }
         guard let port = UInt16(option("--port", in: arguments) ?? "\(VENS.notificationPort)") else {
             fail("--port is a UDP port number")
         }
-        let scanner = if let host = givenHost {
-            try await ScannerDiscovery.find(using: makeTransport(host))
-        } else {
-            try await ScannerDiscovery.locate(remembered: rememberedScanner())
-        }
+        let scanner = try await chosenScanner()
         print(describe(scanner))
-        remember(scanner)
         refuseIX1500(scanner, "listen; use scansnip ix1500 listen <address> --identity <file>")
+        remember(scanner)
         let settings = scanOnButton ? scanSettings(for: scanner) : nil
         let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
                                  configuration: wifiConfiguration())
@@ -1169,7 +1158,8 @@ do {
         }
         let listenTask = Task { () throws -> Int in
             var pages = 0
-            var stamp = 0
+            var batch: BatchFolder?
+            defer { batch?.removeIfEmpty() }
             for try await event in events {
                 switch event {
                 case .listening(let port):
@@ -1190,14 +1180,18 @@ do {
                 case .registeredAgain:
                     stamped("registered again after power-on")
                 case .scanStarted(let longPage, let held):
-                    stamp = Int(Date().timeIntervalSince1970)
+                    batch?.removeIfEmpty()
+                    batch = try BatchFolder.create(in: directory)
                     stamped("scan started" + (longPage ? ", long page" : "") + (held ? " (the button was held)" : ""))
                 case .page(let page):
-                    let name = pageName(page, stamp: stamp)
-                    try page.data.write(to: directory.appendingPathComponent(name))
+                    let folder = try batch ?? BatchFolder.create(in: directory)
+                    batch = folder
+                    let file = try folder.save(page.data, as: pageName(page))
                     pages += 1
-                    stamped("page \(page.index + 1): \(page.data.count) bytes, \(name)")
+                    stamped("page \(page.index + 1): \(page.data.count) bytes, \(file.relativePath)")
                 case .scanEnded(let error):
+                    batch?.removeIfEmpty()
+                    batch = nil
                     stamped("scan ended" + (error.map { ": \($0)" } ?? "") + "; standing by")
                 }
             }
@@ -1219,11 +1213,7 @@ do {
     case "owner":
         let home = ScanSnapHome.runningOnThisMac()
         print("ScanSnap Home on this Mac: " + (home.isEmpty ? "not running" : "running (\(home.joined(separator: ", ")))"))
-        let scanner = if let host = givenHost {
-            try await ScannerDiscovery.find(using: makeTransport(host))
-        } else {
-            try await ScannerDiscovery.locate(remembered: rememberedScanner(), wiFiProtocols: [.vens, .ssnr])
-        }
+        let scanner = try await chosenScanner([.vens, .ssnr])
         print(describe(scanner))
         if scanner.wiFiProtocol == .iX2500 { fail("iX2500 Wi-Fi ownership is unknown. Use info for device details.") }
         remember(scanner)
@@ -1292,16 +1282,10 @@ do {
 
     case "scan":
         let directory = URL(fileURLWithPath: option("--out", in: arguments) ?? ".")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-
-        let scanner = if let host = givenHost {
-            try await ScannerDiscovery.find(using: makeTransport(host))
-        } else {
-            try await ScannerDiscovery.locate(remembered: rememberedScanner())
-        }
+        let scanner = try await chosenScanner()
         print(describe(scanner))
-        remember(scanner)
         refuseIX1500(scanner, "scan; use scansnip ix1500 scan <address> for a mobile scan")
+        remember(scanner)
         let settings = scanSettings(for: scanner)
         let transport = makeTransport(scanner.host)
         let client = WiFiScanner(transport: transport, scanner: scanner, configuration: wifiConfiguration())
@@ -1310,8 +1294,9 @@ do {
         if writesMetadata, writesSerial, scanner.announcement.serialNumber == nil {
             print("the scanner was renamed, so its Wi-Fi name has no serial number: none written")
         }
+        let batch = try BatchFolder.create(in: directory)
+        defer { batch.removeIfEmpty() }
         print("Put a sheet in the scanner.")
-        let stamp = Int(Date().timeIntervalSince1970)
         // On automatic the iX100 picks; ScanProvenance then reads it from the page's file if the file gives it.
         let resolution: Int? = switch settings {
         case .iX100(let parameters): [.dpi150: 150, .dpi200: 200, .dpi300: 300][parameters.resolution]
@@ -1327,15 +1312,15 @@ do {
         let scanTask = Task { () throws -> Int in
             var count = 0
             for try await page in pages {
-                let name = pageName(page, stamp: stamp)
+                let name = pageName(page)
                 let provenance = writesMetadata
                     ? ScanProvenance(page: page, scanner: scanner, info: info, resolution: pageResolution,
                                      software: softwareName, includingSerialNumber: writesSerial)
                     : nil
-                try stampedData(name, original: page.data) { try page.data(stampedWith: provenance) }
-                    .write(to: directory.appendingPathComponent(name))
+                let data = stampedData(name, original: page.data) { try page.data(stampedWith: provenance) }
+                let file = try batch.save(data, as: name)
                 count += 1
-                print("page \(page.index + 1): \(page.data.count) bytes, \(name). Put in another sheet, or wait to finish.")
+                print("page \(page.index + 1): \(page.data.count) bytes, \(file.relativePath). Put in another sheet, or wait to finish.")
             }
             return count
         }
@@ -1367,7 +1352,6 @@ do {
             return id
         }
         let directory = URL(fileURLWithPath: output)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let scanner = try await ScannerDiscovery.find(using: NetworkTransport(host: host))
         print(describe(scanner))
         let client = try webScanner(scanner)
@@ -1375,13 +1359,13 @@ do {
         let key = "scansnip.ix2500.connector"
         let connector = UserDefaults.standard.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? UUID()
         UserDefaults.standard.set(connector.uuidString, forKey: key)
-        let stamp = Int(Date().timeIntervalSince1970)
+        let batch = try BatchFolder.create(in: directory)
+        defer { batch.removeIfEmpty() }
         print("Starting an experimental colour duplex scan at 300 dpi. Ctrl-C cancels the job.")
         let scanTask = Task {
             try await client.scan(connector: connector, deviceCode: code, profile: profile) { page in
-                let name = pageName(page, stamp: stamp)
-                try page.data.write(to: directory.appendingPathComponent(name), options: .withoutOverwriting)
-                print("page \(page.index + 1): \(page.data.count) bytes, \(name)")
+                let file = try batch.save(page.data, as: pageName(page))
+                print("page \(page.index + 1): \(page.data.count) bytes, \(file.relativePath)")
             }
         }
         signal(SIGINT, SIG_IGN)
@@ -1414,7 +1398,6 @@ do {
                                          colorNote: action == "listen" ? "; written when this user is chosen" : "")
         }
         let directory = URL(fileURLWithPath: option("--out", in: arguments) ?? ".")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let profiles = scanButton ? [] : panelTiles(for: identity, in: arguments)
         var configuration = IX1500Scanner.Configuration(identity: identity, profiles: profiles)
         configuration.includeBacks = !arguments.contains("--front-only")
@@ -1441,13 +1424,13 @@ do {
         if arguments.contains("--automatic-size") { configuration.parameters.pageSize = .automatic }
         let client = IX1500Scanner(transport: makeTransport(host), configuration: configuration)
         if direct {
-            let stamp = Int(Date().timeIntervalSince1970)
+            let batch = try BatchFolder.create(in: directory)
+            defer { batch.removeIfEmpty() }
             print("Starting a mobile scan. No button press needed.")
             let job = Task {
                 try await client.scan { page in
-                    let name = pageName(page, stamp: stamp)
-                    try page.data.write(to: directory.appendingPathComponent(name), options: .withoutOverwriting)
-                    print("page \(page.index + 1): \(page.data.count) bytes, \(name)")
+                    let file = try batch.save(page.data, as: pageName(page))
+                    print("page \(page.index + 1): \(page.data.count) bytes, \(file.relativePath)")
                 }
             }
             signal(SIGINT, SIG_IGN)
@@ -1483,6 +1466,7 @@ do {
             }
             exit(0)
         }
+        try BatchFolder.check(directory)
         let events = await client.standby()
         let start = Date()
         func stamped(_ line: String) {
@@ -1490,7 +1474,8 @@ do {
         }
         let listenTask = Task { () throws -> Int in
             var pages = 0
-            var stamp = 0
+            var batch: BatchFolder?
+            defer { batch?.removeIfEmpty() }
             for try await event in events {
                 switch event {
                 case .connected where scanButton:
@@ -1517,14 +1502,18 @@ do {
                 case .notOurProfile:
                     stamped("that profile is another user's: not scanning")
                 case .scanStarted(_, let longPage, let held):
-                    stamp = Int(Date().timeIntervalSince1970)
+                    batch?.removeIfEmpty()
+                    batch = try BatchFolder.create(in: directory)
                     stamped("scan started" + (held ? " (Scan held: long page)" : longPage ? ", long page" : ""))
                 case .page(let page):
-                    let name = pageName(page, stamp: stamp)
-                    try page.data.write(to: directory.appendingPathComponent(name))
+                    let folder = try batch ?? BatchFolder.create(in: directory)
+                    batch = folder
+                    let file = try folder.save(page.data, as: pageName(page))
                     pages += 1
-                    stamped("page \(page.index + 1): \(page.data.count) bytes, \(name)")
+                    stamped("page \(page.index + 1): \(page.data.count) bytes, \(file.relativePath)")
                 case .scanEnded(let error):
+                    batch?.removeIfEmpty()
+                    batch = nil
                     stamped("scan ended" + (error.map { ": \($0)" } ?? "") + "; standing by")
                 }
             }

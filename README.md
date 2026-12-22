@@ -154,12 +154,18 @@ Use `.upToNextMinor`. It gets 0.5 fixes only. A plain `from:` also gets 0.6, whi
 
 Save a random client MAC address once with `WiFiScanner.Configuration.randomClientMAC()`.
 Use that value for `savedClientMAC`. Set `savedScanner` to `nil` on the first search.
+The first search takes a scanner that answers. After that, `locateSelected` finds the saved
+scanner only. It never takes a different one.
 This example assumes that discovery finds an iX100 or iX500.
 
 ```swift
 import ScanSnipScanner
 
-let scanner = try await ScannerDiscovery.locate(remembered: savedScanner)
+let scanner = if let savedScanner {
+    try await ScannerDiscovery.locateSelected(savedScanner)
+} else {
+    try await ScannerDiscovery.locate(remembered: nil)
+}
 savedScanner = scanner.remembered
 let client = WiFiScanner(transport: NetworkTransport(host: scanner.host), scanner: scanner,
                          configuration: .init(clientMAC: savedClientMAC))

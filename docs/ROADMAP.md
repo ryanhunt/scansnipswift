@@ -197,6 +197,10 @@ and user without profile writes.
 - **Discovery without an address [HW]:** `BroadcastBrowser` (BSD-socket broadcast, probing each address where a
   broadcast is refused) and `ScannerDiscovery.locate` with `RememberedScanner` (last address first, then a
   search, matched by name). Checked from the Mac and the iPhone, 2026-11-28.
+- **The chosen scanner and no other:** `ScannerDiscovery.locateSelected` matches the saved model and Wi-Fi MAC address,
+  and throws rather than take another scanner. Covered by tests; not yet checked on hardware. To check: with two
+  scanners on the network turn the saved one off, and see that the other stays idle; then rename it or change its
+  address, and see that it is found.
 - **iX500 over Wi-Fi [HW]:** `WiFiScanner.scan(_:includeBacks:)` runs its sequence (two sides, `E9`, image
   information, `D6` on a new connection), checked at 150 dpi with three sheets (2026-11-30). Pages came upright,
   not rotated as ScanSnack's notes say; the JPEG has the sheet's height. A mobile registration with the scanner's

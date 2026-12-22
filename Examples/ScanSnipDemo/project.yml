@@ -12,7 +12,9 @@ targets:
   ScanSnipDemo:
     type: application
     platform: iOS
-    sources: [ScanSnipDemo]
+    sources:
+      - path: ScanSnipDemo
+      - path: ../../Tools/scansnip/Sources/ScansnipSupport/BatchFolder.swift  # the tool's, so its tests cover this too
     dependencies:
       - package: ScanSnip
         product: ScanSnipScanner
@@ -47,6 +49,7 @@ targets:
     sources:
       - path: ScanSnipDemo
         excludes: [Info.plist]  # the Wi-Fi target's, generated there
+      - path: ../../Tools/scansnip/Sources/ScansnipSupport/BatchFolder.swift
       - path: ../../Drivers/ScanSnipUSBDriver/Settings.bundle
         buildPhase: resources
     dependencies:

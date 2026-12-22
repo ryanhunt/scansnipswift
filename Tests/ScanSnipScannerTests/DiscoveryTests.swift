@@ -9,10 +9,14 @@ private final class FakeBrowser: ScannerBrowser, @unchecked Sendable {
     let scanners: [DiscoveredScanner]
     private let lock = NSLock()
     private var count = 0
+    private var offeredCount = 0
 
     init(_ scanners: [DiscoveredScanner]) {
         self.scanners = scanners
     }
+
+    /// How many scanners were looked at before `stopWhen` ended the browse.
+    var offered: Int { lock.withLock { offeredCount } }
 
     private func recordCall() {
         lock.lock()
@@ -32,6 +36,7 @@ private final class FakeBrowser: ScannerBrowser, @unchecked Sendable {
         var found: [DiscoveredScanner] = []
         for scanner in scanners {
             found.append(scanner)
+            lock.withLock { offeredCount += 1 }
             if stopWhen(scanner) { break }
         }
         return found
@@ -39,14 +44,21 @@ private final class FakeBrowser: ScannerBrowser, @unchecked Sendable {
 }
 
 private func announcement(ip: [UInt8], model: String = "ScanSnap iX100", serial: String = "A0XX012345") -> VENS.Announcement {
-    var reply = [UInt8](repeating: 0, count: 132)
-    reply.replaceSubrange(0..<4, with: VENS.magic)
+    VENS.Announcement(discoveryReply(ip: ip, model: model,
+                                     name: "\(model.split(separator: " ").last ?? "")-\(serial)"))!
+}
+
+/// A discovery reply's bytes, with the scanner's MAC address at 28 (zero unless given).
+private func discoveryReply(ip: [UInt8], model: String, name: String, mac: [UInt8] = [0, 0, 0, 0, 0, 0],
+                            tag: [UInt8] = VENS.magic) -> [UInt8] {
+    var reply = [UInt8](repeating: 0, count: model.hasSuffix("iX2500") ? 164 : 132)
+    reply.replaceSubrange(0..<4, with: tag)
     reply.replaceSubrange(8..<12, with: [0, 6, 0, 0x30])
     reply.replaceSubrange(16..<20, with: ip)
-    let name = Array("\(model.split(separator: " ").last ?? "")-\(serial)".utf8)
-    reply.replaceSubrange(40..<(40 + name.count), with: name)
+    reply.replaceSubrange(28..<34, with: mac)
+    reply.replaceSubrange(40..<(40 + name.utf8.count), with: Array(name.utf8))
     reply.replaceSubrange(104..<(104 + model.utf8.count), with: Array(model.utf8))
-    return VENS.Announcement(reply)!
+    return reply
 }
 
 private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> DiscoveredScanner {
@@ -279,6 +291,208 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
     }
 }
 
+/// `ScannerDiscovery.locateSelected`: the chosen scanner or an error, never another scanner.
+@Suite struct LocateSelectedTests {
+    static let mac: [UInt8] = [0x02, 0x53, 0x53, 0, 0, 0x01]
+    static let otherMAC: [UInt8] = [0x02, 0x53, 0x53, 0, 0, 0x02]
+    let saved = RememberedScanner(host: "192.0.2.20", name: "Desk",
+                                  identity: ScannerIdentity(model: .iX500, macAddress: mac))
+
+    private func scanner(_ last: UInt8, model: String = "iX500", name: String = "Desk", mac: [UInt8],
+                         tag: [UInt8] = VENS.magic) throws -> DiscoveredScanner {
+        let reply = discoveryReply(ip: [192, 0, 2, last], model: "ScanSnap " + model, name: name, mac: mac, tag: tag)
+        return DiscoveredScanner(announcement: try #require(VENS.Announcement(reply)), localIPv4: [192, 0, 2, 10],
+                                 method: .broadcast)
+    }
+
+    private func locate(_ selected: RememberedScanner, at address: ReplyTransport = ReplyTransport(nil),
+                        browser: FakeBrowser,
+                        wiFiProtocols: Set<ScanSnapModel.WiFiProtocol> = [.vens]) async throws -> DiscoveredScanner {
+        try await ScannerDiscovery.locateSelected(selected, addressTimeout: silentAddressWait,
+                                                  wiFiProtocols: wiFiProtocols, transport: { _ in address },
+                                                  browser: browser)
+    }
+
+    @Test func theScannerAtItsSavedAddressIsTakenEvenRenamed() async throws {
+        let reply = discoveryReply(ip: [192, 0, 2, 20], model: "ScanSnap iX500", name: "Renamed", mac: Self.mac)
+        let browser = FakeBrowser([])
+        let found = try await ScannerDiscovery.locateSelected(saved, addressTimeout: patience,
+                                                              transport: { _ in ReplyTransport(reply) }, browser: browser)
+        #expect(found.method == .address)
+        #expect(found.announcement.name == "Renamed")
+        #expect(browser.calls == 0)
+    }
+
+    @Test func aMovedAndRenamedScannerIsFoundAndTheBrowseStopsThere() async throws {
+        // A scanner with the saved name answers first; the search ends at the MAC match, before the last one.
+        let namesake = try scanner(30, mac: Self.otherMAC)
+        let mine = try scanner(31, name: "Study", mac: Self.mac)
+        let last = try scanner(32, name: "Hall", mac: [0x02, 0x53, 0x53, 0, 0, 0x03])
+        let browser = FakeBrowser([namesake, mine, last])
+        let found = try await locate(saved, browser: browser)
+        #expect(found == mine)
+        #expect(browser.offered == 2)
+        #expect(found.remembered == RememberedScanner(host: "192.0.2.31", name: "Study", identity: saved.identity))
+    }
+
+    @Test func anotherScannerIsNeverTakenInstead() async throws {
+        // The same model and name, at the saved address and on the network, with another MAC address.
+        let atAddress = ReplyTransport(discoveryReply(ip: [192, 0, 2, 20], model: "ScanSnap iX500", name: "Desk",
+                                                      mac: Self.otherMAC))
+        let other = try scanner(40, mac: Self.otherMAC)
+        let browser = FakeBrowser([other])
+        await #expect(throws: ScannerError.selectedScannerNotFound) {
+            try await locate(saved, at: atAddress, browser: browser)
+        }
+        #expect(browser.calls == 1)
+        #expect(await atAddress.connections == 0)  // no control or scan channel: nothing registered, fed or written
+        // `locate` keeps its documented preference for the callers that rely on it.
+        #expect(try await ScannerDiscovery.locate(remembered: saved, addressTimeout: silentAddressWait,
+                                                  transport: { _ in ReplyTransport(nil) }, browser: browser) == other)
+    }
+
+    @Test func aReplyWithoutAMACAddressIsNotTakenByName() async throws {
+        let nameOnly = try scanner(41, mac: [0, 0, 0, 0, 0, 0])
+        await #expect(throws: ScannerError.selectedScannerNotFound) {
+            try await locate(saved, browser: FakeBrowser([nameOnly]))
+        }
+    }
+
+    @Test func theSameMACAddressOnAnotherModelIsRefused() async throws {
+        let ix100 = try scanner(42, model: "iX100", mac: Self.mac)
+        await #expect(throws: ScannerError.selectedScannerNotFound) {
+            try await locate(saved, browser: FakeBrowser([ix100]))
+        }
+    }
+
+    @Test func aRecordWithoutAnIdentityContactsNothing() async throws {
+        let address = ReplyTransport(discoveryReply(ip: [192, 0, 2, 20], model: "ScanSnap iX500", name: "Desk",
+                                                    mac: Self.mac))
+        let browser = FakeBrowser([try scanner(20, mac: Self.mac)])
+        await #expect(throws: ScannerError.selectionUnverified) {
+            try await locate(RememberedScanner(host: "192.0.2.20", name: "Desk"), at: address, browser: browser)
+        }
+        #expect(browser.calls == 0)
+        #expect(await address.sockets == 0)
+    }
+
+    @Test func theDialectHasToBeAskedFor() async throws {
+        func selected(_ model: ScanSnapModel) -> RememberedScanner {
+            RememberedScanner(host: "", identity: ScannerIdentity(model: model, macAddress: Self.mac))
+        }
+        let ssnr = Array("ssNR".utf8)
+        let ix1500 = try scanner(50, model: "iX1500", mac: Self.mac, tag: ssnr)
+        let ix2500 = try scanner(51, model: "iX2500", mac: Self.mac, tag: ssnr)
+        let ix110 = try scanner(52, model: "iX110", mac: Self.mac, tag: ssnr)
+        for (model, found) in [(ScanSnapModel.iX1500, ix1500), (.iX2500, ix2500)] {
+            await #expect(throws: ScannerError.selectedScannerNotFound) {
+                try await locate(selected(model), browser: FakeBrowser([found]))
+            }
+        }
+        await #expect(throws: ScannerError.selectedScannerNotFound) {
+            try await locate(selected(.iX2500), browser: FakeBrowser([ix2500]), wiFiProtocols: [.vens, .ssnr])
+        }
+        // An iX110 is driven only by its VENS reply.
+        await #expect(throws: ScannerError.selectedScannerNotFound) {
+            try await locate(selected(.iX110), browser: FakeBrowser([ix110]), wiFiProtocols: [.vens, .ssnr])
+        }
+        #expect(try await locate(selected(.iX1500), browser: FakeBrowser([ix1500]), wiFiProtocols: [.vens, .ssnr]) == ix1500)
+        #expect(try await locate(selected(.iX2500), browser: FakeBrowser([ix2500]), wiFiProtocols: [.iX2500]) == ix2500)
+    }
+
+    @Test func cancellingIsNotReportedAsNotFound() async throws {
+        // The browse ends quietly with nothing when cancelled, as one that found nothing does.
+        struct Hanging: ScannerBrowser {
+            let started: AsyncStream<Void>.Continuation
+            func browse(timeout: Duration, stopWhen: @escaping @Sendable (DiscoveredScanner) -> Bool) async throws
+                -> [DiscoveredScanner] {
+                started.yield()
+                try? await Task.sleep(for: .seconds(60))
+                return []
+            }
+        }
+        let (stream, started) = AsyncStream.makeStream(of: Void.self)
+        let selected = RememberedScanner(host: "", identity: saved.identity)
+        let task = Task { try await ScannerDiscovery.locateSelected(selected, browser: Hanging(started: started)) }
+        for await _ in stream { break }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+}
+
+@Suite struct ScannerIdentityTests {
+    let mac: [UInt8] = [0x02, 0x53, 0x53, 0, 0, 0x01]
+
+    @Test func aMACAddressThatNamesNoScannerGivesNoIdentity() throws {
+        for bad in [[], [0x02, 0x53], [UInt8](repeating: 0, count: 6), [UInt8](repeating: 0xFF, count: 6)] {
+            #expect(ScannerIdentity(model: .iX500, macAddress: bad) == nil)
+        }
+        let reply = discoveryReply(ip: [192, 0, 2, 20], model: "ScanSnap iX9999", name: "Desk", mac: mac)
+        #expect(ScannerIdentity(try #require(VENS.Announcement(reply))) == nil)
+    }
+
+    @Test func recordsFromEarlierVersionsStillDecode() throws {
+        let old = Data(#"{"host":"192.0.2.20","name":"Desk"}"#.utf8)
+        #expect(try JSONDecoder().decode(RememberedScanner.self, from: old)
+            == RememberedScanner(host: "192.0.2.20", name: "Desk"))
+        #expect(try JSONDecoder().decode(RememberedScanner.self, from: Data(#"{"host":"192.0.2.20"}"#.utf8))
+            == RememberedScanner(host: "192.0.2.20"))
+    }
+
+    @Test(arguments: [#"{"model":"iX500","macAddress":"00:00:00:00:00:00"}"#,
+                      #"{"model":"iX500","macAddress":"02:53"}"#,
+                      #"{"model":"iX9999","macAddress":"02:53:53:00:00:01"}"#,
+                      #"{"model":"iX500"}"#, #""iX500""#, "null"])
+    func anUnusableIdentityLeavesTheAddressAndName(identity: String) throws {
+        let record = Data((#"{"host":"192.0.2.20","name":"Desk","identity":"# + identity + "}").utf8)
+        #expect(try JSONDecoder().decode(RememberedScanner.self, from: record)
+            == RememberedScanner(host: "192.0.2.20", name: "Desk"))
+    }
+
+    @Test func theSavedFormat() throws {
+        let record = RememberedScanner(host: "192.0.2.20", name: "Desk", identity: ScannerIdentity(model: .iX500, macAddress: mac))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let data = try encoder.encode(record)
+        #expect(String(decoding: data, as: UTF8.self) == #"{"host":"192.0.2.20","#
+            + #""identity":{"macAddress":"02:53:53:00:00:01","model":"iX500"},"name":"Desk"}"#)
+        #expect(try JSONDecoder().decode(RememberedScanner.self, from: data) == record)
+    }
+
+    @Test func descriptionsLeaveTheMACAddressOut() throws {
+        let identity = try #require(ScannerIdentity(model: .iX500, macAddress: mac))
+        #expect("\(identity)" == "iX500")
+        #expect(!"\(RememberedScanner(host: "192.0.2.20", identity: identity))".contains("83"))  // 0x53
+    }
+}
+
+/// A scanner at an address: answers each probe with `reply`, or never answers for nil. It counts what was opened.
+private actor ReplyTransport: VENSTransport, VENSDatagramSocket {
+    let reply: [UInt8]?
+    let localIPv4: [UInt8] = [192, 0, 2, 10]
+    let localPort: UInt16 = 55264
+    let remoteIPv4: [UInt8]? = nil
+    private(set) var sockets = 0
+    private(set) var connections = 0
+
+    init(_ reply: [UInt8]?) { self.reply = reply }
+
+    func datagramSocket(port: UInt16) async throws -> any VENSDatagramSocket {
+        sockets += 1
+        return self
+    }
+    func connect(port: UInt16) async throws -> any VENSStream {
+        connections += 1
+        throw ScannerError.noAnswer
+    }
+    func send(_ bytes: [UInt8]) {}
+    func receive(timeout: Duration) async throws -> [UInt8]? {
+        if let reply { return reply }
+        try await Task.sleep(for: timeout)
+        return nil
+    }
+    func close() {}
+}
 
 /// A connected UDP peer. Only the extended iX2500 reply omits the embedded address.
 private actor AddressProbe: VENSTransport, VENSDatagramSocket {

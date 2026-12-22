@@ -11,6 +11,12 @@ public enum ScannerError: Error, Sendable, Equatable {
     case network(String)
     /// Discovery got no answer.
     case noAnswer
+    /// The scanner the user chose did not answer (`ScannerDiscovery.locateSelected`). Others may have: none was used.
+    /// Ask the user to turn it on or bring it back to this network, or to choose another scanner.
+    case selectedScannerNotFound
+    /// The saved record has no identity (`RememberedScanner.identity`), so no scanner can be matched to it for certain
+    /// and nothing was contacted. Ask the user to choose the scanner again.
+    case selectionUnverified
     /// The scanner is not a model this client can scan with yet (the announced model is given).
     case unsupportedModel(String)
     /// No password was given and none can be derived from the scanner's name.

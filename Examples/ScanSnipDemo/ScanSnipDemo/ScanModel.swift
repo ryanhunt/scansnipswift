@@ -14,8 +14,9 @@ private struct NoSearch: ScannerBrowser {
 }
 
 /// Finds a ScanSnap and scans from it with `WiFiScanner` (iX500, iX100) or `IX1500Scanner` (iX1500)
-/// in one-button mode, as the ScanSnap iOS app does. It remembers the scanner it used last and looks there
-/// first; with no address, or if the scanner is not there any more, it searches the local network.
+/// in one-button mode, as the ScanSnap iOS app does. It saves the scanner it used last and finds that one again by its
+/// MAC address, wherever it is on the local network; it never takes another one in its place. With none saved it takes
+/// the only scanner that answers. Each scan's pages go in a new folder in Documents.
 ///
 /// Launch arguments (handy from `xcrun devicectl device process launch ... -- <args>`):
 /// `-scannerHost 192.0.2.20` sets the address, `-forgetScanner YES` forgets the remembered scanner,
@@ -33,7 +34,7 @@ final class ScanModel: ObservableObject {
         let byteCount: Int
     }
 
-    /// The address to try first; filled in from the remembered scanner, and editable.
+    /// The saved scanner's address, or another one the user types: then only the scanner there is used.
     @Published var host: String
     @Published var colorMode: VENS.IX100ScanParameters.ColorMode = .automatic
     /// Have the scanner drop blank pages over Wi-Fi (`removesBlankPages`): on the iX100 every blank sheet, on the
@@ -63,8 +64,10 @@ final class ScanModel: ObservableObject {
     @Published private(set) var standingBy = false
     /// A scan started by the button is running.
     private var buttonScanRunning = false
-    /// Pages saved across button scans, so file names do not repeat.
+    /// Pages shown since launch.
     private var savedPages = 0
+    /// The scan's folder in Documents (`startBatch()`).
+    private var batch: BatchFolder?
 
     private var scanTask: Task<Void, Never>?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
@@ -114,7 +117,8 @@ final class ScanModel: ObservableObject {
             UserDefaults.standard.removeObject(forKey: "scannerHost")  // saved by an earlier version of the demo
             write("Forgot the remembered scanner")
         }
-        host = UserDefaults.standard.string(forKey: "scannerHost") ?? remembered?.host ?? ""
+        // A record without an identity is no choice of scanner, so its address is not filled in: typing one is a choice.
+        host = UserDefaults.standard.string(forKey: "scannerHost") ?? (remembered?.identity == nil ? "" : remembered?.host) ?? ""
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
                                             queue: .main) { [weak self] _ in
@@ -237,13 +241,8 @@ final class ScanModel: ObservableObject {
         let host = host.trimmingCharacters(in: .whitespaces)
         scanTask = Task {
             defer { busy = false }
-            let saved = remembered
-            let start = host.isEmpty ? saved : RememberedScanner(host: host, name: saved?.host == host ? saved?.name : nil)
+            guard let scanner = await find(host: host) else { return }
             do {
-                let scanner = try await ScannerDiscovery.locate(remembered: start, wiFiProtocols: [.vens, .ssnr], browser: browser)
-                remembered = scanner.remembered
-                self.host = scanner.host
-                if let warning = scanner.untestedWarning { write("⚠︎ " + warning) }
                 if scanner.wiFiProtocol == .ssnr {
                     // No registration: the panel is left alone.
                     let info = try await IX1500Scanner(transport: NetworkTransport(host: scanner.host)).readInfo()
@@ -329,7 +328,8 @@ final class ScanModel: ObservableObject {
         }
     }
 
-    /// Lists every scanner on the local network, and picks the first supported one.
+    /// Lists every scanner on the local network. It takes the saved one, or the only supported one; with several, the
+    /// user types the address of one.
     func search() {
         guard !addressOnly else { return write("Network search disabled. Enter a scanner address.") }
         guard !busy else { return }
@@ -340,9 +340,14 @@ final class ScanModel: ObservableObject {
                 let found = try await BroadcastBrowser().browse(timeout: .seconds(8))
                 if found.isEmpty { write("No scanner answered") }
                 for scanner in found { write("Found \(scanner.announcement.model) at \(scanner.host) \(how(scanner))") }
-                if let first = found.first(where: { $0.model != nil }) {
-                    remembered = first.remembered
-                    host = first.host
+                let usable = found.filter { $0.isUsable(with: Self.dialects) }
+                let saved = remembered?.identity
+                if let mine = usable.first(where: { saved?.matches($0.announcement) == true }) {
+                    choose(mine)
+                } else if usable.count == 1 {
+                    choose(usable[0])
+                } else if usable.count > 1 {
+                    write("Enter the address of the one to use")
                 }
             } catch {
                 write("Search failed: \(error)")
@@ -365,29 +370,58 @@ final class ScanModel: ObservableObject {
         return BroadcastBrowser()
     }
 
-    /// The typed address first (with the remembered name if it is the same scanner), then a search.
+    /// The dialects this app has clients for.
+    private static let dialects: Set<ScanSnapModel.WiFiProtocol> = [.vens, .ssnr]
+
+    /// Saves the scanner for next time.
+    private func choose(_ scanner: DiscoveredScanner) {
+        remembered = scanner.remembered
+        host = scanner.host
+    }
+
+    /// The scanner at a typed address; else the saved one, wherever it is now; else, with none saved, the only one that
+    /// answers. Never another scanner in place of the one typed or saved.
     private func find(host: String) async -> DiscoveredScanner? {
         let saved = remembered
-        let start = host.isEmpty ? saved : RememberedScanner(host: host, name: saved?.host == host ? saved?.name : nil)
-        if addressOnly {
-            guard start?.host.isEmpty == false else {
-                write("Enter a scanner address. Network search is disabled.")
-                return nil
-            }
-            write(start?.name == nil ? "Checking address only (network search disabled)"
-                  : "Checking address and saved name only (network search disabled)")
-        } else {
-            write(start == nil ? "Searching the local network for a scanner" : "Looking at \(host), then on the local network")
-        }
+        // The address shown is the saved scanner's until the user types another one.
+        let isTyped = !host.isEmpty && (saved?.identity == nil || host != saved?.host)
         let scanner: DiscoveredScanner
         do {
-            // A long connect timeout for the address itself: the first connection waits while iOS shows the
-            // local-network alert. locate() still gives up on that address after 6 s and searches instead.
-            scanner = try await ScannerDiscovery.locate(
-                remembered: start, addressTimeout: .seconds(6), browseTimeout: .seconds(10), wiFiProtocols: [.vens, .ssnr],
-                transport: { NetworkTransport(host: $0, connectTimeout: .seconds(60)) }, browser: browser)
+            if isTyped {
+                write("Looking at \(host) only")
+                // A long connect timeout: the first connection waits while iOS shows the local-network alert.
+                scanner = try await ScannerDiscovery.find(using: NetworkTransport(host: host, connectTimeout: .seconds(30)))
+            } else if let saved {
+                write(addressOnly ? "Checking the saved scanner's address only (network search disabled)"
+                      : "Looking for the saved scanner, at \(saved.host) and then on the local network")
+                scanner = try await ScannerDiscovery.locateSelected(
+                    saved, addressTimeout: .seconds(6), browseTimeout: .seconds(10), wiFiProtocols: Self.dialects,
+                    transport: { NetworkTransport(host: $0, connectTimeout: .seconds(60)) }, browser: browser)
+            } else if addressOnly {
+                write("Enter a scanner address. Network search is disabled.")
+                return nil
+            } else {
+                write("Searching the local network for a scanner")
+                let found = try await browser.browse(timeout: .seconds(10)) { _ in false }
+                    .filter { $0.isUsable(with: Self.dialects) }
+                try Task.checkCancellation()
+                guard found.count == 1 else {
+                    for other in found { write("Found \(other.announcement.model) at \(other.host)") }
+                    write(found.isEmpty ? "No scanner answered" : "Enter the address of the one to use")
+                    return nil
+                }
+                scanner = found[0]
+            }
         } catch is CancellationError {
             write("Stopped")
+            return nil
+        } catch ScannerError.selectionUnverified {
+            write("An earlier version saved the scanner without its MAC address, so it cannot be told from another one. "
+                  + "Enter its address, or search the network, to choose it again.")
+            return nil
+        } catch ScannerError.selectedScannerNotFound {
+            write("The saved scanner did not answer, and no other scanner was used. Check that it is on and on this "
+                  + "network, or enter another scanner's address. A busy iX1500 can be silent while another app holds it.")
             return nil
         } catch ScannerError.noAnswer {
             write("No discovery reply. Check the address and Wi-Fi. A busy iX1500 can be silent while another app holds it.")
@@ -396,8 +430,7 @@ final class ScanModel: ObservableObject {
             write("Not found: \(error)")
             return nil
         }
-        remembered = scanner.remembered
-        self.host = scanner.host
+        if scanner.isUsable(with: Self.dialects) { choose(scanner) }
         write("Found \(scanner.announcement.model) at \(scanner.host) \(how(scanner)); "
               + "this device is \(scanner.localIPv4.map(String.init).joined(separator: "."))")
         if let warning = scanner.untestedWarning { write("⚠︎ " + warning) }
@@ -421,6 +454,7 @@ final class ScanModel: ObservableObject {
                                  scanner: scanner, configuration: configuration)
         activeClient = client
         defer { activeClient = nil }
+        defer { endBatch() }
         do {
             // Port 0: any free port; the registration tells the scanner which.
             for try await event in await client.standby(scanOnButton: settings, noticePort: 0) {
@@ -439,12 +473,14 @@ final class ScanModel: ObservableObject {
                     write("The scanner was turned on again: registered again")
                 case .scanStarted(let longPage, let held):
                     buttonScanRunning = true
+                    _ = startBatch()
                     write(held ? "Scan button held: scanning" + (longPage ? " a long page" : "")
                                : "Scan button pressed: scanning")
                 case .page(let page):
                     keep(page)
                 case .scanEnded(let error):
                     buttonScanRunning = false
+                    endBatch()
                     write((error.map { "Scan ended: \($0)" } ?? "Scan done") + ". Standing by for the next press.")
                     if UIApplication.shared.applicationState == .background {
                         write("In the background: releasing the scanner")
@@ -476,6 +512,8 @@ final class ScanModel: ObservableObject {
         let client = mobileClient(scanner)
         activeIX1500 = client
         defer { activeIX1500 = nil }
+        guard startBatch() else { return }
+        defer { endBatch() }
         write("Starting a mobile scan at 300 dpi. No button press needed.")
         do {
             try await client.scan { page in await self.keep(page) }
@@ -492,6 +530,7 @@ final class ScanModel: ObservableObject {
         let client = mobileClient(scanner)
         activeIX1500 = client
         defer { activeIX1500 = nil }
+        defer { endBatch() }
         do {
             for try await event in await client.standby() {
                 switch event {
@@ -500,11 +539,13 @@ final class ScanModel: ObservableObject {
                           + "Put a sheet in and press it")
                 case .scanStarted:
                     buttonScanRunning = true
+                    _ = startBatch()
                     write("Scan pressed on the panel: scanning")
                 case .page(let page):
                     keep(page)
                 case .scanEnded(let error):
                     buttonScanRunning = false
+                    endBatch()
                     write((error.map { "Scan ended: \($0)" } ?? "Scan done") + ". Standing by for the next press.")
                     if UIApplication.shared.applicationState == .background {
                         write("In the background: releasing the scanner")
@@ -525,14 +566,41 @@ final class ScanModel: ObservableObject {
         write("Scanner released: the panel is back to the computer chosen before")
     }
 
+    /// Makes a new folder in Documents for one scan's pages, so they cannot replace an earlier scan's. False, with the
+    /// reason logged, when it cannot be made.
+    private func startBatch() -> Bool {
+        endBatch()
+        do {
+            batch = try BatchFolder.create(in: URL.documentsDirectory)
+            return true
+        } catch {
+            write("Cannot make a folder for the pages: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    private func endBatch() {
+        batch?.removeIfEmpty()
+        batch = nil
+    }
+
+    /// Saves a page's file in the scan's folder, and says so in the log if it could not.
+    private func save(_ data: Data?, as name: String) {
+        guard let batch, let data else { return write("⚠︎ \(name) was not saved") }
+        do {
+            try batch.save(data, as: name)
+        } catch {
+            write("⚠︎ \(error)")
+        }
+    }
+
     /// Shows a Wi-Fi page and saves it to Documents.
     private func keep(_ page: WiFiScanner.Page) {
         savedPages += 1
         let image = UIImage(data: page.data)
         let size = image.map { "\(Int($0.size.width * $0.scale))×\(Int($0.size.height * $0.scale))" } ?? "?"
         let side = page.side == .back ? "-back" : ""
-        let name = String(format: "page-%03d%@.%@", savedPages, side, page.format == .tiff ? "tif" : "jpg")
-        try? page.data.write(to: URL.documentsDirectory.appending(path: name))
+        save(page.data, as: String(format: "page-%03d%@.%@", page.index + 1, side, page.format == .tiff ? "tif" : "jpg"))
         pages.append(ScannedPage(index: savedPages - 1, format: page.format == .tiff ? "TIFF" : "JPEG", image: image,
                                  byteCount: page.data.count))
         write("Page \(savedPages): \(page.format == .tiff ? "TIFF" : "JPEG"), \(page.data.count) bytes, \(size)")
@@ -559,17 +627,13 @@ final class ScanModel: ObservableObject {
         if scanner.model == .iX500 {
             return await runIX500(client, resolution: wiFiResolution, removeBlanks: removeBlanks)
         }
+        guard startBatch() else { return }
+        defer { endBatch() }
         write("Put a sheet in the scanner (\(mode))")
         do {
             for try await page in await client.scan(.init(colorMode: mode, removesBlankPages: removeBlanks)) {
-                let image = UIImage(data: page.data)
-                let size = image.map { "\(Int($0.size.width * $0.scale))×\(Int($0.size.height * $0.scale))" } ?? "?"
-                let name = String(format: "page-%03d.%@", page.index + 1, page.format == .tiff ? "tif" : "jpg")
-                try? page.data.write(to: URL.documentsDirectory.appending(path: name))
-                pages.append(ScannedPage(index: page.index, format: page.format == .tiff ? "TIFF" : "JPEG", image: image,
-                                         byteCount: page.data.count))
-                write("Page \(page.index + 1): \(page.format == .tiff ? "TIFF" : "JPEG"), \(page.data.count) bytes, "
-                      + "\(size). Put in another sheet, or wait to finish.")
+                keep(page)
+                write("Put in another sheet, or wait to finish.")
             }
             let blanks = await client.blankPagesSkipped
             write("Done" + (blanks > 0 ? "; \(blanks) blank sheet(s) removed by the scanner" : ""))
@@ -582,6 +646,8 @@ final class ScanModel: ObservableObject {
 
     /// The iX500 over Wi-Fi: colour JPEGs, both sides of every sheet in the feeder, one job.
     private func runIX500(_ client: WiFiScanner, resolution: Int, removeBlanks: Bool) async {
+        guard startBatch() else { return }
+        defer { endBatch() }
         write("Scanning the iX500's feeder: both sides at \(resolution) dpi")
         do {
             // The iX500 drops off Wi-Fi with blank-page removal at 600 dpi (WiFiScanner refuses it).
@@ -679,7 +745,7 @@ final class ScanModel: ObservableObject {
         }
     }
 
-    /// Scans every sheet put in, over USB. Pages are saved to Documents as PNG.
+    /// Scans every sheet put in, over USB. Pages are saved as PNG in a new folder in Documents.
     func usbScan() {
         guard !busy else { return }
         busy = true
@@ -693,6 +759,8 @@ final class ScanModel: ObservableObject {
     }
 
     private func runUSB(mode: USBColorMode, resolution: Int) async {
+        guard startBatch() else { return }
+        defer { endBatch() }
         guard let channel = openUSB() else { return }
         var configuration = USBScanner.Configuration(resolution: resolution, colorMode: mode.mode)
         configuration.onProgress = { [weak self] event in
@@ -710,8 +778,7 @@ final class ScanModel: ObservableObject {
             for try await page in await scanner.scan() {
                 bytes += page.data.count
                 let image = Self.cgImage(page)
-                let name = String(format: "usb-page-%03d.png", page.index + 1)
-                if let image { Self.writePNG(image, resolution: page.resolution, to: URL.documentsDirectory.appending(path: name)) }
+                save(image.flatMap { Self.pngData($0, resolution: page.resolution) }, as: Self.usbName(page))
                 pages.append(ScannedPage(index: page.index, format: "PNG", image: image.map { UIImage(cgImage: $0) },
                                          byteCount: page.data.count))
                 write("USB page \(page.index + 1): \(page.width)×\(page.height) at \(page.resolution) dpi, "
@@ -815,6 +882,7 @@ final class ScanModel: ObservableObject {
         activeUSBScanner = scanner
         defer { activeUSBScanner = nil }
         let name = ix1500Identity.name
+        defer { endBatch() }
         do {
             for try await event in await scanner.standby(scanOnButton: true) {
                 switch event {
@@ -833,18 +901,18 @@ final class ScanModel: ObservableObject {
                     write("USB: Scan on tile " + (profile.map { "\"\($0.name)\"" } ?? "(none named)"))
                 case .scanStarted(let longPage):
                     buttonScanRunning = true
+                    _ = startBatch()
                     write(longPage ? "USB: scanning a long page" : "USB: scanning")
                 case .page(let page):
                     savedPages += 1
                     let image = Self.cgImage(page)
-                    let side = page.side == .back ? "-back" : ""
-                    let file = String(format: "usb-standby-%03d%@.png", savedPages, side)
-                    if let image { Self.writePNG(image, resolution: page.resolution, to: URL.documentsDirectory.appending(path: file)) }
+                    save(image.flatMap { Self.pngData($0, resolution: page.resolution) }, as: Self.usbName(page))
                     pages.append(ScannedPage(index: savedPages - 1, format: "PNG", image: image.map { UIImage(cgImage: $0) },
                                              byteCount: page.data.count))
                     write("USB page \(savedPages): \(page.width)×\(page.height) at \(page.resolution) dpi, \(page.format)")
                 case .scanEnded(let error):
                     buttonScanRunning = false
+                    endBatch()
                     write((error.map { "USB scan ended: \($0)" } ?? "USB scan done") + ". Standing by again.")
                     if UIApplication.shared.applicationState == .background {
                         write("In the background: stopping")
@@ -883,12 +951,18 @@ final class ScanModel: ObservableObject {
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
-    nonisolated static func writePNG(_ image: CGImage, resolution: Int, to url: URL) {
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
-        else { return }
+    nonisolated static func usbName(_ page: USBScanner.Page) -> String {
+        String(format: "usb-page-%03d%@.png", page.index + 1, page.side == .back ? "-back" : "")
+    }
+
+    /// The image as a PNG file, encoded in memory so a failure leaves no file; nil if it cannot be encoded.
+    nonisolated static func pngData(_ image: CGImage, resolution: Int) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+        else { return nil }
         CGImageDestinationAddImage(destination, image, [kCGImagePropertyDPIWidth: resolution,
                                                         kCGImagePropertyDPIHeight: resolution] as CFDictionary)
-        CGImageDestinationFinalize(destination)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
     nonisolated static func describe(_ event: WiFiScanner.Progress) -> String {
