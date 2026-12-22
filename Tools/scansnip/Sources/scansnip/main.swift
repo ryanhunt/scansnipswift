@@ -124,7 +124,8 @@ let usage = """
     Without an address, discover searches the local networks (broadcast) and lists every scanner. The other
     commands use the scanner used last (saved in ~/Library/Application Support/scansnip), found by its MAC
     address, and never another one in its place. With none saved they use the only scanner that answers; if
-    several do, give one's address. power-off --set needs a saved scanner or an address.
+    several do, give one's address. Giving an address saves that scanner; one found by a search alone is not
+    saved. power-off --set needs a saved scanner or an address. An address goes before the options.
     discover --probe-subnet probes each address on the subnet instead of broadcasting.
 
     Each scan saves its pages in a new folder, such as scan-20261222-221500 in the --out directory, so no
@@ -172,6 +173,7 @@ func fail(_ message: String) -> Never {
 
 /// The value after `name`, if given.
 func option(_ name: String, in arguments: [String]) -> String? {
+    precondition(valueOptions.contains(name), "\(name) is missing from valueOptions")
     guard let index = arguments.firstIndex(of: name) else { return nil }
     guard index + 1 < arguments.count else { fail("\(name) needs a value") }
     return arguments[index + 1]
@@ -418,16 +420,16 @@ let verb = arguments.removeFirst()
 if ["help", "--help", "-h"].contains(verb) || arguments.contains("--help") || arguments.contains("-h") { print(usage); exit(0) }
 let givenHost = arguments.first.flatMap { $0.hasPrefix("--") ? nil : $0 }
 if givenHost != nil { arguments.removeFirst() }
-let dumpDirectory = option("--dump", in: arguments).map { URL(fileURLWithPath: $0) }
+/// These read a second word there: the scanner's address, or `usb rename`'s new name.
+let readsSecondWord = ["ix1500", "ix2500"].contains(verb) || (verb == "usb" && givenHost == "rename")
+if let stray = strayWords(in: arguments, readsFirst: readsSecondWord).first {
+    fail("\"\(stray)\" belongs to no option, and nothing was done. "
+         + "A scanner's address or a name goes before the options, right after the command")
+}
 
 let tracing = arguments.contains("--trace")
-/// Where --trace saves raw replies: a new folder each run.
-let dumpFolder: BatchFolder? = if tracing, let dumpDirectory {
-    try? BatchFolder.create(in: dumpDirectory, prefix: "dump")
-} else {
-    nil
-}
-if tracing, dumpDirectory != nil, dumpFolder == nil { fail("--dump: cannot make a folder there") }
+/// Where --trace saves raw replies: a new folder each run, made with its first file.
+let dumpFolder = option("--dump", in: arguments).map { DumpFolder(directory: URL(fileURLWithPath: $0)) }
 /// Scan information in saved pages: off unless asked for; the serial number only with its own flag.
 let writesMetadata = arguments.contains("--metadata")
 let writesSerial = arguments.contains("--metadata-serial")
@@ -450,7 +452,13 @@ func readDeviceCode() -> String {
 
 @MainActor func makeTransport(_ host: String) -> any VENSTransport {
     let network = NetworkTransport(host: host)
-    return tracing ? TracingTransport(base: network, dumpFolder: dumpFolder) : network
+    guard tracing else { return network }
+    do {
+        try dumpFolder?.check()
+    } catch {
+        fail("--dump: cannot make a folder there")
+    }
+    return TracingTransport(base: network, dumpFolder: dumpFolder)
 }
 
 /// The scanner used last, kept on this Mac only (its name holds the serial number).
@@ -463,11 +471,13 @@ let savedScanner = SavedScanner(file: URL.applicationSupportDirectory.appending(
     return try await savedOrOnlyScanner(savedScanner.read(), wiFiProtocols: wiFiProtocols, changesSettings: changesSettings)
 }
 
-/// Saves the scanner for commands without an address. Call it once the command has taken the scanner, so one it refuses
-/// does not replace the scanner in use.
-func remember(_ scanner: DiscoveredScanner) {
+/// Saves the scanner for commands without an address, if its address was given or it is the saved one, found again. Call
+/// it once the command has taken the scanner and its options, so one it refuses does not replace the scanner in use.
+@MainActor func remember(_ scanner: DiscoveredScanner) {
     do {
-        try savedScanner.save(scanner)
+        if try !savedScanner.save(scanner, givenByAddress: givenHost != nil) {
+            print("no scanner is saved: to use this one from now on, give its address once (scansnip \(verb) \(scanner.host))")
+        }
     } catch {
         print("could not save this scanner for next time: \(error.localizedDescription)")
     }
@@ -1050,23 +1060,36 @@ do {
             print("stopped: \(count) page\(count == 1 ? "" : "s") saved")
             break
         }
-        do {
+        // A task, so Ctrl-C can cancel it; the library then ejects what it picked and ends the job before the tool exits.
+        // Stopping the process instead can leave the scanner mid-page, answering nothing.
+        let scanTask = Task { () throws -> Int in
             let batch = try BatchFolder.create(in: out)
             defer { batch.removeIfEmpty() }
+            var pages = 0
             for try await page in await scanner.scan() {
                 let provenance = writesMetadata
                     ? ScanProvenance(page: page, info: info, model: usbModel, software: softwareName) : nil
                 let name = pageName(page)
                 let file = try batch.save(fileData(page, name: name, provenance: provenance), as: name)
+                pages += 1
                 print("saved \(file.relativePath): \(page.width) x \(page.height) at \(page.resolution) dpi, \(page.format)"
                       + ", sheet \(page.sheet + 1) \(page.side == .back ? "back" : "front")")
             }
-        } catch {
-            await scanner.waitUntilIdle()
-            await channel.close()
-            throw error
+            return pages
         }
+        signal(SIGINT, SIG_IGN)
+        let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        interrupt.setEventHandler {
+            print("stopping: ending the job")
+            scanTask.cancel()
+        }
+        interrupt.resume()
+        let result = await scanTask.result
+        await scanner.waitUntilIdle()
+        interrupt.cancel()
         await channel.close()
+        let count = try result.get()
+        if scanTask.isCancelled { print("stopped: \(count) page\(count == 1 ? "" : "s") saved") }
 
     case "decode-usb":
         guard let path = givenHost else { fail("decode-usb needs a capture file") }
@@ -1104,21 +1127,20 @@ do {
             }
             break
         }
-        remember(scanner)
         if scanner.wiFiProtocol == .ssnr {
             let info = try await IX1500Scanner(transport: makeTransport(scanner.host)).readInfo()
             printInfo(info)
-            break
+        } else {
+            let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
+                                     configuration: wifiConfiguration())
+            printInfo(try await client.readInfo())
         }
-        let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
-                                 configuration: wifiConfiguration())
-        printInfo(try await client.readInfo())
+        remember(scanner)
 
     case "power-off":
         let scanner = try await chosenScanner(changesSettings: arguments.contains("--set"))
         print(describe(scanner))
         refuseIX1500(scanner, "power-off (the iX1500 closed the connection on the iX500's E6 read)")
-        remember(scanner)
         let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
                                  configuration: wifiConfiguration())
         func shown(_ value: VENS.PowerOff) -> String {
@@ -1135,6 +1157,7 @@ do {
         } else {
             print("power-off: \(shown(try await client.readPowerOff()))")
         }
+        remember(scanner)
 
     case "listen":
         let directory = URL(fileURLWithPath: option("--out", in: arguments) ?? ".")
@@ -1146,10 +1169,10 @@ do {
         let scanner = try await chosenScanner()
         print(describe(scanner))
         refuseIX1500(scanner, "listen; use scansnip ix1500 listen <address> --identity <file>")
-        remember(scanner)
         let settings = scanOnButton ? scanSettings(for: scanner) : nil
         let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
                                  configuration: wifiConfiguration())
+        remember(scanner)
         let events = await client.standby(scanOnButton: settings, noticePort: port,
                                           listensForStartupNotice: !arguments.contains("--no-startup-port"))
         let start = Date()
@@ -1216,7 +1239,6 @@ do {
         let scanner = try await chosenScanner([.vens, .ssnr])
         print(describe(scanner))
         if scanner.wiFiProtocol == .iX2500 { fail("iX2500 Wi-Fi ownership is unknown. Use info for device details.") }
-        remember(scanner)
         if scanner.wiFiProtocol == .ssnr {
             let identity = option("--identity", in: arguments).map { path -> IX1500Scanner.Identity in
                 guard let data = FileManager.default.contents(atPath: path),
@@ -1230,6 +1252,7 @@ do {
                 IX1500Scanner(transport: transport, configuration: .init(identity: $0, profiles: []))
             } ?? IX1500Scanner(transport: transport)
             let status = try await client.readStatus()
+            remember(scanner)
             print("panel: \(status.panel); feeder \(status.hopperHasPaper.map { $0 ? "holds paper" : "empty" } ?? "unknown")")
             if status.panel == .scanButtonClient {
                 print("held by a one-button client (as the ScanSnap iOS app): Scan goes to it"
@@ -1247,7 +1270,9 @@ do {
         }
         let client = WiFiScanner(transport: makeTransport(scanner.host), scanner: scanner,
                                  configuration: wifiConfiguration())
-        switch try await client.owner() {
+        let owner = try await client.owner()
+        remember(scanner)
+        switch owner {
         case .nobody:
             print("held by: nobody (registered and released); a Scan-button press reaches no app until one stands by")
         case .computerOnUSB:
@@ -1285,10 +1310,10 @@ do {
         let scanner = try await chosenScanner()
         print(describe(scanner))
         refuseIX1500(scanner, "scan; use scansnip ix1500 scan <address> for a mobile scan")
-        remember(scanner)
         let settings = scanSettings(for: scanner)
         let transport = makeTransport(scanner.host)
         let client = WiFiScanner(transport: transport, scanner: scanner, configuration: wifiConfiguration())
+        remember(scanner)
         // Firmware for --metadata, read as `scansnip info` does (its own session, released before the scan).
         let info = writesMetadata ? try? await client.readInfo() : nil
         if writesMetadata, writesSerial, scanner.announcement.serialNumber == nil {
@@ -1545,6 +1570,8 @@ do {
     fail("another client took the scanner (\(who)); this one no longer holds it")
 } catch let error as ScannerError {
     fail("\(error)")
+} catch let error as BatchFolder.SaveError {
+    fail("\(error). The scan stopped there: no later page was saved")
 } catch {
     fail("\(error)")
 }

@@ -494,7 +494,7 @@ public actor WiFiScanner {
         /// A notice from an address other than the scanner's, once, and not acted on. Either another scanner
         /// (the lid-opened notice is broadcast), or this one with a new address: a scanner turned off and on can
         /// get a new DHCP lease, and its notices then never reach this standby. If it is this scanner, stop
-        /// standing by and find it again (`ScannerDiscovery.locate` with its remembered name).
+        /// standing by and find it again (`ScannerDiscovery.locateSelected` with its saved record).
         case noticeFromAnotherAddress(VENS.Notice, sender: [UInt8])
         /// The 32-byte hardware status (`C2`), read straight after a Scan-button notice, before any scan.
         case hardwareStatus([UInt8])

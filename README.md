@@ -9,6 +9,12 @@ one image for each scanned side. They can also read scanner information and add 
 
 ## Status
 
+[Version **0.5.14**](https://github.com/ryanhunt/scansnipswift/releases/tag/0.5.14)
+adds `ScannerDiscovery.locateSelected`. It finds the scanner that the user chose by its MAC address.
+It never takes a different scanner. An app that saved its scanner with an earlier version must
+[ask the user to choose it again](#scan-over-wi-fi-with-an-ix100-or-ix500) one time. The `scansnip`
+tool and the demo app now put each scan in a new folder.
+
 [Version **0.5.13**](https://github.com/ryanhunt/scansnipswift/releases/tag/0.5.13)
 makes the iX1500 wait for a busy panel again over Wi-Fi. `standby()` reports `.waitingForPanel`,
 and `scan(onPage:)` throws `ScannerError.panelBusy`. Since 0.5.12 an app can leave the startup-notice
@@ -135,38 +141,41 @@ GitHub issue. Keep serial numbers, addresses, passwords, logs and scans private.
 
 ## Install
 
-To use version 0.5.13 and later fixes in the 0.5 series, add the package to `Package.swift`.
+To use version 0.5.14 and later versions in the 0.5 series, add the package to `Package.swift`.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.13")),
+    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.14")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "ScanSnipScanner", package: "scansnipswift")]),
 ]
 ```
 
-Use `.upToNextMinor`. It gets 0.5 fixes only. A plain `from:` also gets 0.6, which can change the API.
+Use `.upToNextMinor`. It gets 0.5 versions only: fixes and small additions. An addition can be a new
+`ScannerError` case, so put a `default` in a `switch` over the errors. A plain `from:` also gets 0.6,
+which can change the API.
 
 ## Quick start
 
 ### Scan over Wi-Fi with an iX100 or iX500
 
-Save a random client MAC address once with `WiFiScanner.Configuration.randomClientMAC()`.
-Use that value for `savedClientMAC`. Set `savedScanner` to `nil` on the first search.
-The first search takes a scanner that answers. After that, `locateSelected` finds the saved
-scanner only. It never takes a different one.
-This example assumes that discovery finds an iX100 or iX500.
+First, list the scanners. Let the user choose one, and save it.
 
 ```swift
 import ScanSnipScanner
 
-let scanner = if let savedScanner {
-    try await ScannerDiscovery.locateSelected(savedScanner)
-} else {
-    try await ScannerDiscovery.locate(remembered: nil)
-}
-savedScanner = scanner.remembered
+let found = try await BroadcastBrowser().browse()
+let usable = found.filter { $0.isUsable(with: [.vens]) }   // the iX100 and iX500
+savedScanner = askTheUser(toChooseFrom: usable).remembered
+```
+
+After that, `locateSelected` finds the saved scanner. It never takes a different one. Save a random
+client MAC address once with `WiFiScanner.Configuration.randomClientMAC()`, and use it for `savedClientMAC`.
+
+```swift
+let scanner = try await ScannerDiscovery.locateSelected(savedScanner)
+savedScanner = scanner.remembered   // its address can change
 let client = WiFiScanner(transport: NetworkTransport(host: scanner.host), scanner: scanner,
                          configuration: .init(clientMAC: savedClientMAC))
 let pages = scanner.model == .iX500
@@ -177,6 +186,12 @@ for try await page in pages {
 }
 await client.waitUntilIdle()
 ```
+
+Two errors need the user:
+
+- `selectedScannerNotFound`: the saved scanner did not answer. Ask the user to turn it on or to choose again.
+- `selectionUnverified`: the saved record has no MAC address. Version 0.5.13 and earlier did not save one.
+  Ask the user to choose again.
 
 On iOS, add `NSLocalNetworkUsageDescription` to `Info.plist`. The iX1500 and iX2500 use
 different Wi-Fi clients. See the [setup guide](docs/SETUP.md).

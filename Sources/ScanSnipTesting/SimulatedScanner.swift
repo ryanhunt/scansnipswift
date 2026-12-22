@@ -58,6 +58,8 @@ public actor SimulatedScanner {
     var pairedHostIDs: [[UInt8]] = []
     /// Does not answer discovery (switched off, or not at this address).
     var silent = false
+    private var macAddress: [UInt8] = [0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE]
+    private var ipAddress: [UInt8] = [192, 0, 2, 20]
     /// Sheets the user will put in, one after another.
     var sheets: [[UInt8]] = []
     /// Slips fed beside a sheet, by the sheet's position in `sheets`: the feed takes both, and the scanner holds
@@ -158,7 +160,18 @@ public actor SimulatedScanner {
         self.serial = serial
     }
 
-    func setSilent(_ silent: Bool) {
+    /// Its Wi-Fi MAC address, which `ScannerIdentity` holds. Give each of several scanners its own.
+    public func setMACAddress(_ mac: [UInt8]) {
+        macAddress = mac
+    }
+
+    /// The IPv4 address it announces and sends notices from. Give each of several scanners its own.
+    public func setIPAddress(_ ip: [UInt8]) {
+        ipAddress = ip
+    }
+
+    /// Answers no discovery probe, as when it is off or on another network.
+    public func setSilent(_ silent: Bool) {
         self.silent = silent
     }
 
@@ -556,14 +569,14 @@ public actor SimulatedScanner {
 
     /// Sends a notice three times, as the scanner does: the Scan button and lid closed to the registered host's
     /// notification port, lid opened to the start-up port.
-    /// `reason` is byte 17, which only event `0x11` uses.
-    public func sendNotice(_ event: UInt32, from sender: [UInt8] = [192, 0, 2, 20], reason: UInt8 = 0) {
+    /// `reason` is byte 17, which only event `0x11` uses. `sender` is the scanner's own address unless given.
+    public func sendNotice(_ event: UInt32, from sender: [UInt8]? = nil, reason: UInt8 = 0) {
         noticeCounter &+= 1
         let port = event == 0x21 ? VENS.startupNoticePort : notificationPort
         guard let port, let listener = noticeListeners[port] else { return }
         var notice = VENS.bigEndian(UInt32(48)) + VENS.magic + VENS.bigEndian(event) + [0, 0, 0, 0, noticeCounter, reason]
         notice += [UInt8](repeating: 0, count: 48 - notice.count)
-        for _ in 0..<3 { listener.queue.push(notice + sender) }
+        for _ in 0..<3 { listener.queue.push(notice + (sender ?? ipAddress)) }
     }
 
     /// Another client takes the scanner from the registered host, which gets event `0x11` with `reason` (`01` for a
@@ -611,8 +624,8 @@ public actor SimulatedScanner {
         var reply = [UInt8](repeating: 0, count: 132)
         reply.replaceSubrange(0..<4, with: VENS.magic)
         reply.replaceSubrange(8..<12, with: [0, 6, 0, 0x30])
-        reply.replaceSubrange(16..<20, with: [192, 0, 2, 20])
-        reply.replaceSubrange(28..<34, with: [0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE])
+        reply.replaceSubrange(16..<20, with: ipAddress)
+        reply.replaceSubrange(28..<34, with: macAddress)
         reply[39] = registeredMAC != nil ? holderStatus : heldOverUSB ? 2 : 1
         reply.replaceSubrange(120..<124, with: holderIP)
         let name = Array("\(model.split(separator: " ").last ?? "")-\(serial)".utf8)

@@ -20,8 +20,8 @@ jobs:
         run: swift --version && xcodebuild -version
       - name: Build and test (macOS)
         run: swift test
-      - name: Build the scansnip tool (macOS)
-        run: swift build --package-path Tools/scansnip
+      - name: Build and test the scansnip tool (macOS)
+        run: swift build --package-path Tools/scansnip && swift test --package-path Tools/scansnip
       - name: Build (iOS Simulator)
         run: xcodebuild -scheme ScanSnip-Package -destination 'generic/platform=iOS Simulator' build
       - name: Build the iPad USB driver (DriverKit, unsigned)

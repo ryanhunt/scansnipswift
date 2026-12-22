@@ -135,9 +135,11 @@ public enum ScannerDiscovery {
     ///
     /// It tries the saved address first (for up to `addressTimeout`), then searches the local networks and stops as
     /// soon as the scanner answers. Nothing is registered, fed or written.
-    /// - Throws: `ScannerError.selectionUnverified`, before sending anything, for a record without an identity: ask the
-    ///   user to choose the scanner again. `ScannerError.selectedScannerNotFound` when it did not answer, answered in a
-    ///   dialect not in `wiFiProtocols`, or only other scanners answered.
+    /// - Throws: Before sending anything, `ScannerError.selectionUnverified` for a record without an identity (ask the
+    ///   user to choose the scanner again) and `ScannerError.unsupportedModel` for a saved model that is driven in none of
+    ///   `wiFiProtocols` (an iX1500 needs `.ssnr`). `ScannerError.selectedScannerNotFound` when it did not answer or only
+    ///   other scanners did; a refused local-network permission can look the same. `ScannerError.network` when there is no
+    ///   network to search or the search's socket fails, and `CancellationError` when the task is cancelled.
     public static func locateSelected(
         _ selected: RememberedScanner, addressTimeout: Duration = .seconds(4), browseTimeout: Duration = .seconds(6),
         wiFiProtocols: Set<ScanSnapModel.WiFiProtocol> = [.vens],
@@ -145,6 +147,10 @@ public enum ScannerDiscovery {
         browser: any ScannerBrowser = BroadcastBrowser()
     ) async throws -> DiscoveredScanner {
         guard let identity = selected.identity else { throw ScannerError.selectionUnverified }
+        // Whatever that scanner answered could not be used, so searching would end in a wrong "not found".
+        guard let dialect = identity.model.wiFi, wiFiProtocols.contains(dialect) else {
+            throw ScannerError.unsupportedModel(identity.model.name)
+        }
         let matches: @Sendable (DiscoveredScanner) -> Bool = {
             identity.matches($0.announcement) && $0.isUsable(with: wiFiProtocols)
         }

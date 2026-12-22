@@ -32,7 +32,7 @@ struct ContentView: View {
         NavigationStack {
             Form {
                 Section("Scanner") {
-                    TextField("IP address (blank to search)", text: $model.host)
+                    TextField(model.addressPrompt, text: $model.host)
                         .keyboardType(.decimalPad)
                         .textContentType(.none)
                         .autocorrectionDisabled()
@@ -58,6 +58,9 @@ struct ContentView: View {
                         Button("Search the network") { model.search() }
                         Button("Scanner info") { model.readInfo() }
                         Button("Who has the scanner?") { model.checkOwner() }
+                        if model.saved != .missing {
+                            Button("Forget the saved scanner", role: .destructive) { model.forgetScanner() }
+                        }
                     }
                 }
                 if model.hasUSBDriver {

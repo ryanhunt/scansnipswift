@@ -34,6 +34,46 @@ import ScanSnipTesting  // not @testable: only what an app's tests can use
         }
     }
 
+    /// What a search finds: whichever of these simulated scanners answer.
+    struct Network: ScannerBrowser {
+        let scanners: [SimulatedScanner]
+        /// How long each may take to answer: short only where one is silent.
+        let wait: Duration
+        func browse(timeout: Duration, stopWhen: @escaping @Sendable (DiscoveredScanner) -> Bool) async throws
+            -> [DiscoveredScanner] {
+            var found: [DiscoveredScanner] = []
+            for scanner in scanners {
+                guard let answer = try? await ScannerDiscovery.find(using: scanner.transport, timeout: wait,
+                                                                    interval: .milliseconds(50)) else { continue }
+                found.append(answer)
+                if stopWhen(answer) { break }
+            }
+            return found
+        }
+    }
+
+    /// An app's tests can check that it never takes another scanner in place of the one its user chose.
+    @Test func twoScannersOfOneModelAreToldApart() async throws {
+        let mine = SimulatedScanner(), other = SimulatedScanner()
+        await other.setMACAddress([0x02, 0x53, 0x53, 0, 0, 0x02])
+        await other.setIPAddress([192, 0, 2, 21])
+        let saved = try await ScannerDiscovery.find(using: mine.transport, timeout: .seconds(10),
+                                                    interval: .milliseconds(50)).remembered
+        await mine.setIPAddress([192, 0, 2, 22])  // it moved, and the other one now has its address
+        await other.setIPAddress([192, 0, 2, 20])
+        func locate(wait: Duration) async throws -> DiscoveredScanner {
+            try await ScannerDiscovery.locateSelected(saved, addressTimeout: .seconds(10),
+                                                      transport: { _ in other.transport },
+                                                      browser: Network(scanners: [other, mine], wait: wait))
+        }
+        let found = try await locate(wait: .seconds(10))
+        #expect(found.host == "192.0.2.22")
+        #expect(found.remembered.identity == saved.identity)
+        await mine.setSilent(true)
+        await #expect(throws: ScannerError.selectedScannerNotFound) { try await locate(wait: .milliseconds(200)) }
+        #expect(await other.events.isEmpty)
+    }
+
     /// An app's tests can check which notice ports its standby binds, and what a restart of the scanner does.
     @Test func standbyWithoutTheStartupPortBindsOnePortAndMissesTheLid() async throws {
         let scanner = SimulatedScanner()

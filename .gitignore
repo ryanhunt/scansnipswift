@@ -16,10 +16,14 @@ xcuserdata/
 *.tif
 *.tiff
 *.heic
+*.png
 *.pcap
 *.pcapng
 scans/
 captures/
+# The folders scansnip makes for each scan and each --dump
+scan-[0-9]*/
+dump-[0-9]*/
 
 # Private notes
 NOTES.local.md

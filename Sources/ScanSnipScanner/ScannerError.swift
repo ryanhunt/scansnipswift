@@ -17,7 +17,8 @@ public enum ScannerError: Error, Sendable, Equatable {
     /// The saved record has no identity (`RememberedScanner.identity`), so no scanner can be matched to it for certain
     /// and nothing was contacted. Ask the user to choose the scanner again.
     case selectionUnverified
-    /// The scanner is not a model this client can scan with yet (the announced model is given).
+    /// The scanner is not a model this client can scan with yet (the announced model is given), or a saved one is of a
+    /// model that is driven in none of the dialects asked for (`ScannerDiscovery.locateSelected`; its name is given).
     case unsupportedModel(String)
     /// No password was given and none can be derived from the scanner's name.
     case passwordRequired

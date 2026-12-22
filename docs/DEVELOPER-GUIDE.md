@@ -109,7 +109,7 @@ Keep raw responses private. See [protocol details and limits](PROTOCOL-iX2500-Wi
 | Product | What it does |
 |---|---|
 | `ScanSnipProtocol` | Wire formats only, no I/O: the Wi-Fi protocol of the iX500 and iX100 (`VENS`: discovery, notices, registration, the SCSI tunnel, scan parameters for each model), the iX1500's `ssNR` dialect (`SSNR`: framing, registration and pairing, the touch panel's users and profiles as JSON), SCSI sense data, and the model table (`ScanSnapModel`). |
-| `ScanSnipScanner` | Talks to a scanner over Wi-Fi: `ScannerDiscovery.locate` finds it (remembered address, then a broadcast search), `WiFiScanner` scans pages from the iX100 and the iX500, stands by for the Scan button, says who holds the scanner, and reads or sets the iX500's automatic power-off. `IX1500Scanner` is the iX1500's client: its own panel user and tiles, Scan from those tiles or from one Scan button as the iOS app does, firmware and page counts, and who is chosen on the panel. `IX2500Scanner` implements experimental HTTPS scanning. Discovery finds these models and their variants, and `DiscoveredScanner.wiFiProtocol` says which client to use. |
+| `ScanSnipScanner` | Talks to a scanner over Wi-Fi: `BroadcastBrowser` lists the scanners on the network, `ScannerDiscovery.locateSelected` finds the one the user chose (saved address, then a broadcast search), `WiFiScanner` scans pages from the iX100 and the iX500, stands by for the Scan button, says who holds the scanner, and reads or sets the iX500's automatic power-off. `IX1500Scanner` is the iX1500's client: its own panel user and tiles, Scan from those tiles or from one Scan button as the iOS app does, firmware and page counts, and who is chosen on the panel. `IX2500Scanner` implements experimental HTTPS scanning. Discovery finds these models and their variants, and `DiscoveredScanner.wiFiProtocol` says which client to use. |
 | `ScanSnipUSB` | Talks to a scanner over USB: on macOS `USBChannel.open()` opens it with Apple's IOUSBHost (`IOUSBHostChannel`) or, in the App Sandbox, IOKit's IOUSBLib (`IOUSBLibChannel`), no driver, no libusb; `DriverKitChannel` through the ScanSnip driver extension (iPadOS, M-series iPads), `USBScanner` scans pages in colour, grey (the scanner's own) or black and white (made from grey on the device), and reads the scanner's limits (`readInfo().limits`: resolutions, largest page, colour modes) and, on the iX500 and iX1500, its page counters (`readInfo().pageCount`: total sheets and the roller set, from `READ COUNT` as ScanSnap Home reads them; the iX100 is not asked). On the iX500 it scans both sides of each sheet as ScanSnap Home does, colour pages as the scanner's own JPEGs. It stands by for the Scan button (`standby(scanOnButton:)`, reading the hardware status as ScanSnap Home does; a 3 s hold scans an iX500 as a long page). On the iX1500 it drives the touch panel as ScanSnap Home does over USB: its panel user, that user's tiles, and Scan from them (`Configuration.panelUser`). It also does the scanner's setup over USB: reading the Wi-Fi settings, joining a network, DHCP or a fixed address, pairing, automatic power-off. |
 | `ScanSnipMetadata` | Optional: `ScanProvenance` writes where and how a page was scanned (scanner, firmware, date and time, resolution, size, colour, side) into JPEG, PNG and TIFF pages without re-encoding them, and into a `PDFDocument` the app made. |
 | `ScanSnipTesting` | For an app's test target, not the app: in-memory scanners that speak the Wi-Fi protocols. `SimulatedScanner` is an iX100, or an iX500 after `setModel("ScanSnap iX500")`: find it with `ScannerDiscovery.find(using: scanner.transport, ...)`, give `WiFiScanner` that transport, load sheets (`loadSheet`, `setDuplexSheets`), stand by and call `pressScanButton(held:)`; `events`, `heartbeats` and `registeredMAC` say what the client did. `FakeIX1500` is a transport for `IX1500Scanner`: in `.scanButton` mode a Scan notice (`FakeIX1500.scanNotice`), sheets and the hardware status; for a panel user the profile list, a user chosen on the panel later (`choose(_:profileList:)`) and the lists written (`profileWrites`); and what the client sent (`sheetsFed`, `dataOut`). Both follow the protocol notes and the hardware runs, not every firmware; there is no USB fake. |
@@ -128,18 +128,21 @@ For other models, see [the iX1500](#the-ix1500) or [experimental iX2500 Wi-Fi](#
 import ScanSnipProtocol
 import ScanSnipScanner
 
-// The scanner used last (saved below) and no other; on the first run, whatever answers a search of the local network.
-let scanner = if let savedScanner {
-    try await ScannerDiscovery.locateSelected(savedScanner)
-} else {
-    try await ScannerDiscovery.locate(remembered: nil)
-}
-savedScanner = scanner.remembered                                // address, name and identity; keep it on the device
+// Once, and whenever the user wants another scanner: list those this client can drive, and save the one chosen.
+let found = try await BroadcastBrowser().browse()
+let chosen = askTheUser(toChooseFrom: found.filter { $0.isUsable(with: [.vens]) })
+savedScanner = chosen.remembered                                 // address, name and identity; keep it on the device
+
+// Before each scan: that scanner, and no other.
+let scanner = try await ScannerDiscovery.locateSelected(savedScanner)
+savedScanner = scanner.remembered                                // its address can change
 let transport = NetworkTransport(host: scanner.host)
 let client = WiFiScanner(transport: transport, scanner: scanner,
                          configuration: .init(clientMAC: savedClientMAC))  // randomClientMAC() once, then keep it
+// `folder`: a new one for each scan. Page numbers start at 0 again, so a second scan would replace the first one's files.
 for try await page in await client.scan(.init(colorMode: .automatic)) {
-    try page.data.write(to: folder.appendingPathComponent("page-\(page.index).\(page.format == .tiff ? "tif" : "jpg")"))
+    try page.data.write(to: folder.appendingPathComponent("page-\(page.index).\(page.format == .tiff ? "tif" : "jpg")"),
+                        options: .withoutOverwriting)
 }
 print("blank sheets skipped:", await client.blankPagesSkipped)
 
@@ -162,18 +165,26 @@ standby and settings change:
 
 - `ScannerError.selectedScannerNotFound`: that scanner did not answer. Others may have, and none was used. Ask the user
   to turn it on, or to choose another scanner.
-- `ScannerError.selectionUnverified`: the record has no identity, because an earlier version saved it or the scanner's
-  reply gave no MAC address. Nothing was contacted. Ask the user to choose the scanner again.
+- `ScannerError.selectionUnverified`: the record has no identity, because version 0.5.13 or earlier saved it. Nothing was
+  contacted. Ask the user to choose the scanner again; do not take the first one a search finds, which may be another.
+- `ScannerError.unsupportedModel`: the saved model is driven in none of the `wiFiProtocols` given. Nothing was contacted.
+  Pass `[.vens, .ssnr]` if the app also drives the iX1500 (`IX1500Scanner`).
+- `ScannerError.network`: there is no network to search. A refused local-network permission shows up here or as
+  `selectedScannerNotFound`.
+
+A new record has no identity (`remembered.identity` is nil) only when the scanner's reply gave no MAC address. Every
+checked model gives one. For a scanner that does not, `locateSelected` cannot work: have the user type its address, and
+use `ScannerDiscovery.find(using:)` with that.
 
 The MAC address picks a scanner out and does not authenticate it: another device can claim any address. Keep the
 record on the device and out of logs.
 
 `locate(remembered:)` treats the remembered scanner as a preference. It looks for the remembered name, and when that
-scanner is not there **it returns another one**. Use it for the first search only. To list every scanner, call
+scanner is not there **it returns another one**. Use it only where any scanner will do. To list every scanner, call
 `BroadcastBrowser().browse()`, and pick from those where `isUsable(with:)` is true; for an address the user typed,
 `ScannerDiscovery.find(using:)`. Searching
-broadcasts the discovery probe with BSD sockets; where a broadcast is refused it probes each address on the
-subnet instead. An iPhone on iOS 27.2.1 broadcast without the multicast entitlement (development build).
+broadcasts the discovery probe with BSD sockets; where a broadcast is refused, or no scanner at all answers two rounds
+of it, it probes each address on the subnet instead. An iPhone on iOS 27.2.1 broadcast without the multicast entitlement (development build).
 
 To see why a search found nothing, pass a browser with `onReport`, for example `locate(remembered:browser:
 BroadcastBrowser(onReport: { log.info("\($0, privacy: .public)") }))`. Each browse then reports a `BrowseReport`
@@ -467,6 +478,7 @@ For a dedicated saved user, the scanner keeps only the chosen user's tiles. The 
 example adds a user once with the owner's consent. Keep that identity for subsequent runs.
 
 ```swift
+// `savedScanner`: the one the user chose from `BroadcastBrowser().browse()`, as in "Usage" above.
 let scanner = try await ScannerDiscovery.locateSelected(savedScanner, wiFiProtocols: [.vens, .ssnr])
 guard scanner.wiFiProtocol == .ssnr else { /* an iX500 or iX100: use WiFiScanner */ return }
 let transport = NetworkTransport(host: scanner.host)
@@ -480,9 +492,18 @@ let identity = IX1500Scanner.Identity.generate(name: "My App", colorID: 8)
 let tile = SSNR.PanelProfile(id: myTileID, name: "My App", iconID: 78)   // 66 to 91 are the letters A to Z
 let client = IX1500Scanner(transport: transport, configuration: .init(identity: identity, profiles: [tile]))
 _ = try await client.addUser()
-// Then: choose the user on the panel; Scan on its tile scans here.
+// Then: choose the user on the panel; Scan on its tile scans here. Each scan needs a folder of its own, since page
+// numbers start at 0 again.
+var folder = scans
 for try await event in await client.standby() {
-    if case .page(let page) = event { try page.data.write(to: folder.appendingPathComponent("page-\(page.index).jpg")) }
+    switch event {
+    case .scanStarted:
+        folder = scans.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    case .page(let page):
+        try page.data.write(to: folder.appendingPathComponent("page-\(page.index).jpg"), options: .withoutOverwriting)
+    default: break
+    }
 }
 ```
 
@@ -862,7 +883,7 @@ once and does not check it, so a fixed address outside its network's subnet leav
 USB sets it back: this refuses one unless `allowingOtherSubnet` is set, and refuses a malformed address, netmask or
 gateway either way. On an iX500 (2026-12-03) its own leased address made fixed, a move to another fixed address
 (answering there about 20 s later), DHCP again, and a refused address outside the subnet all behaved so. A scanner
-moved to a new address is found again by `ScannerDiscovery.locate`, which searches when the remembered address does
+moved to a new address is found again by `ScannerDiscovery.locateSelected`, which searches when the saved address does
 not answer.
 
 **Automatic power-off.** `readPowerOff()` and `setPowerOff(_:)` read and set the iX500's power-off time, over Wi-Fi
@@ -970,11 +991,13 @@ replaced, and with `listen` each press of the Scan button gets its own folder. T
 script that read fixed names such as `usb-page-1.jpg` has to read them from there.
 
 Given no address, a command uses the scanner used last, found by its MAC address, and stops with an error when that one
-does not answer. With none saved it uses the only scanner that answers. A record from an earlier version has no MAC
-address: give the scanner's address once to save it again. `power-off --set` needs a saved scanner or an address.
+does not answer. Giving an address saves that scanner. With none saved a command uses the only scanner that answers, and
+does not save it, since nobody chose it. A record from an earlier version has no MAC address: give the scanner's address
+once to save it again. `power-off --set` needs a saved scanner or an address. An address goes right after the command,
+before the options; anywhere else the tool stops rather than use another scanner.
 
-`swift test --package-path Tools/scansnip` tests the saved scanner and the batch folders. The demo app compiles the same
-`BatchFolder.swift`.
+`swift test --package-path Tools/scansnip` tests the saved scanner, the batch folders and the words on the command line.
+The demo app compiles the same `BatchFolder.swift` and `SavedScanner.swift`.
 
 `Examples/ScanSnipDemo` is a small SwiftUI app on `ScanSnipScanner` for iPhone and iPad. Generate its project
 with [XcodeGen](https://github.com/yonaskolb/XcodeGen), and to run it on a device put your team and bundle ID

@@ -29,6 +29,9 @@ let package = Package(
                 .product(name: "ScanSnipMetadata", package: "scansnipswift"),
             ]
         ),
-        .testTarget(name: "ScansnipSupportTests", dependencies: ["ScansnipSupport"]),
+        .testTarget(
+            name: "ScansnipSupportTests",
+            dependencies: ["ScansnipSupport", .product(name: "ScanSnipMetadata", package: "scansnipswift")]
+        ),
     ]
 )
