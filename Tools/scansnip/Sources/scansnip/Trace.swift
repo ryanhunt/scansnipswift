@@ -4,13 +4,38 @@ import ScanSnipScanner
 import ScanSnipUSB
 import ScansnipSupport
 
+/// `--dump`: a folder for this run's raw replies, made when the first one is saved.
+final class DumpFolder: @unchecked Sendable {
+    private let directory: URL
+    private let lock = NSLock()
+    private var folder: BatchFolder?
+
+    init(directory: URL) {
+        self.directory = directory
+    }
+
+    /// Throws if no folder can be made there, so that shows before a sheet is fed.
+    func check() throws {
+        try BatchFolder.check(directory)
+    }
+
+    func save(_ data: Data, as name: String) throws -> URL {
+        let folder = try lock.withLock {
+            let folder = try self.folder ?? BatchFolder.create(in: directory, prefix: "dump")
+            self.folder = folder
+            return folder
+        }
+        return try folder.save(data, as: name)
+    }
+}
+
 /// Wraps a transport and prints every frame's shape: commands, reply sizes, statuses and the first data bytes.
 /// Registration bodies (which carry the encoded password) and image data are not printed. With a dump folder,
 /// image reads and control replies' JSON (without ScanSnap Cloud details) are saved there.
 struct TracingTransport: VENSTransport {
     let base: any VENSTransport
     /// Where to save the data of each large scan-channel reply (image reads), if anywhere.
-    let dumpFolder: BatchFolder?
+    let dumpFolder: DumpFolder?
     let start = Date()
 
     func connect(port: UInt16) async throws -> any VENSStream {
@@ -38,12 +63,12 @@ final class TracingStream: VENSStream, @unchecked Sendable {
     let base: any VENSStream
     let port: UInt16
     let start: Date
-    let dumpFolder: BatchFolder?
+    let dumpFolder: DumpFolder?
     private let lock = NSLock()
     private var pendingHead: [UInt8]?
     private static let counter = Counter()
 
-    init(base: any VENSStream, port: UInt16, start: Date, dumpFolder: BatchFolder?) {
+    init(base: any VENSStream, port: UInt16, start: Date, dumpFolder: DumpFolder?) {
         self.base = base
         self.port = port
         self.start = start

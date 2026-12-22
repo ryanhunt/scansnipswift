@@ -11,6 +11,29 @@ public struct SavedScanner: Sendable {
         case missing
         case unreadable
         case scanner(RememberedScanner)
+
+        /// What stored bytes say; nil when nothing is stored.
+        public init(_ stored: Data?) {
+            guard let stored else {
+                self = .missing
+                return
+            }
+            self = (try? JSONDecoder().decode(RememberedScanner.self, from: stored)).map(Self.scanner) ?? .unreadable
+        }
+
+        /// The saved scanner's identity, when the record has one.
+        public var identity: ScannerIdentity? {
+            guard case .scanner(let saved) = self else { return nil }
+            return saved.identity
+        }
+
+        /// The one of `found` to use without asking: the saved scanner, or, with nothing saved, the only one. Nil when the
+        /// user has to choose, also for a record that cannot tell scanners apart: a scanner was chosen once, and the only
+        /// one that answers now may be another.
+        public func choice(among found: [DiscoveredScanner]) -> DiscoveredScanner? {
+            if self == .missing { return found.count == 1 ? found[0] : nil }
+            return found.first { identity?.matches($0.announcement) == true }
+        }
     }
 
     public let file: URL
@@ -21,7 +44,7 @@ public struct SavedScanner: Sendable {
 
     public func read() -> Record {
         do {
-            return .scanner(try JSONDecoder().decode(RememberedScanner.self, from: Data(contentsOf: file)))
+            return Record(try Data(contentsOf: file))
         } catch CocoaError.fileReadNoSuchFile {
             return .missing
         } catch {
@@ -29,11 +52,14 @@ public struct SavedScanner: Sendable {
         }
     }
 
-    /// Replaces the saved scanner. Call it only with the scanner that was saved, found again, or one the user chose by
-    /// its address.
-    public func save(_ scanner: DiscoveredScanner) throws {
+    /// Saves `scanner` for commands given no address, if the user chose it: `givenByAddress`, or the saved scanner, found
+    /// again. The only scanner that answered a search is not a choice; returns false for it, and saves nothing.
+    @discardableResult
+    public func save(_ scanner: DiscoveredScanner, givenByAddress: Bool) throws -> Bool {
+        guard givenByAddress || read().identity?.matches(scanner.announcement) == true else { return false }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(scanner.remembered).write(to: file, options: .atomic)
+        return true
     }
 }
 
@@ -41,6 +67,8 @@ public struct SavedScanner: Sendable {
 public enum ScannerChoiceError: Error, Equatable, CustomStringConvertible {
     /// The saved scanner did not answer; others may have.
     case savedScannerNotFound
+    /// The saved scanner is of a model the command has no client for (its name is given).
+    case savedModelUnsupported(String)
     /// The file with the saved scanner cannot be read.
     case unreadableRecord
     /// The file has no MAC address: an older version wrote it, or the scanner announced none.
@@ -58,6 +86,8 @@ public enum ScannerChoiceError: Error, Equatable, CustomStringConvertible {
         case .savedScannerNotFound:
             "the saved scanner did not answer, and no other scanner was used. Check that it is on and on this network, "
                 + "or give another scanner's address"
+        case .savedModelUnsupported(let model):
+            "the saved scanner is an \(model), which this command cannot use. Give another scanner's address"
         case .unreadableRecord: "the saved scanner cannot be read. " + choose
         case .unverifiedRecord:
             "the saved scanner has no MAC address on record, so it cannot be told from another one. " + choose
@@ -91,6 +121,8 @@ public func savedOrOnlyScanner(
             throw ScannerChoiceError.unverifiedRecord
         } catch ScannerError.selectedScannerNotFound {
             throw ScannerChoiceError.savedScannerNotFound
+        } catch ScannerError.unsupportedModel(let model) {
+            throw ScannerChoiceError.savedModelUnsupported(model)
         }
     case .missing:
         guard !changesSettings else { throw ScannerChoiceError.nothingSaved }

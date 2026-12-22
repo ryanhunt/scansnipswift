@@ -203,9 +203,16 @@ and user without profile writes.
   `selectedScannerNotFound` after 16 s and the iX1500 fed nothing. `scansnip info` on a Mac: with a wrong address and
   name put in the saved record, it found the iX500 by its MAC address in 6 s; a record from an earlier version was
   refused. Not checked: a scanner really renamed or given another address.
+  Changed after those runs, by a review (2026-12-23), and tested without a scanner only: the demo app's Search no longer
+  replaces the saved scanner with the only other one that answers, `scansnip` saves only a scanner given by its address
+  and stops when an address comes after the options, and Ctrl-C during `usb scan` ends the job.
+  Open: `BroadcastBrowser` probes each address only when no scanner at all answers its broadcasts. A chosen scanner that
+  hears no broadcast, on a network where another one does, would be reported as not found; not seen so far.
 - **A new folder for each scan [HW]:** in the demo app, a scan, a relaunch and another scan each kept their pages, and
-  pages saved by earlier versions stayed as they were (iX500, 2026-12-22). The `scansnip` tool's folders are covered by
-  tests only.
+  pages saved by earlier versions stayed as they were (iX500, 2026-12-22). The `scansnip` tool over
+  Wi-Fi, 2026-12-23: three sheets in one `scan` on the iX500, two presses of its Scan button with `listen --scan` (a
+  folder each), and two sheets with `ix1500 scan`, every side present and in order. For its USB scans and `ix1500 listen`
+  only the folders and the PNG files are tested, without a scanner; those commands have not run since the change.
 - **iX500 over Wi-Fi [HW]:** `WiFiScanner.scan(_:includeBacks:)` runs its sequence (two sides, `E9`, image
   information, `D6` on a new connection), checked at 150 dpi with three sheets (2026-11-30). Pages came upright,
   not rotated as ScanSnack's notes say; the JPEG has the sheet's height. A mobile registration with the scanner's

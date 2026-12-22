@@ -99,26 +99,47 @@ final class ScanModel: ObservableObject {
         return identity
     }()
 
-    /// The scanner found last (its name holds the serial number, so it stays on this device and out of logs).
-    private var remembered: RememberedScanner? {
-        get {
-            UserDefaults.standard.data(forKey: "rememberedScanner")
-                .flatMap { try? JSONDecoder().decode(RememberedScanner.self, from: $0) }
-        }
-        set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "rememberedScanner") }
+    /// The scanner chosen last (its name holds the serial number, so it stays on this device and out of logs), or that a
+    /// record is there and cannot be read, which is not the same as none.
+    @Published private(set) var saved = SavedScanner.Record.missing
+    private static let savedKey = "rememberedScanner"
+
+    private func save(_ scanner: RememberedScanner?) {
+        saved = scanner.map(SavedScanner.Record.scanner) ?? .missing
+        UserDefaults.standard.set(scanner.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.savedKey)
+    }
+
+    /// The saved scanner's address, for the address field. A record without an identity is no choice of scanner, so its
+    /// address is not filled in: typing one is a choice.
+    private var savedAddress: String {
+        guard case .scanner(let scanner) = saved, scanner.identity != nil else { return "" }
+        return scanner.host
+    }
+
+    /// The address field's prompt: what leaving it blank does.
+    var addressPrompt: String {
+        if saved == .missing { return "IP address (blank to search)" }
+        return saved.identity == nil ? "IP address of the scanner to use" : "IP address (blank for the saved scanner)"
+    }
+
+    /// Lets the next scan or search choose a scanner anew, also one that now has the saved scanner's address.
+    func forgetScanner() {
+        guard !busy else { return }
+        save(nil)
+        host = ""
+        write("Forgot the saved scanner")
     }
 
     init() {
         host = ""
         try? Data().write(to: logFile)
         write("ScanSnip Demo started")
-        if UserDefaults.standard.bool(forKey: "forgetScanner") {
-            remembered = nil
-            UserDefaults.standard.removeObject(forKey: "scannerHost")  // saved by an earlier version of the demo
-            write("Forgot the remembered scanner")
-        }
-        // A record without an identity is no choice of scanner, so its address is not filled in: typing one is a choice.
-        host = UserDefaults.standard.string(forKey: "scannerHost") ?? (remembered?.identity == nil ? "" : remembered?.host) ?? ""
+        let defaults = UserDefaults.standard
+        saved = SavedScanner.Record(defaults.object(forKey: Self.savedKey).map { $0 as? Data ?? Data() })
+        if defaults.bool(forKey: "forgetScanner") { forgetScanner() }
+        // Only an address given at this launch counts as typed, not one an earlier version of the demo stored.
+        defaults.removeObject(forKey: "scannerHost")
+        host = defaults.volatileDomain(forName: UserDefaults.argumentDomain)["scannerHost"] as? String ?? savedAddress
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
                                             queue: .main) { [weak self] _ in
@@ -328,8 +349,8 @@ final class ScanModel: ObservableObject {
         }
     }
 
-    /// Lists every scanner on the local network. It takes the saved one, or the only supported one; with several, the
-    /// user types the address of one.
+    /// Lists every scanner on the local network. It takes the saved one, or, with none saved, the only supported one. It
+    /// never replaces the saved one with another: for that the user types an address.
     func search() {
         guard !addressOnly else { return write("Network search disabled. Enter a scanner address.") }
         guard !busy else { return }
@@ -341,16 +362,16 @@ final class ScanModel: ObservableObject {
                 if found.isEmpty { write("No scanner answered") }
                 for scanner in found { write("Found \(scanner.announcement.model) at \(scanner.host) \(how(scanner))") }
                 let usable = found.filter { $0.isUsable(with: Self.dialects) }
-                let saved = remembered?.identity
-                if let mine = usable.first(where: { saved?.matches($0.announcement) == true }) {
-                    choose(mine)
-                } else if usable.count == 1 {
-                    choose(usable[0])
-                } else if usable.count > 1 {
+                if let scanner = saved.choice(among: usable) {
+                    choose(scanner)
+                } else if saved.identity != nil {
+                    write("The saved scanner did not answer. It is still the one this app uses: to change that, enter "
+                          + "another one's address")
+                } else if !usable.isEmpty {
                     write("Enter the address of the one to use")
                 }
             } catch {
-                write("Search failed: \(error)")
+                write(Task.isCancelled ? "Stopped" : "Search failed: \(error)")
             }
             busy = false
         }
@@ -375,25 +396,29 @@ final class ScanModel: ObservableObject {
 
     /// Saves the scanner for next time.
     private func choose(_ scanner: DiscoveredScanner) {
-        remembered = scanner.remembered
+        save(scanner.remembered)
         host = scanner.host
     }
 
     /// The scanner at a typed address; else the saved one, wherever it is now; else, with none saved, the only one that
     /// answers. Never another scanner in place of the one typed or saved.
     private func find(host: String) async -> DiscoveredScanner? {
-        let saved = remembered
         // The address shown is the saved scanner's until the user types another one.
-        let isTyped = !host.isEmpty && (saved?.identity == nil || host != saved?.host)
+        let isTyped = !host.isEmpty && host != savedAddress
         let scanner: DiscoveredScanner
         do {
             if isTyped {
                 write("Looking at \(host) only")
                 // A long connect timeout: the first connection waits while iOS shows the local-network alert.
                 scanner = try await ScannerDiscovery.find(using: NetworkTransport(host: host, connectTimeout: .seconds(30)))
-            } else if let saved {
-                write(addressOnly ? "Checking the saved scanner's address only (network search disabled)"
-                      : "Looking for the saved scanner, at \(saved.host) and then on the local network")
+            } else if case .unreadable = saved {
+                write("The saved scanner cannot be read. Enter its address to choose it again.")
+                return nil
+            } else if case .scanner(let saved) = saved {
+                if saved.identity != nil {  // without one nothing is contacted: `selectionUnverified`, below
+                    write(addressOnly ? "Checking the saved scanner's address only (network search disabled)"
+                          : "Looking for the saved scanner, at \(saved.host) and then on the local network")
+                }
                 scanner = try await ScannerDiscovery.locateSelected(
                     saved, addressTimeout: .seconds(6), browseTimeout: .seconds(10), wiFiProtocols: Self.dialects,
                     transport: { NetworkTransport(host: $0, connectTimeout: .seconds(60)) }, browser: browser)
@@ -412,12 +437,12 @@ final class ScanModel: ObservableObject {
                 }
                 scanner = found[0]
             }
-        } catch is CancellationError {
-            write("Stopped")
+        } catch where Task.isCancelled || error is CancellationError {
+            write("Stopped")  // whatever the connection reported when it was stopped
             return nil
         } catch ScannerError.selectionUnverified {
             write("An earlier version saved the scanner without its MAC address, so it cannot be told from another one. "
-                  + "Enter its address, or search the network, to choose it again.")
+                  + "Enter its address to choose it again; Search the network lists the addresses.")
             return nil
         } catch ScannerError.selectedScannerNotFound {
             write("The saved scanner did not answer, and no other scanner was used. Check that it is on and on this "

@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import ScanSnipMetadata
 import Testing
 @testable import ScansnipSupport
 
@@ -140,6 +141,35 @@ private let moment = Date(timeIntervalSince1970: 1_797_977_700)
                                        provenance: nil))
         #expect(mono.width == 8 && mono.height == 1)
         #expect(mono.pixels == [0, 255, 0, 255, 255, 255, 255, 255])
+    }
+
+    @Test func aColourPageKeepsItsPixels() throws {
+        // Red then blue, and green then white; three bytes a pixel, no padding.
+        let pixels: [UInt8] = [255, 0, 0, 0, 0, 255, 0, 255, 0, 255, 255, 255]
+        let png = try pngData(Data(pixels), width: 2, height: 2, resolution: 600, format: .rgb8, provenance: nil)
+        let source = try #require(CGImageSourceCreateWithData(png as CFData, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(image.width == 2 && image.height == 2)
+        // Decoded, a pixel can have a fourth byte, for padding.
+        let data = try #require(image.dataProvider?.data as Data?)
+        let step = image.bitsPerPixel / 8
+        let decoded = [(0, 0), (1, 0), (0, 1), (1, 1)].flatMap { x, y in
+            [UInt8](data[(y * image.bytesPerRow + x * step)...].prefix(3))
+        }
+        #expect(decoded == pixels)
+    }
+
+    @Test func scanInformationGoesInWithoutChangingThePage() throws {
+        let page = Data([10, 200, 30, 40])
+        let provenance = ScanProvenance(model: "ScanSnap iX100", resolution: 300, software: "scansnip")
+        let png = try pngData(page, width: 2, height: 2, resolution: 300, format: .gray8, provenance: provenance)
+        #expect(try decoded(png).pixels == [10, 200, 30, 40])
+        #expect(try decoded(png).dpi == 300)
+        let source = try #require(CGImageSourceCreateWithData(png as CFData, nil))
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let tiff = properties?[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+        #expect(tiff?[kCGImagePropertyTIFFModel] as? String == "ScanSnap iX100")
+        #expect(tiff?[kCGImagePropertyTIFFSoftware] as? String == "scansnip")
     }
 
     @Test func aPageThatCannotBeEncodedThrows() {

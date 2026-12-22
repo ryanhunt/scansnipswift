@@ -305,10 +305,11 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
                                  method: .broadcast)
     }
 
+    /// `addressTimeout`: give `patience` where something answers at the address, or a slow run never looks at the answer.
     private func locate(_ selected: RememberedScanner, at address: ReplyTransport = ReplyTransport(nil),
-                        browser: FakeBrowser,
+                        addressTimeout: Duration = silentAddressWait, browser: FakeBrowser,
                         wiFiProtocols: Set<ScanSnapModel.WiFiProtocol> = [.vens]) async throws -> DiscoveredScanner {
-        try await ScannerDiscovery.locateSelected(selected, addressTimeout: silentAddressWait,
+        try await ScannerDiscovery.locateSelected(selected, addressTimeout: addressTimeout,
                                                   wiFiProtocols: wiFiProtocols, transport: { _ in address },
                                                   browser: browser)
     }
@@ -342,9 +343,10 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
         let other = try scanner(40, mac: Self.otherMAC)
         let browser = FakeBrowser([other])
         await #expect(throws: ScannerError.selectedScannerNotFound) {
-            try await locate(saved, at: atAddress, browser: browser)
+            try await locate(saved, at: atAddress, addressTimeout: patience, browser: browser)
         }
         #expect(browser.calls == 1)
+        #expect(await atAddress.replies > 0)  // the other scanner did answer there
         #expect(await atAddress.connections == 0)  // no control or scan channel: nothing registered, fed or written
         // `locate` keeps its documented preference for the callers that rely on it.
         #expect(try await ScannerDiscovery.locate(remembered: saved, addressTimeout: silentAddressWait,
@@ -384,13 +386,16 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
         let ix1500 = try scanner(50, model: "iX1500", mac: Self.mac, tag: ssnr)
         let ix2500 = try scanner(51, model: "iX2500", mac: Self.mac, tag: ssnr)
         let ix110 = try scanner(52, model: "iX110", mac: Self.mac, tag: ssnr)
-        for (model, found) in [(ScanSnapModel.iX1500, ix1500), (.iX2500, ix2500)] {
-            await #expect(throws: ScannerError.selectedScannerNotFound) {
-                try await locate(selected(model), browser: FakeBrowser([found]))
+        // Not "not found": the scanner is there, and turning it on or bringing it nearer would not help.
+        let refusals: [(ScanSnapModel, DiscoveredScanner, Set<ScanSnapModel.WiFiProtocol>)] = [
+            (.iX1500, ix1500, [.vens]), (.iX2500, ix2500, [.vens]), (.iX2500, ix2500, [.vens, .ssnr]),
+        ]
+        for (model, found, wiFiProtocols) in refusals {
+            let browser = FakeBrowser([found])
+            await #expect(throws: ScannerError.unsupportedModel(model.name)) {
+                try await locate(selected(model), browser: browser, wiFiProtocols: wiFiProtocols)
             }
-        }
-        await #expect(throws: ScannerError.selectedScannerNotFound) {
-            try await locate(selected(.iX2500), browser: FakeBrowser([ix2500]), wiFiProtocols: [.vens, .ssnr])
+            #expect(browser.calls == 0)
         }
         // An iX110 is driven only by its VENS reply.
         await #expect(throws: ScannerError.selectedScannerNotFound) {
@@ -417,6 +422,20 @@ private func broadcastFound(ip: [UInt8], serial: String = "A0XX012345") -> Disco
         for await _ in stream { break }
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
+    @Test func cancellingAtTheSavedAddressDoesNotGoOnToSearch() async throws {
+        let address = ReplyTransport(nil)
+        let browser = FakeBrowser([try scanner(20, mac: Self.mac)])
+        let saved = saved
+        let task = Task {
+            try await ScannerDiscovery.locateSelected(saved, addressTimeout: patience, transport: { _ in address },
+                                                      browser: browser)
+        }
+        #expect(try await eventually { await address.sockets > 0 })
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(browser.calls == 0)
     }
 }
 
@@ -473,6 +492,7 @@ private actor ReplyTransport: VENSTransport, VENSDatagramSocket {
     let localPort: UInt16 = 55264
     let remoteIPv4: [UInt8]? = nil
     private(set) var sockets = 0
+    private(set) var replies = 0
     private(set) var connections = 0
 
     init(_ reply: [UInt8]?) { self.reply = reply }
@@ -487,7 +507,10 @@ private actor ReplyTransport: VENSTransport, VENSDatagramSocket {
     }
     func send(_ bytes: [UInt8]) {}
     func receive(timeout: Duration) async throws -> [UInt8]? {
-        if let reply { return reply }
+        if let reply {
+            replies += 1
+            return reply
+        }
         try await Task.sleep(for: timeout)
         return nil
     }
