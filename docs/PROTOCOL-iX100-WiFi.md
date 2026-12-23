@@ -865,7 +865,8 @@ access point answers; 802.11b/g/n. Tool timeouts: WPS 185 s, network 30 s, searc
    `00` over Wi-Fi) means.
 9. Whether the status word (3, or 2 after power-on) is the Wi-Fi signal strength, and what the iX500's
    `D9` counters hold after a roller change.
-10. Which models send the `SAV2` and `V2ss` search packets, and which dialect the iX1300 speaks over Wi-Fi.
+10. Which models answer the `SAV2` and `V2ss` search packets. (The iX1300 speaks `VENS`: answered from
+    [public notes](ROADMAP.md#public-wi-fi-notes-for-other-models), 2026-12-24.)
 11. Whether `REG HOSTID DATA` without `CLR HOSTID ADATA` adds a computer to the host table instead of
     replacing them all. Answered on the iX500 (2026-11-30): neither; it is refused (`ff 00`) and the table is
     unchanged, and a second `REG` after `CLR` and one `REG` is refused too: the table holds one computer

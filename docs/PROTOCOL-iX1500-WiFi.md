@@ -871,6 +871,12 @@ gives the sheet's length and the whole width, so grey backing stays beside the p
 from the same scan, so it is the same. Another app held the scanner over Wi-Fi (waiting for the panel) for 22 s during
 the first 600 dpi run; the repeat ran with nothing else connected.
 
+## The iX1600
+
+It speaks `ssNR` too, but another project saw no UDP notice for its Scan button, so `standby` reads the
+press from `C2` on that model (`SSNR.ScanRequest`). The notes are summarised in
+[the roadmap](ROADMAP.md#public-wi-fi-notes-for-other-models). Not yet checked on hardware by this package.
+
 ## Open questions
 
 1. Whether `0x0810` changes the tile the panel shows at once, and how long the panel waits for a host after Scan.

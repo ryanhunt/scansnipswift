@@ -122,6 +122,27 @@ public enum SSNR {
         status.count >= 40 ? Array(status[32..<40]) : nil
     }
 
+    /// The marks of a Scan press on the iX1600's panel in a hardware status, for a client to compare with the status
+    /// before: a mark that was clear and is set now is a press. That scanner was seen to send no Scan notice. Facts
+    /// from Ariazonaa/lectoscan (`docs/protocol/ix1600-notes.md`, commit a91ca32), not yet checked on hardware by
+    /// this package.
+    public struct ScanRequest: OptionSet, Sendable {
+        public let rawValue: UInt8
+        public init(rawValue: UInt8) { self.rawValue = rawValue }
+
+        /// Byte 4 bit 0: a short pulse at the press, which a poll can miss.
+        public static let pulse = ScanRequest(rawValue: 1)
+        /// Byte 14 bit 5: set from the press until the host has run a job (`D5` to `D6`).
+        public static let pending = ScanRequest(rawValue: 2)
+
+        public init(status: [UInt8]) {
+            var marks: ScanRequest = []
+            if status.count > 4, status[4] & 0x01 != 0 { marks.insert(.pulse) }
+            if status.count > 14, status[14] & 0x20 != 0 { marks.insert(.pending) }
+            self = marks
+        }
+    }
+
     /// Hardware status byte 16.
     public enum PanelState: Sendable, Equatable {
         /// `80`: no host connected.

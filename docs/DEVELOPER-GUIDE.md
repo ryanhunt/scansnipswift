@@ -36,9 +36,9 @@ Scans may fail, jam or misfeed. Try one disposable sheet first.
 
 | Model | USB | Wi-Fi |
 |---|---|---|
-| iX1600 (`04C5:1632`, `05CA:03CB`) | the iX500's sequence, as the iX1500 | `IX1500Scanner` (`ssNR`), as the iX1500 |
+| iX1600 (`04C5:1632`, `05CA:03CB`) | the iX500's sequence, as the iX1500 | `IX1500Scanner` (`ssNR`), as the iX1500; `standby` also reads its Scan button [from the hardware status](ROADMAP.md#public-wi-fi-notes-for-other-models) |
 | iX1400 (`04C5:1630`, `05CA:03CA`) | the iX500's sequence | none (no Wi-Fi) |
-| iX1300 (`04C5:162C`, `05CA:03C9`) | the iX500's sequence (feeder only, not the Return slot) | not driven: its dialect is undocumented |
+| iX1300 (`04C5:162C`, `05CA:03C9`) | the iX500's sequence (feeder only, not the Return slot) | not driven: it speaks `VENS` ([public notes](ROADMAP.md#public-wi-fi-notes-for-other-models)), but this package has no scan settings for it |
 | iX500 EE (`04C5:13F3`) | the iX500's sequence | matched as the iX500 if it announces itself so |
 | S1500 and S1500M (`04C5:11A2`), S510 (`1155`), S510M (`116F`), S500 (`10FE`), S500M (`1135`) | the S1500's sequence (`USBSequence.s1500`, `FujitsuUSB.S1500`) | none (no Wi-Fi) |
 | iX110 / Ricoh iX100 family (`05CA:03C8`, provisional) | iX100 simplex | experimental iX100 jobs and standby on a VENS announcement |
@@ -90,7 +90,8 @@ let count = try await client.scan(connector: savedConnector) { page in
 The client requests 300 dpi colour duplex JPEG. Each callback must finish saving its page before
 returning. Throw on a failed save. Cancellation and errors attempt to end the job and release the
 scanner. If `found.announcement.ix2500Status?.requiresDeviceCode == true`, pass the owner's
-provisioned code as `deviceCode:`. An existing profile UUID can be supplied as `profile:`.
+provisioned code as `deviceCode:`. On a real iX2500 this is a key approved on the panel, which this package
+cannot request ([details](PROTOCOL-iX2500-WiFi.md#findings-from-a-real-scanner)). An existing profile UUID can be supplied as `profile:`.
 
 ```sh
 scansnip discover 192.0.2.20

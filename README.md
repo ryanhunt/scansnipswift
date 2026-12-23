@@ -98,7 +98,7 @@ spare sheet. Show the user the `untestedWarning` before a scan.
 
 | Scanner | USB on a Mac or M-series iPad | Wi-Fi | Limits |
 |---|---|---|---|
-| iX2500 | Both sides, 300 or 600 dpi | [HTTPS](docs/PROTOCOL-iX2500-WiFi.md), both sides at 300 dpi | Start from the app. No panel control. A profile may be necessary. |
+| iX2500 | Both sides, 300 or 600 dpi | [HTTPS](docs/PROTOCOL-iX2500-WiFi.md), both sides at 300 dpi | Start from the app. No panel control. Wi-Fi needs a key approved on the panel, which the package cannot request, and possibly a profile. |
 | iX2400 | Both sides, 300 or 600 dpi | None | USB only. |
 | iX110 | One side, as on the iX100 | Only if it answers with the iX100 protocol (`VENS`) | The USB ID also identifies the Ricoh iX100 family. |
 | iX1600 | Both sides | Uses the iX1500 commands | Direct scans and panel use need a hardware test. |

@@ -36,6 +36,11 @@ Check the exact model before using a family client. Show `untestedWarning` befor
 | iX2500 | .usb | experimental | unsupported | unsupported | unsupported | unsupported |
 | iX110, iX1300 feeder, iX1400, iX2400, iX500 EE, S1500, S510, S500 and their M variants | .usb | experimental | experimental | unsupported | unsupported | unsupported |
 
+**iX1600 over Wi-Fi.** Another project saw no UDP notice when Scan was pressed on its panel. On this model
+`IX1500Scanner.standby` also takes a press from the hardware status it polls. A press made before standby starts feeds
+nothing. Not yet checked on hardware. See
+[the public notes](ROADMAP.md#public-wi-fi-notes-for-other-models).
+
 ## Running one batch
 
 - VENS uses `WiFiScanner.standby(scanOnButton:onHold:noticePort:oneBatch:)`.
