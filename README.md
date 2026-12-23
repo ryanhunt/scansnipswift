@@ -9,6 +9,10 @@ one image for each scanned side. They can also read scanner information and add 
 
 ## Status
 
+[Version **0.5.15**](https://github.com/ryanhunt/scansnipswift/releases/tag/0.5.15)
+makes `IX1500Scanner.standby()` take a Scan press from the status of an iX1600. That model was seen
+to send no notice for the button. This is not yet checked on an iX1600. The iX1500 works as before.
+
 [Version **0.5.14**](https://github.com/ryanhunt/scansnipswift/releases/tag/0.5.14)
 adds `ScannerDiscovery.locateSelected`. It finds the scanner that the user chose by its MAC address.
 It never takes a different scanner. An app that saved its scanner with an earlier version must
@@ -141,11 +145,11 @@ GitHub issue. Keep serial numbers, addresses, passwords, logs and scans private.
 
 ## Install
 
-To use version 0.5.14 and later versions in the 0.5 series, add the package to `Package.swift`.
+To use version 0.5.15 and later versions in the 0.5 series, add the package to `Package.swift`.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.14")),
+    .package(url: "https://github.com/ryanhunt/scansnipswift.git", .upToNextMinor(from: "0.5.15")),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "ScanSnipScanner", package: "scansnipswift")]),
