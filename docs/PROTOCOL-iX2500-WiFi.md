@@ -91,6 +91,22 @@ on disk. A cancelled or failed job attempts cancel and end, unlocks if it obtain
 closes its own session. Cleanup continues after an individual failure. There is no bulk deletion
 or attempt to recover another session. A dropped connection can still leave the scanner busy.
 
+## Findings from a real scanner
+
+From [thecodinglab/snapctl](https://github.com/thecodinglab/snapctl) (MIT) `docs/protocol.md`, commit 5153f31, on firmware
+0W00. Read on 2026-12-24. **Not yet checked on hardware by this package.**
+
+- **Discovery:** it answers `ssNR` with 164 bytes, and does not answer `VENS`. The address field is `0.0.0.0`.
+- **Approval:** the scanner runs in RED mode. It refuses a session (HTTP 400) without a key that the user approves on the
+  panel. The key then goes in `password` for every session, so it is what this client calls the device code. The approval calls are
+  in snapctl's section 6.2. This package does not send them.
+- **Panel selection:** the scanner scans only for the host chosen on its panel. A host appears there only after it
+  writes a profile. This client writes none, so an approved key alone may not be enough.
+- **Certificate:** one leaf for `CN=ScanSnap` with no subjectAltName, from a PFU CA that is not public. System trust
+  should therefore refuse it, and the client needs `trustedCertificate:`.
+- **Scan button:** a 68-byte UDP notice with the `ssNR` tag, command 1, to the port the host registered. `C2` byte 4 bit 0
+  also shows the press, in `device-info/hardware-status`.
+
 ## What needs a real scanner
 
 Check TLS and authentication first, then whether a job without a profile feeds. Compare the

@@ -18,7 +18,9 @@ import ScanSnipProtocol
 /// during registration. `standby()` waits for a press. `scan(onPage:)` starts the job directly.
 ///
 /// The iX1600 (`DiscoveredScanner.wiFiProtocol` `.ssnr`) is driven the same way, from public information only: it is
-/// not yet checked on hardware (`ScanSnapModel.iX1600.untestedWarning`), so show the user that warning first.
+/// not yet checked on hardware (`ScanSnapModel.iX1600.untestedWarning`), so show the user that warning first. It was
+/// seen to send no Scan notice, so on that model `standby()` also takes a press from the hardware status
+/// (`SSNR.ScanRequest`). A press already waiting when standing by starts feeds nothing.
 public actor IX1500Scanner {
     /// Who this client is on the scanner. Keep it: the scanner's user and profiles name it.
     public struct Identity: Sendable, Equatable, Codable {
@@ -181,6 +183,9 @@ public actor IX1500Scanner {
     private let transport: any VENSTransport
     private let configuration: Configuration
     private var hostIP: [UInt8] = [0, 0, 0, 0]
+    /// Whether a press is also read from the hardware status: only on the iX1600, by its INQUIRY. The iX1500 sends a
+    /// notice, and taking its status as well could scan twice for one press.
+    private var readsPressFromStatus = false
     private var mac: [UInt8] { configuration.identity.mac }
 
     public init(transport: any VENSTransport, configuration: Configuration) {
@@ -635,6 +640,9 @@ public actor IX1500Scanner {
             var lastAnnounce = ContinuousClock.now
             var recent: [SSNR.Notice] = []
             var lastStatus: [UInt8] = []
+            // The press marks in the status before, nil until the first one after connecting or a scan: marks already
+            // set then are from an earlier press.
+            var lastRequest: SSNR.ScanRequest?
             // The chosen user as found, so a client knows it from the start: the loop below reports only changes.
             var chosen = false
             if !scanButton {
@@ -648,15 +656,9 @@ public actor IX1500Scanner {
                     if recent.count > 16 { recent.removeFirst() }
                     continuation.yield(.notice(notice))
                     if notice.kind == .scanButton {
-                        let scanned: Bool
-                        if scanButton {
-                            scanned = true
-                            continuation.yield(.scanButton(nil))
-                            try await scan(on: poll, profile: nil, jobs, continuation)
-                        } else {
-                            scanned = try await scanFromPanel(on: poll, jobs, continuation)
-                        }
+                        let scanned = try await answerPress(on: poll, jobs, continuation)
                         if scanned && jobs.oneBatch { break }
+                        lastRequest = nil
                         await poll.close()
                         try await keepAlive()
                         poll = try await openScanChannel()
@@ -693,9 +695,35 @@ public actor IX1500Scanner {
                             try await connect(continuation)
                             poll = try await openScanChannel()
                             polling = poll
+                            lastRequest = nil
                             lastAnnounce = .now
                             continue
                         }
+                    }
+                }
+                if readsPressFromStatus {
+                    let request = SSNR.ScanRequest(status: status)
+                    let isNew = lastRequest.map { !request.subtracting($0).isEmpty } ?? false
+                    lastRequest = request
+                    // The status is the same for every host: act only while the panel's Scan comes here.
+                    let ours = scanButton ? SSNR.PanelState(status: status) == .scanButtonClient : chosen
+                    if isNew, ours {
+                        let scanned = try await answerPress(on: poll, jobs, continuation)
+                        if scanned && jobs.oneBatch { break }
+                        // Should a notice come for this press after all, it must not scan again.
+                        while let (bytes, sender) = try await listener.receive(timeout: configuration.statusInterval) {
+                            guard sender == peer, let notice = SSNR.Notice(bytes), !recent.contains(notice) else { continue }
+                            recent.append(notice)
+                            if recent.count > 16 { recent.removeFirst() }
+                            continuation.yield(.notice(notice))
+                        }
+                        await poll.close()
+                        try await keepAlive()
+                        poll = try await openScanChannel()
+                        polling = poll
+                        lastRequest = nil
+                        lastAnnounce = .now
+                        continue
                     }
                 }
                 if ContinuousClock.now - lastAnnounce >= configuration.announceInterval {
@@ -727,7 +755,7 @@ public actor IX1500Scanner {
             let result: SSNR.RegistrationResult
             do {
                 result = try await onScanChannel { stream in
-                _ = try await self.command(stream, VENS.Command.inquiry, inputLength: 0x60)
+                try await self.identify(stream)
                 _ = try await self.command(stream, [0x12, 0x01, 0xF0, 0x00, 0x90, 0x00], inputLength: 0x90)
                 _ = try await self.command(stream, [0xE7, 0x00, 0x01, 0, 0, 0, 0, 0, 0x0C, 0], inputLength: 0x0C)
                 try await self.checkPanel(stream, expecting: .idle, requirePaper: false)
@@ -782,10 +810,17 @@ public actor IX1500Scanner {
         }
     }
 
+    /// INQUIRY, as both kinds of connection begin, which also says whether this is an iX1600.
+    private func identify(_ stream: any VENSStream) async throws {
+        let reply = try await command(stream, VENS.Command.inquiry, inputLength: 0x60)
+        guard reply.isGood, let product = VENS.Inquiry(data: reply.data)?.product else { return }
+        readsPressFromStatus = ScanSnapModel.matching(inquiryProduct: product) == .iX1600
+    }
+
     /// Mark the reservation as ours before these reads so a failed INQUIRY still releases it.
     private func prepareMobileSession() async throws {
         try await onScanChannel { stream in
-            _ = try await self.command(stream, VENS.Command.inquiry, inputLength: 0x60)
+            try await self.identify(stream)
             _ = try await self.command(stream, [0x12, 0x01, 0xF0, 0x00, 0x90, 0x00], inputLength: 0x90)
         }
         _ = try await control(.status)
@@ -914,6 +949,15 @@ public actor IX1500Scanner {
     }
 
     // MARK: Scanning
+
+    /// A Scan press: a scan, unless the panel shows another user's tile. Returns whether it scanned.
+    private func answerPress(on stream: any VENSStream, _ jobs: ButtonParameters,
+                             _ continuation: AsyncThrowingStream<Event, any Error>.Continuation) async throws -> Bool {
+        guard configuration.mode == .scanButton else { return try await scanFromPanel(on: stream, jobs, continuation) }
+        continuation.yield(.scanButton(nil))
+        try await scan(on: stream, profile: nil, jobs, continuation)
+        return true
+    }
 
     /// After the Scan notice: which profile the panel shows, then a scan if it is this user's.
     private func scanFromPanel(on stream: any VENSStream, _ jobs: ButtonParameters,

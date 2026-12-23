@@ -429,20 +429,20 @@ Sources include SANE's model list, holgerkrupp/Scan, ScanSnap Manager 7.2.70 and
 | Model | USB ID | USB commands | Wi-Fi | In the code, and what checking it would take |
 |---|---|---|---|---|
 | iX500 EE | `13F3` | Fujitsu SCSI, as the iX500 | none known | Driven with the iX500's USB path; a scan on one |
-| iX1600 | `1632`, `05CA:03CB` | Fujitsu SCSI | likely `ssNR`, as the iX1500: Ricoh's manuals set up its Wi-Fi with the iX1500's, and ScanSnap Manager treats them alike | Driven as the iX1500 over USB and Wi-Fi; checking both on one: the closest model, and the best next one to test |
+| iX1600 | `1632`, `05CA:03CB` | Fujitsu SCSI | `ssNR`, as the iX1500, seen on hardware by others, with a different Scan-button signal ([public notes](#public-wi-fi-notes-for-other-models)) | Driven as the iX1500 over USB and Wi-Fi; checking both on one: the closest model, and the best next one to test |
 | iX1400 | `1630`, `05CA:03CA` | Fujitsu SCSI | none (no Wi-Fi, no panel) | Driven with the iX500's USB path; its Scan button over USB (no panel) may poll as the iX500's, not yet allowed |
-| iX1300 | `162C`, `05CA:03C9` | Fujitsu SCSI | unknown dialect, likely the iX100's branch: Ricoh's manuals set up its Wi-Fi with the iX100's, and it has no panel | Driven with the iX500's USB path (feeder only); not over Wi-Fi. A capture from an owner: its scan settings and its two paper paths (U-turn feeder, Return slot) are new |
+| iX1300 | `162C`, `05CA:03C9` | Fujitsu SCSI | `VENS`, seen on hardware by others ([public notes](#public-wi-fi-notes-for-other-models)) | Driven with the iX500's USB path (feeder only); not over Wi-Fi. A Wi-Fi client needs its own scan settings, the rules for its two paper paths (U-turn feeder, Return slot) and an owner to run it |
 | S1500, S510, S500 | `11A2`, `1155`/`116F`, `10FE`/`1135` | Fujitsu SCSI, SANE's sequence | none | Driven since 2026-12-09 with holgerkrupp/Scan's S1500 sequence (`USBSequence.s1500`; its author ran it on an S1500 and an S510M): uncompressed colour or grey, both sides in turns. A scan on one |
 | fi-5110EOX | `1096`, `10E6`, `10F2` | Fujitsu SCSI | none | Not driven: SANE centres its window itself (`CROP_ABSOLUTE`), not checked anywhere known |
 | S300, S1300, S1300i, S1100 | `1156`, `11ED`, `128D` | a different protocol that needs PFU's firmware uploaded by the computer | none | A separate driver and firmware we cannot ship: out of scope |
 | SV600 | `128E` | a camera with its own commands | none | Out of scope |
 | iX110 (provisional) | `05CA:03C8` | iX100 family | Experimental VENS | Simplex USB and iX100 Wi-Fi jobs on a VENS reply. Check the product name, sheet sensor and image format |
-| iX2400, iX2500 | `05CA:03E3`, `05CA:031A` respectively | Home uses its iX1500 controller for both | USB only on the iX2400. The iX2500 firmware has an `ssNR` discovery configuration | Experimental duplex USB and iX2500 HTTPS scanning. See [ScanSnap Home and firmware findings](#scansnap-home-and-firmware-findings) |
+| iX2400, iX2500 | `05CA:03E3`, `05CA:031A` respectively | Home uses its iX1500 controller for both | USB only on the iX2400. The iX2500 answers `ssNR` discovery and scans over HTTPS, seen on hardware by others ([public notes](#public-wi-fi-notes-for-other-models)) | Experimental duplex USB and iX2500 HTTPS scanning. See [ScanSnap Home and firmware findings](#scansnap-home-and-firmware-findings) |
 
 ScanSnap Manager's Wi-Fi framework names the iX1300, iX1500 and iX1600 next to the iX500 and iX100, and
 its interface version 0x0100 matches the iX1500 registration ScanSnack captured, so one family of protocols
-covers them; the dialects differ (`VENS` for the iX500 and iX100, `ssNR` for the iX1500), so a model is not
-driven until its own sequence is checked.
+covers them; the dialects differ (`VENS` for the iX500, iX100 and iX1300, `ssNR` for the iX1500 and iX1600), and so do
+the scan settings within each.
 
 From public sources (as of 2026-12-06): the iX1600 is the iX1500 with a faster feed (40 ppm, 40 sheets) and
 user switching on the panel, which matches the iX1500's "only the chosen user's profiles" seen here
@@ -450,10 +450,56 @@ user switching on the panel, which matches the iX1500's "only the chosen user's 
 Ricoh's manuals pair the models in their Wi-Fi pages, iX1600 with iX1500 and iX1300 with iX100
 ([iX1600 / iX1500](https://www.pfu.fujitsu.com/imaging/downloads/manual/basic/mac/en/topics/connect_wireless_pc_mb_lcd.html),
 [iX1300 / iX100](https://www.pfu.fujitsu.com/imaging/downloads/manual/basic/mac/en/topics/connect_wireless_pc_mb_100.html)):
-a guess at the families, not proof. The iX2500 adds Bluetooth and Wi-Fi 6
-([Ricoh](https://www.pfu.ricoh.com/global/scanners/scansnap/ix2500/)). No public work on the Wi-Fi protocol of
-the iX1300, iX1600 or iX2500 was found; SANE's `fujitsu` backend (GPL: facts only) and VueScan cover the iX
+a guess at the families then; the public notes below confirm both pairs' tags. The iX2500 adds Bluetooth and Wi-Fi 6
+([Ricoh](https://www.pfu.ricoh.com/global/scanners/scansnap/ix2500/)). SANE's `fujitsu` backend (GPL: facts only) and VueScan cover the iX
 models over USB only.
+
+### Public Wi-Fi notes for other models
+
+Read on 2026-12-24. Other people ran these on their own scanners. **Not yet checked on hardware by this package.**
+Facts only: no code was taken.
+
+| Model | Source | Discovery tag | Scanning over Wi-Fi |
+|---|---|---|---|
+| iX1300 (firmware 0J00) | [zer0pwned/ix1300-wifi](https://github.com/zer0pwned/ix1300-wifi) `PROTOCOL.md`, commit 22b4592 | `VENS` | `VENS` on TCP 53218 and 53219 |
+| iX1600 | [Ariazonaa/lectoscan](https://github.com/Ariazonaa/lectoscan) `docs/protocol/ix1600-notes.md`, commit a91ca32 | `ssNR` | `ssNR` on TCP 53218 and 53219 |
+| iX2500 (firmware 0W00) | [thecodinglab/snapctl](https://github.com/thecodinglab/snapctl) `docs/protocol.md`, commit 5153f31 | `ssNR`; `VENS` gets no reply | HTTPS on TCP 443; 53218 and 53219 are announced but refuse connections |
+
+**Licences.** snapctl is MIT and Lectoscan is MIT or Apache-2.0. ix1300-wifi is MIT **except its `sane-backend/`
+folder, which is GPL**: do not copy from that folder.
+
+**iX1300.**
+- It keeps one host ID, as the iX500 does. A reservation in mode 0 with another ID gets −6. The source did not try a
+  mobile registration (mode 1), which would need no USB pairing on the iX500 and iX100.
+- The job runs `D8`, `E9`, `D4`, `C2`, `D5`, then `E0` and the reads for each sheet, then `D6`. Only 300 dpi with automatic
+  colour was run.
+- The Return slot changes three values: `E9` bytes 8-11 are `00 00 44 10` (not `00 00 43 50`), `D4` byte 1 is `06` (not
+  `03`) and byte 4 is `00` (not `88`).
+- It picks sheets early. End the job only when `E0` answers 3/80/03, or the sheets already picked come out unscanned.
+- The Scan button sends the 48-byte notice, event `0x01`. Byte 14 bit 5 marks a long press.
+- A jam can look like a normal end of page. `C2` byte 3 bit 0 then stays set with no paper in the scanner.
+
+**iX1600.**
+- Discovery, registration, the JSON calls and the scan sequence match the iX1500's. Scans started from the computer
+  and from the panel both worked there.
+- **The Scan button sent no UDP notice** to Lectoscan. The press showed as a short pulse in `C2` byte 4 bit 0, and as
+  byte 14 bit 5, which stays set until the host runs a scan. A press left unanswered blocks the next ones.
+- `IX1500Scanner.standby` reads both marks (`SSNR.ScanRequest`) when INQUIRY says iX1600, as well as taking a notice.
+  It ignores marks already set when it starts, so that an old press feeds nothing. The panel may then stay blocked until a
+  scan is started from the app. To check on one: a press, a hold, and both `.scanButton` mode and a panel user.
+- [A panelbeater user](https://github.com/appositeit/panelbeater/issues/23) also found that panel scans failed on an iX1600
+  with a client written for the iX1500, while scans started from the computer worked.
+- After a session it ignored discovery for more than 90 s, while the control port still answered.
+
+**iX2500.**
+- It refuses a session without a key that the user approves on the panel. snapctl's `docs/protocol.md`, section 6.2, gives the
+  approval calls. The scanner also scans only for the host chosen on its panel.
+- See [what this means for our client](PROTOCOL-iX2500-WiFi.md#findings-from-a-real-scanner).
+
+**Outside the ScanSnap range.** No scanner is confirmed to use `VENS` or `ssNR`. Ricoh's
+[fi-7300NX](http://origin.pfultd.com/downloads/IMAGE/manual/fi-7300nx/OG/en/C_OG/C_OG/topic/trouble_net_06.html) and
+[fi-8040](https://www.manualslib.com/manual/3099994/Ricoh-Fi-8040.html?page=204) manuals list port 52217 for finding
+scanners and 53218 for button events. The shared numbers are only a hint: the pages name no protocol.
 
 ### ScanSnap Home and firmware findings
 
@@ -485,7 +531,7 @@ agree on the name at 40, model at 104 and 20-byte extension at 144. The package 
 [Home's three probes](PROTOCOL-iX1500-WiFi.md), accepts `ssNR` or `V2ss` for the iX2500, and uses
 the UDP sender if the embedded IPv4 is zero. It decodes reserve mode (big-endian at 144), profile flags
 (146) and the single/cloud mode bits (37). It skips the separate serial and selected host ID fields.
-The matching probe on a running scanner is still unknown.
+A running scanner answered `ssNR` and not `VENS` ([public notes](#public-wi-fi-notes-for-other-models)).
 
 For Wi-Fi, Home constructs `SSDevCtlIris` for product `031A` at `0x10009c54c`. Its `SSNetworkComFrwk`
 and the firmware's `libweb_api` identify a separate HTTPS API. The firmware's TLS configuration uses port
@@ -503,7 +549,7 @@ iX110 entry, even when INQUIRY says iX100. An iX110 announcement must use VENS b
 will try the iX100 Wi-Fi job and button sequence. Identical internals have not been established.
 The iX1300 0M00 JP and iX100-1 BF00 firmware both contain `VENS`, `SAV2` and `ssNR` constants
 in `appssad`. Home has a separate `ReserveDevice_iX1300` routine. Those shared constants alone
-cannot establish a compatible registration or scan. The SV600 and fi-5110EOX use separate controllers.
+cannot establish a compatible registration or scan; the public notes above show the iX1300 using `VENS`. The SV600 and fi-5110EOX use separate controllers.
 
 **Hardware checks still needed.** Confirm the vendor/product pair, interface and bulk endpoints first.
 Try a single blank sheet, then check both sides, edge cropping, end of job and cancellation. For Wi-Fi

@@ -15,8 +15,12 @@ import ScanSnipScanner
 /// (`status(chosen:)`), and `choose(_:profileList:)` for a user chosen on the panel later. A profile-list write
 /// (`0x0110`) becomes the list the scanner reads and is kept in `profileWrites`; the other JSON calls are acknowledged.
 /// With `waitsForPanel` a non-pairing registration from a host whose user is not chosen is refused (`fffffff9`).
+///
+/// With `model: .iX1600` it names itself an iX1600; `pressScan()` then presses Scan as that scanner was seen to report
+/// it: in the hardware status, with no notice.
 public final class FakeIX1500: VENSTransport, @unchecked Sendable {
     private var status: [UInt8]
+    private let inquiryReply: [UInt8]
     private var profileList: [UInt8]?
     private let waitsForPanel: Bool
     private var writes: [[UInt8]] = []
@@ -25,6 +29,7 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
     private var commands: [UInt32] = []
     private var bodies: [[UInt8]] = []
     private var notices: [[UInt8]]
+    func queueNotice(_ notice: [UInt8]) { lock.withLock { notices.append(notice) } }
     var pendingNoticeCount: Int { lock.withLock { notices.count } }
     private var senders: [[UInt8]] = []
     private var registrationHook: (@Sendable () async throws -> Void)?
@@ -65,7 +70,11 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
     public init(status: [UInt8], profileList: [UInt8]?, notices: [[UInt8]] = [], sheets: Int = 0,
                 statusRepliesToDrop: Int = 0, statusReadsBeforeDrop: Int = 0, image: [UInt8] = FakeIX1500.jpeg, imageInfo: [UInt8] = [],
                 waitsForPanel: Bool = false, noticeSenders: [[UInt8]] = [],
-                onFrontRead: (@Sendable (Int) async -> Void)? = nil) {
+                onFrontRead: (@Sendable (Int) async -> Void)? = nil, model: ScanSnapModel = .iX1500) {
+        var inquiry = Self.inquiry
+        let name = Array("ScanSnap \(model.name)".utf8.prefix(16))
+        inquiry.replaceSubrange(16..<32, with: name + [UInt8](repeating: 0x20, count: 16 - name.count))
+        self.inquiryReply = inquiry
         self.waitsForPanel = waitsForPanel
         self.statusReadsBeforeDrop = statusReadsBeforeDrop
         self.statusRepliesToDrop = statusRepliesToDrop
@@ -120,6 +129,9 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
             if let profileList { self.profileList = profileList }
         }
     }
+
+    /// Scan pressed on an iX1600's panel: hardware status byte 14 bit 5 is set until a job ends (`D6`). No notice.
+    public func pressScan() { lock.withLock { status[14] |= 0x20 } }
 
     /// The profile lists the client wrote (JSON call `0x0110`), in order.
     public var profileWrites: [[UInt8]] { lock.withLock { writes } }
@@ -185,6 +197,8 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
             case 0xD5:
                 if refusesStartJob { return Self.frame([UInt8](repeating: 0, count: 24), status: 8) }
                 lock.withLock { sidesRead.removeAll() }
+            case 0xD6:
+                lock.withLock { status[14] &= ~0x20 }
             case 0xE0:
                 let fed: Bool = lock.withLock {
                     guard sheets > 0 else { return false }
@@ -218,7 +232,7 @@ public final class FakeIX1500: VENSTransport, @unchecked Sendable {
                 break
             }
             let data: [UInt8] = switch opcode {
-            case 0x12: Self.inquiry
+            case 0x12: inquiryReply
             case 0xD9: Self.counters
             case 0xC2: lock.withLock {
                 var reply = status

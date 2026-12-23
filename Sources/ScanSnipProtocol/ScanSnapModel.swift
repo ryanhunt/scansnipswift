@@ -18,7 +18,7 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
         case ssnr
         /// Extended discovery and the iX2500 HTTPS scan API, not yet checked on hardware.
         case iX2500
-        /// The model has Wi-Fi but nobody has documented its protocol yet. No client drives it over Wi-Fi.
+        /// The model has Wi-Fi but this package has no client for it (the iX1300). No client drives it over Wi-Fi.
         case undocumented
     }
 
@@ -226,8 +226,9 @@ public struct ScanSnapModel: Sendable, Hashable, CustomStringConvertible {
     )
 
     /// ScanSnap iX1300 (2021): duplex, with a small U-turn feeder and a Return slot for thick items, USB and Wi-Fi.
-    /// Not yet checked on hardware: driven with the iX500's USB sequence (the feeder path only). Its Wi-Fi dialect
-    /// is not documented (Ricoh's manuals set it up with the iX100's), so no client drives it over Wi-Fi.
+    /// Not yet checked on hardware: driven with the iX500's USB sequence (the feeder path only). It speaks
+    /// `VENS` over Wi-Fi (public notes in docs/ROADMAP.md), but its scan settings are not in this package, so no
+    /// client drives it over Wi-Fi.
     public static let iX1300 = ScanSnapModel(
         name: "iX1300",
         usbProductIDs: [0x162C],
